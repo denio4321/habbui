@@ -13,6 +13,7 @@
   <link rel="alternate" hreflang="es" href="https://habbui.deniolabs.dev/?lang=es">
   <link rel="alternate" hreflang="en" href="https://habbui.deniolabs.dev/?lang=en">
   <link rel="alternate" hreflang="pt-BR" href="https://habbui.deniolabs.dev/?lang=pt">
+  <script>document.documentElement.classList.add('js');</script>
   <style>
     :root {
       --bg: #0e1220; --bg2: #141a2e; --line: #26304d; --text: #e7ebf7; --muted: #9aa5c4;
@@ -27,7 +28,7 @@
     :focus-visible { outline: 2px solid var(--brand2); outline-offset: 3px; border-radius: 6px; }
     html { scrollbar-color: #2b3554 var(--bg); }
     body { caret-color: var(--brand2); }
-    code, .log, pre { font-variant-numeric: tabular-nums; }
+    code, pre { font-variant-numeric: tabular-nums; }
     .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
     header { border-bottom: 1px solid var(--line); }
@@ -42,32 +43,25 @@
     .lang button[aria-pressed="true"] { background: var(--brand); color: #0b1020; }
     .lang button:focus-visible { outline: 2px solid var(--brand2); outline-offset: -2px; }
 
-    .hero { padding-top: 80px; padding-bottom: 64px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
-    h1 { font-size: clamp(34px, 4.6vw, 50px); line-height: 1.08; margin: 0 0 20px; letter-spacing: -0.02em; text-wrap: balance; }
-    .lead { font-size: 18px; color: var(--muted); max-width: 32em; margin: 0; }
-    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .hero { padding-top: 72px; padding-bottom: 36px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px 56px; align-items: end; }
+    h1 { font-size: clamp(34px, 4.6vw, 52px); line-height: 1.06; margin: 0; letter-spacing: -0.025em; text-wrap: balance; }
+    .lead { font-size: 17px; color: var(--muted); max-width: 46ch; margin: 0; text-wrap: pretty; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
     .btn { display: inline-flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: none; cursor: pointer; font-size: 15px; }
     .btn:hover { text-decoration: none; border-color: var(--brand); }
     .btn.primary { background: var(--brand); border-color: var(--brand); color: #0b1020; }
     .btn.primary:hover { background: var(--brand2); }
     .install { font-family: var(--mono); background: var(--bg2); }
 
-    .log { background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 18px; font: 13px/1.55 var(--mono); overflow: hidden; }
-    .log .t { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
-    .log p { margin: 0 0 10px; white-space: pre-wrap; word-break: break-all; }
-    .log .in { color: var(--in); } .log .out { color: var(--out); }
-    .log .exp { opacity: .8; display: block; }
-    /* Las líneas llegan una tras otra, como en el logger de verdad. */
-    @keyframes arrive { from { opacity: 0; transform: translateY(-4px); } }
-    .log p { animation: arrive .45s cubic-bezier(.16,1,.3,1) both; }
-    .log p:nth-of-type(1) { animation-delay: .25s; } .log p:nth-of-type(2) { animation-delay: .7s; }
-    .log p:nth-of-type(3) { animation-delay: 1.15s; } .log p:nth-of-type(4) { animation-delay: 1.45s; }
-    @media (prefers-reduced-motion: reduce) { .log p { animation: none; } }
-
-    .demo { padding-bottom: 72px; }
+    .demo { padding-bottom: 80px; }
     .demo figure { margin: 0; }
-    .demo video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18; }
+    .demo video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18;
+      box-shadow: 0 28px 70px -32px rgba(0, 0, 0, .75); }
     .demo figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; }
+    /* El único momento animado de la página: la sala se revela al cargar el primer fotograma. */
+    .demo video { transition: opacity .7s cubic-bezier(.16,1,.3,1), transform .9s cubic-bezier(.16,1,.3,1), filter .7s cubic-bezier(.16,1,.3,1); }
+    .js .demo video:not(.ready) { opacity: 0; transform: translateY(10px) scale(.985); filter: blur(6px); }
+    @media (prefers-reduced-motion: reduce) { .demo video { transition: none; } .js .demo video:not(.ready) { opacity: 1; transform: none; filter: none; } }
 
     section { padding: 64px 0; border-top: 1px solid var(--line); }
     h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; text-wrap: balance; }
@@ -124,20 +118,13 @@
 
   <main>
     <div class="wrap hero">
+      <h1 data-i18n="hero.title">Extensiones para el cliente HTML5 de Habbo</h1>
       <div>
-        <h1 data-i18n="hero.title">Extensiones para el cliente HTML5 de Habbo</h1>
         <p class="lead" data-i18n="hero.lead"></p>
         <div class="cta">
           <button class="btn install" id="copy" type="button">npm install habbui</button>
           <a class="btn primary" href="https://github.com/denio4321/habbui" data-i18n="hero.github">Código en GitHub</a>
         </div>
-      </div>
-      <div class="log">
-        <div class="t" data-i18n="hero.logCaption"></div>
-        <p class="out">Outgoing[548] -&gt; [0][0][0][18][2]$[0][12]myworld_view[0][0]<span class="exp">{h:548}{s:"myworld_view"}{s:""}</span></p>
-        <p class="in">Incoming[2678] &lt;- [0][0][7][2][10]v[0][12]myworld_view…<span class="exp">{h:2678}{s:"myworld_view"}{s:""}{i:4}{s:"my"}{s:""}{i:0}{b:false}…</span></p>
-        <p class="out">Outgoing[2103] -&gt; [0][0][0][6][8]7[0][0][0][1]<span class="exp">{h:2103}{i:1}</span></p>
-        <p class="in">Incoming[636] &lt;- [0][0][0][6][2]|[0][0][0][1]<span class="exp">{h:636}{i:1}</span></p>
       </div>
     </div>
 
@@ -225,7 +212,6 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.title': 'Extensiones para el cliente HTML5 de Habbo',
         'hero.lead': 'Habbui es un SDK que corre dentro del cliente. Lee y modifica los paquetes antes del cifrado, sabe qué se está pintando en la sala y te deja poner interfaz encima. La API de paquetes es la de G-Node.',
         'hero.github': 'Código en GitHub',
-        'hero.logCaption': 'Packet logger de Habbui Studio, build 114_classic-js',
         'demo.caption': 'Habbui Studio en una sala: id de cada objeto, recuadro en el avatar y los paquetes de cada paso en el packet logger.',
         'parts.title': 'Qué incluye',
         'parts.sub': 'Puedes importar el paquete entero o solo la parte que uses. Sirve en una extensión de Chrome, en un userscript o inyectado en el cliente de escritorio.',
@@ -258,7 +244,6 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.title': 'Extensions for the Habbo HTML5 client',
         'hero.lead': 'Habbui is an SDK that runs inside the client. It reads and edits packets before encryption, knows what is being drawn in the room and lets you put UI on top. The packet API is the G-Node one.',
         'hero.github': 'Source on GitHub',
-        'hero.logCaption': 'Habbui Studio packet logger, build 114_classic-js',
         'demo.caption': 'Habbui Studio in a room: the id of every object, a box around the avatar and the packets of each step in the packet logger.',
         'parts.title': 'What is in it',
         'parts.sub': 'Import the whole package or only the part you need. It works in a Chrome extension, a userscript or injected into the desktop client.',
@@ -291,7 +276,6 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.title': 'Extensões para o cliente HTML5 do Habbo',
         'hero.lead': 'Habbui é um SDK que roda dentro do cliente. Ele lê e altera os pacotes antes da criptografia, sabe o que está sendo desenhado no quarto e deixa você colocar interface por cima. A API de pacotes é a do G-Node.',
         'hero.github': 'Código no GitHub',
-        'hero.logCaption': 'Packet logger do Habbui Studio, build 114_classic-js',
         'demo.caption': 'Habbui Studio numa sala: o id de cada objeto, um contorno no avatar e os pacotes de cada passo no packet logger.',
         'parts.title': 'O que vem incluído',
         'parts.sub': 'Importe o pacote inteiro ou só a parte que você usa. Funciona numa extensão do Chrome, num userscript ou injetado no cliente de desktop.',
@@ -353,7 +337,13 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
     }));
   </script>
   <script>
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.getElementById('demo'); v.removeAttribute('autoplay'); v.pause(); }
+    {
+      const v = document.getElementById('demo');
+      const show = () => v.classList.add('ready');
+      // El póster o el primer fotograma ya están: se revela. Si tarda, se enseña igual al segundo y medio.
+      if (v.readyState >= 2) show(); else { v.addEventListener('loadeddata', show, { once: true }); setTimeout(show, 1500); }
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); v.pause(); }
+    }
   </script>
 </body>
 </html>
