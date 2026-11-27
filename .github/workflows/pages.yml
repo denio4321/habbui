@@ -1,0 +1,45 @@
+name: Web (habbui.deniolabs.dev)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      # Web + demo en vivo (el playground de Pixi con el SDK recién compilado).
+      - name: Montar la web
+        run: |
+          mkdir -p _site/playground/host/dist _site/dist
+          cp -r site/. _site/
+          cp packages/sdk/playground/index.html packages/sdk/playground/demo-mod.js _site/playground/
+          cp packages/sdk/playground/host/dist/host.js _site/playground/host/dist/
+          cp packages/sdk/dist/habbui.iife.js _site/dist/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

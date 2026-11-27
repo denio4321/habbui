@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Habbui — extensiones para el Habbo HTML5</title>
+  <meta name="description" content="SDK y herramientas para crear extensiones del cliente HTML5 de Habbo desde el navegador: paquetes con la API de G-Node, overlays sobre la sala e interfaz sobre Pixi v8. Sin dependencias.">
+  <meta property="og:title" content="Habbui — extensiones para el Habbo HTML5">
+  <meta property="og:description" content="Paquetes descifrados, overlays sobre la sala e interfaz sobre Pixi v8. Sin G-Earth, sin proxy, sin dependencias.">
+  <meta property="og:url" content="https://habbui.deniolabs.dev/">
+  <meta name="theme-color" content="#0e1220">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #0e1220; --bg2: #141a2e; --line: #26304d; --text: #e7ebf7; --muted: #9aa5c4;
+      --brand: #7d93ff; --brand2: #94aaff; --in: #8fd3ff; --out: #ffd38f; --ok: #7be0b0;
+      --mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    a { color: var(--brand2); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    header { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px); background: #0e1220cc; border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
+    .logo:hover { text-decoration: none; }
+    nav { margin-left: auto; display: flex; gap: 20px; font-size: 15px; }
+    nav a { color: var(--muted); }
+    nav a:hover { color: var(--text); text-decoration: none; }
+
+    .hero { padding: 96px 0 72px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; }
+    .eyebrow { font: 600 13px/1 var(--mono); color: var(--brand2); letter-spacing: .06em; text-transform: uppercase; }
+    h1 { font-size: clamp(36px, 5vw, 56px); line-height: 1.05; margin: 16px 0 20px; letter-spacing: -0.02em; }
+    .lead { font-size: 19px; color: var(--muted); max-width: 34em; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+    .btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); color: var(--text); }
+    .btn:hover { text-decoration: none; border-color: var(--brand); }
+    .btn.primary { background: var(--brand); border-color: var(--brand); color: #0b1020; }
+    .btn.primary:hover { background: var(--brand2); }
+    .install { font-family: var(--mono); font-size: 15px; background: var(--bg2); cursor: copy; }
+
+    .log { background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 18px; font: 13px/1.55 var(--mono); box-shadow: 0 30px 80px #0008; overflow: hidden; }
+    .log .bar { display: flex; gap: 6px; margin-bottom: 14px; }
+    .log .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+    .log .t { color: var(--muted); font-size: 12px; margin-left: 8px; }
+    .log p { margin: 0 0 10px; white-space: pre-wrap; word-break: break-all; }
+    .log .in { color: var(--in); } .log .out { color: var(--out); }
+    .log .exp { opacity: .8; display: block; }
+
+    section { padding: 72px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: 30px; margin: 0 0 12px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 40px; max-width: 46em; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+    .card h3 { margin: 0 0 8px; font-size: 18px; }
+    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+    .card code, p code, li code { font: 13px var(--mono); background: #ffffff0f; padding: 1px 5px; border-radius: 4px; color: var(--text); }
+
+    pre { margin: 0; background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 22px; overflow: auto; font: 14px/1.6 var(--mono); }
+    .k { color: #c39bff; } .s { color: #9be29b; } .c { color: #6b7699; } .f { color: var(--in); }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+    ul.check { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+    ul.check li { padding-left: 28px; position: relative; color: var(--muted); }
+    ul.check li::before { content: ""; position: absolute; left: 0; top: 8px; width: 14px; height: 8px; border-left: 2px solid var(--ok); border-bottom: 2px solid var(--ok); transform: rotate(-45deg); }
+    ul.check li b { color: var(--text); font-weight: 600; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    td, th { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+    td:first-child { font-family: var(--mono); white-space: nowrap; color: var(--brand2); }
+
+    .support { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; background: linear-gradient(135deg, #1a2140, #141a2e); border: 1px solid var(--line); border-radius: 16px; padding: 28px 32px; }
+    .support p { margin: 6px 0 0; color: var(--muted); }
+
+    footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 32px; justify-content: space-between; }
+    .disclaimer { max-width: 46em; }
+
+    @media (max-width: 860px) {
+      .hero, .two { grid-template-columns: 1fr; }
+      .grid { grid-template-columns: 1fr; }
+      nav { display: none; }
+      .hero { padding-top: 56px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="logo" href="#"><img src="icon.svg" width="28" height="28" alt="">Habbui</a>
+      <nav>
+        <a href="#sdk">SDK</a>
+        <a href="#studio">Studio</a>
+        <a href="playground/">Demo</a>
+        <a href="https://github.com/denio4321/habbui">GitHub</a>
+        <a href="https://www.npmjs.com/package/habbui">npm</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <div>
+        <div class="eyebrow">Habbo HTML5 · Pixi v8</div>
+        <h1>Extensiones para Habbo, desde el propio cliente.</h1>
+        <p class="lead">Habbui lee los paquetes descifrados, detecta lo que se pinta en la sala y te deja poner interfaz encima.
+          Con la API de G-Node que ya conoces. Sin G-Earth, sin proxy y sin dependencias.</p>
+        <div class="cta">
+          <button class="btn install" id="copy" title="Copiar">$ npm install habbui</button>
+          <a class="btn primary" href="https://github.com/denio4321/habbui">Ver en GitHub →</a>
+        </div>
+      </div>
+      <div class="log" aria-label="Ejemplo del packet logger">
+        <div class="bar"><i></i><i></i><i></i><span class="t">Packet logger · 114_classic-js</span></div>
+        <p class="out">Outgoing[548] -&gt; [0][0][0][18][2]$[0][12]myworld_view[0][0]<span class="exp">{h:548}{s:"myworld_view"}{s:""}</span></p>
+        <p class="in">Incoming[2678] &lt;- [0][0][7][2][10]v[0][12]myworld_view…<span class="exp">{h:2678}{s:"myworld_view"}{s:""}{i:4}{s:"my"}{s:""}{i:0}{b:false}…</span></p>
+        <p class="out">Outgoing[2103] -&gt; [0][0][0][6][8]7[0][0][0][1]<span class="exp">{h:2103}{i:1}</span></p>
+        <p class="in">Incoming[636] &lt;- [0][0][0][6][2]|[0][0][0][1]<span class="exp">{h:636}{i:1}</span></p>
+      </div>
+    </div>
+
+    <section id="sdk">
+      <div class="wrap">
+        <h2>Un SDK, tres piezas</h2>
+        <p class="sub">Úsalo entero o solo la parte que necesites. Funciona en una extensión de Chrome, en un userscript o inyectado en el cliente de escritorio.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Paquetes</h3>
+            <p><code>Extension</code>, <code>HPacket</code>, <code>HMessage</code>, <code>HEntity</code>… con la API de G-Node. Intercepta, bloquea, modifica e inyecta. Registro en formato G-Earth con la estructura exacta que lee el cliente.</p>
+          </div>
+          <div class="card">
+            <h3>Sala y overlays</h3>
+            <p>Detecta los furnis y avatares que se están pintando y pégales gráficos de Pixi, imágenes, HTML o paneles. Siguen a la cámara y al zoom.</p>
+          </div>
+          <div class="card">
+            <h3>Interfaz sobre Pixi</h3>
+            <p>Paneles arrastrables y redimensionables, etiquetas ancladas a objetos y una capa Pixi encima de todo. Para cualquier app Pixi v8, no solo Habbo.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap two">
+        <pre><code><span class="k">import</span> { Extension, HDirection, HabboRoom } <span class="k">from</span> <span class="s">'habbui'</span>;
+
+<span class="k">const</span> ext = <span class="k">new</span> <span class="f">Extension</span>({ name: <span class="s">'hola'</span>, … });
+ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class="s">636</span>, (msg) =&gt; {
+  console.<span class="f">log</span>(<span class="s">'pong'</span>, msg.<span class="f">getPacket</span>().<span class="f">readInteger</span>());
+});
+<span class="k">await</span> ext.<span class="f">run</span>();
+
+<span class="c">// Una etiqueta encima de cada avatar</span>
+<span class="k">const</span> room = <span class="k">await</span> HabboRoom.<span class="f">attach</span>();
+<span class="k">for</span> (<span class="k">const</span> o <span class="k">of</span> room.<span class="f">objects</span>()) {
+  <span class="k">if</span> (o.kind === <span class="s">'avatar'</span>)
+    room.<span class="f">overlay</span>(o.id, { html: <span class="s">'★'</span> },
+      { anchor: [<span class="s">0.5</span>, <span class="s">0</span>], pivot: [<span class="s">0.5</span>, <span class="s">1</span>] });
+}</code></pre>
+        <div>
+          <h2>¿Vienes de G-Earth?</h2>
+          <p class="sub" style="margin-bottom:24px">Portar una extensión de G-Node es cambiar el <code>import</code>.</p>
+          <ul class="check">
+            <li><b>Misma API</b>: <code>interceptByNameOrHash</code>, <code>sendToServer</code>, <code>HPacket.read('iSB')</code>, expresiones <code>{h:…}{i:…}</code>.</li>
+            <li><b>Sin proxy</b>: Habbui trabaja dentro del cliente, antes del cifrado RC4.</li>
+            <li><b>Estructura exacta</b>: el registro sabe qué lee el cliente, no lo adivina.</li>
+            <li><b>Sin dependencias</b>: ni <code>buffer</code> ni <code>events</code>; un solo fichero de 50 KB.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="studio">
+      <div class="wrap">
+        <h2>Habbui Studio</h2>
+        <p class="sub">La herramienta al estilo G-Earth, como extensión de Chrome. Activa y desactiva módulos al vuelo; al desactivarlos se limpia todo lo que crearon.</p>
+        <table>
+          <tr><th>Módulo</th><th>Qué hace</th></tr>
+          <tr><td>Packet logger</td><td>Paquetes descifrados en los dos sentidos, con bytes y expresión G-Earth. Filtro, pausa y copiar.</td></tr>
+          <tr><td>Packet injector</td><td>Envía expresiones G-Earth al servidor o al cliente, con historial.</td></tr>
+          <tr><td>Room inspector</td><td>El id de cada objeto pintado en la sala y un recuadro en cada avatar.</td></tr>
+          <tr><td>Tus módulos</td><td>Un objeto con <code>setup(ctx)</code>. Interceptores, paneles y overlays se deshacen solos al desactivarlo.</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="support">
+          <div>
+            <h2 style="margin:0">Gratis y de código abierto</h2>
+            <p>Si Habbui te ahorra trabajo, puedes invitar a un café.</p>
+          </div>
+          <a class="btn primary" href="https://ko-fi.com/denio4321">☕ Apoyar en Ko-fi</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div>Habbui · MIT · hecho por <a href="https://github.com/denio4321">denio4321</a> en <a href="https://deniolabs.dev">deniolabs</a></div>
+      <div class="disclaimer">Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo prohíben las herramientas que modifican el cliente; usarlo es responsabilidad tuya.</div>
+    </div>
+  </footer>
+
+  <script>
+    const btn = document.getElementById('copy');
+    btn.addEventListener('click', () => navigator.clipboard.writeText('npm install habbui').then(() => {
+      btn.textContent = '✓ Copiado';
+      setTimeout(() => (btn.textContent = '$ npm install habbui'), 1500);
+    }));
+  </script>
+</body>
+</html>
