@@ -1,7 +1,7 @@
 // Tests del protocolo (node --test). Se importan desde el paquete compilado: `npm run build` antes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HPacket, HMessage, HDirection, HEntity, PacketInfoManager, toGEarthExpression, guessStructure, formatLogLine } from 'habbui/protocol';
+import { HPacket, HMessage, HDirection, HEntity, HEntityUpdate, PacketInfoManager, toGEarthExpression, guessStructure, formatLogLine } from 'habbui/protocol';
 
 const hex = (u) => Buffer.from(u).toString('hex');
 
@@ -66,6 +66,15 @@ test('HMessage y línea de log', () => {
   m.blocked = true;
   assert.equal(m.stringify().split('\t').slice(0, 3).join('|'), '1|3|TOCLIENT');
   assert.equal(formatLogLine({ direction: 0, headerId: 636, string: '[x]', blocked: true }), 'Incoming[636] <- [Blocked] [x]');
+});
+
+test('HEntityUpdate con un UserUpdate real (build 114)', () => {
+  // {i:2}{i:28}{i:22}{i:25}{s:"3.1"}{i:2}{i:2}{i:0}{s:"//eyb"}{i:27}{i:25}{i:25}{s:"3.1"}{i:0}{i:0}{i:0}{s:"mv 25,24,3.1///"}
+  const p = new HPacket('{h:515}{i:2}{i:28}{i:22}{i:25}{s:"3.1"}{i:2}{i:2}{i:0}{s:"//eyb"}{i:27}{i:25}{i:25}{s:"3.1"}{i:0}{i:0}{i:0}{s:"mv 25,24,3.1///"}');
+  const ups = HEntityUpdate.parse(p);
+  assert.equal(p.isEOF(), 1);
+  assert.deepEqual(ups.map((u) => [u.index, u.tile.x, u.tile.y, u.tile.z, u.headFacing, u.bodyFacing]), [[28, 22, 25, 3.1, 2, 2], [27, 25, 25, 3.1, 0, 0]]);
+  assert.deepEqual([ups[1].movingTo.x, ups[1].movingTo.y, ups[1].movingTo.z], [25, 24, 3.1]);
 });
 
 test('HEntity: ida y vuelta de un usuario', () => {

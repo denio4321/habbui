@@ -11,6 +11,6 @@
     "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
-    "habbui": "0.1.0"
+    "habbui": "0.1.1"
   }
 }

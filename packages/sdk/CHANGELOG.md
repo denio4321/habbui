@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- `HEntityUpdate` lee el entero que el cliente HTML5 envía entre la orientación y el estado (comprobado con un
+  `UserUpdate` real de la build 114). En 0.1.0 fallaba al parsear.
+
 ## 0.1.0
 
 Primera versión.

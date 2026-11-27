@@ -28,6 +28,8 @@ export class HEntityUpdate {
   tile: HPoint;
   headFacing: number;
   bodyFacing: number;
+  /** Entero entre la orientación y el estado; gnode-api lo llama así. */
+  jumpingPower: number;
   action = HAction.None as number;
   stance = HStance.Stand as number;
   sign: number | null = null;
@@ -38,7 +40,8 @@ export class HEntityUpdate {
   constructor(packet: HPacket) {
     this.index = packet.readInteger();
     this.tile = new HPoint(packet.readInteger(), packet.readInteger(), Number.parseFloat(packet.readString()));
-    [this.headFacing, this.bodyFacing] = packet.read('ii');
+    // Comprobado contra el cliente HTML5 (build 114): índice, x, y, z, cabeza, cuerpo, entero, estado.
+    [this.headFacing, this.bodyFacing, this.jumpingPower] = packet.read('iii');
     this.rawAction = packet.readString();
     for (const info of this.rawAction.split('/')) {
       const [key, value] = info.split(' ');
