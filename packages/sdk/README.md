@@ -124,6 +124,7 @@ room.onFrame((objects) => { /* antes de cada fotograma */ });
 | `offset` | Desplazamiento en píxeles. |
 | `zoom` | HTML: escalar con el zoom de la sala. |
 | `redraw` | Dibujo: `'once'` (y al cambiar de tamaño) o `'frame'`. |
+| `interactive` | `false` (por defecto, salvo paneles): solo visual, los clics pasan al juego y el texto no se selecciona. `true`: recibe ratón. |
 
 Los dibujos e imágenes de Pixi van **dentro de la sala** (encima de los furnis, debajo de las ventanas del juego). El
 HTML y los paneles van en una capa DOM encima de todo.

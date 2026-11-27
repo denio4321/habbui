@@ -86,6 +86,11 @@ export interface OverlayOptions extends Placement {
   redraw?: 'once' | 'frame';
   /** Ocultar si el objetivo no está en la sala o está oculto. Por defecto true. */
   hideWhenGone?: boolean;
+  /**
+   * Si el overlay recibe ratón y se puede seleccionar su texto. Con false es solo visual: los clics
+   * pasan al juego como si no estuviera. Por defecto false, salvo los paneles ({ panel }).
+   */
+  interactive?: boolean;
 }
 
 export interface Overlay {
@@ -105,6 +110,18 @@ export interface Overlay {
 
 const ZERO: Box = { x: 0, y: 0, width: 0, height: 0 };
 
+interface FrameInfo { layer: Container | undefined; scale: { x: number; y: number }; zoom: number }
+
+interface Snapshot {
+  frame: number;
+  scene: Any;
+  length: number;
+  sprites: RoomSprite[];
+  byId: Map<string, RoomSprite[]>;
+  views: Map<string, RoomObjectView>;
+  all: RoomObjectView[] | null;
+}
+
 export class HabboRoom {
   readonly win: Any;
   readonly target: PixiTarget;
@@ -115,11 +132,14 @@ export class HabboRoom {
   #overlays = new Set<OverlayImpl>();
   #dom?: DomLayer;
   #off: () => void;
+  #frame = 0;
+  #cache: Snapshot | null = null;
 
   private constructor(win: Any, target: PixiTarget) {
     this.win = win;
     this.target = target;
-    this.#off = target.beforeRender(() => this.#tick());
+    // Se registra antes que cualquier onFrame: cada fotograma empieza con la caché invalidada.
+    this.#off = target.beforeRender(() => { this.#frame++; this.#tick(); });
   }
 
   /** Espera al cliente y devuelve el acceso a la sala. */
@@ -176,38 +196,77 @@ export class HabboRoom {
     return this.scenes().reduce((a: Any, b: Any) => (!a || b.children.length > a.children.length ? b : a), undefined);
   }
 
-  /** Piezas pintadas ahora mismo (por defecto en la sala principal). */
-  sprites(scene: Any = this.mainScene()): RoomSprite[] {
-    if (!scene) return [];
-    const out: RoomSprite[] = [];
+  /**
+   * Instantánea de la escena, calculada como mucho una vez por fotograma y compartida por todos los
+   * overlays y llamadas. Las cajas (getBounds, lo caro) solo se calculan si alguien las lee.
+   */
+  #snapshot(scene: Any = this.mainScene()): Snapshot | null {
+    if (!scene) return null;
+    const c = this.#cache;
+    if (c && c.frame === this.#frame && c.scene === scene && c.length === scene.children.length) return c;
+    const byId = new Map<string, RoomSprite[]>();
+    const sprites: RoomSprite[] = [];
     for (const f of scene.children as Any[]) {
       if (f == null || !('identifier' in f)) continue;
       const s = this.#spriteOf(f);
-      if (s) out.push(s);
+      if (!s) continue;
+      sprites.push(s);
+      const a = byId.get(s.identifier); a ? a.push(s) : byId.set(s.identifier, [s]);
     }
-    return out;
+    const snap: Snapshot = { frame: this.#frame, scene, length: scene.children.length, sprites, byId, views: new Map(), all: null };
+    if (scene === this.mainScene()) this.#cache = snap;
+    return snap;
+  }
+
+  /** Piezas pintadas ahora mismo (por defecto en la sala principal). */
+  sprites(scene?: Any): RoomSprite[] {
+    return this.#snapshot(scene)?.sprites ?? [];
   }
 
   #spriteOf(flash: Any, pixi: Any = this.pixiOf(flash)): RoomSprite | null {
     if (!pixi || pixi.destroyed || !pixi.parent) return null;
-    let b: Box = ZERO;
-    try { const g = pixi.getBounds(); b = { x: g.x, y: g.y, width: g.width, height: g.height }; } catch { /* sin bounds */ }
-    return { flash, pixi, identifier: String(flash?.identifier ?? ''), tag: String(flash?.tag ?? ''), bounds: b };
+    let b: Box | null = null;
+    return {
+      flash, pixi,
+      identifier: String(flash?.identifier ?? ''),
+      tag: String(flash?.tag ?? ''),
+      get bounds() {
+        if (!b) {
+          b = ZERO;
+          try { const g = pixi.getBounds(); b = { x: g.x, y: g.y, width: g.width, height: g.height }; } catch { /* sin bounds */ }
+        }
+        return b;
+      },
+    };
+  }
+
+  #view(snap: Snapshot, id: string): RoomObjectView | undefined {
+    let v = snap.views.get(id);
+    if (v) return v;
+    const sprites = snap.byId.get(id);
+    if (!sprites) return undefined;
+    const tags = [...new Set(sprites.map((s) => s.tag).filter(Boolean))];
+    const kind = tags.includes('avatar') ? 'avatar' : tags.some((t) => t.startsWith('plane')) ? 'room' : 'object';
+    let b: Box | null = null;
+    v = {
+      id, kind, tags, sprites,
+      get bounds() { return (b ??= union(sprites.filter((s) => s.pixi.visible && s.bounds.width > 0).map((s) => s.bounds))); },
+    } as RoomObjectView;
+    snap.views.set(id, v);
+    return v;
   }
 
   /** Objetos de la sala agrupando sus piezas por `identifier`. */
   objects(scene?: Any): RoomObjectView[] {
-    const by = new Map<string, RoomSprite[]>();
-    for (const s of this.sprites(scene)) { const a = by.get(s.identifier); a ? a.push(s) : by.set(s.identifier, [s]); }
-    return [...by].map(([id, sprites]) => {
-      const tags = [...new Set(sprites.map((s) => s.tag).filter(Boolean))];
-      const kind = tags.includes('avatar') ? 'avatar' : tags.some((t) => t.startsWith('plane')) ? 'room' : 'object';
-      return { id, kind, tags, sprites, bounds: union(sprites.filter((s) => s.pixi.visible && s.bounds.width > 0).map((s) => s.bounds)) } as RoomObjectView;
-    });
+    const snap = this.#snapshot(scene);
+    if (!snap) return [];
+    return (snap.all ??= [...snap.byId.keys()].map((id) => this.#view(snap, id)!));
   }
 
+  /** Un objeto por su id (búsqueda directa, sin recorrer la sala). */
   object(id: string | number, scene?: Any): RoomObjectView | undefined {
-    return this.objects(scene).find((o) => o.id === String(id));
+    const snap = this.#snapshot(scene);
+    return snap ? this.#view(snap, String(id)) : undefined;
   }
 
   /** Llama a cb con los objetos de la sala en cada fotograma (antes de pintar). */
@@ -261,7 +320,8 @@ export class HabboRoom {
       const C = this.target.containerClass();
       layer = new C();
       (layer as Any).label = 'habbui:room-overlays';
-      (layer as Any).eventMode = 'none';
+      // 'passive': la capa no recibe eventos, pero deja pasarlos a los overlays interactivos.
+      (layer as Any).eventMode = 'passive';
       this.#layers.set(canvasNode, layer);
     }
     const kids = canvasNode.children;
@@ -277,10 +337,15 @@ export class HabboRoom {
   /** @internal */
   _forget(o: OverlayImpl) { this.#overlays.delete(o); }
 
+  /** Una vez por fotograma: la capa, la escala CSS y el zoom se calculan aquí y no en cada overlay. */
   #tick() {
     if (!this.#overlays.size) return;
-    const layer = this._pixiLayer();
-    for (const o of this.#overlays) o.update(layer);
+    const layer = this._pixiLayer() as Any;
+    let scale = { x: 1, y: 1 }, zoom = 1;
+    if (this.#dom) scale = this.target.cssScale(this.target.canvas.getBoundingClientRect());
+    if (layer) { const a = layer.toGlobal({ x: 0, y: 0 }), z = layer.toGlobal({ x: 1, y: 0 }); zoom = Math.hypot(z.x - a.x, z.y - a.y); }
+    const f: FrameInfo = { layer, scale, zoom };
+    for (const o of this.#overlays) o.update(f);
   }
 
   dispose() {
@@ -312,6 +377,7 @@ class OverlayImpl implements Overlay {
     this.#place = { anchor: [0, 0], pivot: [0, 0], offset: { x: 0, y: 0 }, zoom: false };
     this.set(opts);
     const t = room.target;
+    const interactive = opts.interactive ?? (typeof content === 'object' && 'panel' in content);
 
     if (typeof content === 'function' || 'draw' in content) {
       this.#draw = typeof content === 'function' ? content : content.draw;
@@ -333,17 +399,19 @@ class OverlayImpl implements Overlay {
         (el as HTMLImageElement).src = typeof src === 'string' ? src : (src as HTMLCanvasElement).toDataURL?.() ?? (src as HTMLImageElement).src;
         if (content.width) el.style.width = content.width + 'px';
         if (content.height) el.style.height = content.height + 'px';
-        el.classList.add('pi-passthrough');
       } else {
         const html = content.html;
         if (typeof html === 'string') { el = document.createElement('div'); el.innerHTML = html; } else el = html;
       }
+      // Solo visual: ni ratón ni selección de texto; los clics llegan al juego.
+      if (!interactive) el.classList.add('pi-passthrough');
       el.style.position = 'absolute';
       el.style.left = '0'; el.style.top = '0';
       el.style.willChange = 'transform';
       dom.frame.append(el);
       this.element = el;
     }
+    if (this.container) (this.container as Any).eventMode = interactive ? 'static' : 'none';
   }
 
   #newContainer(): Container {
@@ -392,27 +460,34 @@ class OverlayImpl implements Overlay {
 
   redraw() { this.#drawn = false; }
 
-  update(layer: Container | undefined) {
+  /** Último estado escrito: solo se toca Pixi o el DOM si algo cambió. */
+  #lastPos = '';
+  #lastTransform = '';
+  #visible: boolean | null = null;
+
+  update(f: FrameInfo) {
     if (this.#destroyed) return;
     const t = this.resolve();
     const shown = !!t && t.bounds.width > 0 && (!('pixi' in t) || (t as RoomSprite).pixi.visible !== false);
-    const hide = this.opts.hideWhenGone !== false;
-    if (!shown) { if (hide) this.#setVisible(false); return; }
+    if (!shown) { if (this.opts.hideWhenGone !== false) this.#setVisible(false); return; }
     this.#setVisible(true);
     const b = t!.bounds;
     const { anchor, pivot, offset } = this.#place;
     const gx = b.x + b.width * anchor[0], gy = b.y + b.height * anchor[1];
+    const layer: Any = f.layer;
 
     if (this.container) {
       if (!layer) return;
       const c: Any = this.container;
-      if (c.parent !== layer) (layer as Any).addChild(c);
-      const p = (layer as Any).toLocal({ x: gx, y: gy });
-      const q0 = (layer as Any).toLocal({ x: b.x, y: b.y });
-      const q1 = (layer as Any).toLocal({ x: b.x + b.width, y: b.y + b.height });
+      if (c.parent !== layer) layer.addChild(c);
+      const p = layer.toLocal({ x: gx, y: gy });
       const [iw, ih] = this.#imgSize ?? [0, 0];
-      c.position.set(p.x + offset.x - iw * pivot[0], p.y + offset.y - ih * pivot[1]);
+      const x = p.x + offset.x - iw * pivot[0], y = p.y + offset.y - ih * pivot[1];
+      const pos = `${x.toFixed(1)},${y.toFixed(1)}`;
+      if (pos !== this.#lastPos) { c.position.set(x, y); this.#lastPos = pos; }
       if (this.#ctx && this.#draw) {
+        const q0 = layer.toLocal({ x: b.x, y: b.y });
+        const q1 = layer.toLocal({ x: b.x + b.width, y: b.y + b.height });
         this.#ctx.width = q1.x - q0.x;
         this.#ctx.height = q1.y - q0.y;
         this.#ctx.target = t!;
@@ -425,22 +500,20 @@ class OverlayImpl implements Overlay {
         }
       }
     } else if (this.element) {
-      const target = this.room.target;
-      const rect = target.canvas.getBoundingClientRect();
-      const k = target.cssScale(rect);
-      let zoom = 1;
-      if (this.#place.zoom && layer) {
-        const a = (layer as Any).toGlobal({ x: 0, y: 0 }), z = (layer as Any).toGlobal({ x: 1, y: 0 });
-        zoom = Math.hypot(z.x - a.x, z.y - a.y);
+      const x = gx * f.scale.x + offset.x, y = gy * f.scale.y + offset.y;
+      const zoom = this.#place.zoom ? f.zoom : 1;
+      const tr = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(${-pivot[0] * 100}%, ${-pivot[1] * 100}%)${zoom !== 1 ? ` scale(${zoom.toFixed(3)})` : ''}`;
+      if (tr !== this.#lastTransform) {
+        this.element.style.transformOrigin = `${pivot[0] * 100}% ${pivot[1] * 100}%`;
+        this.element.style.transform = tr;
+        this.#lastTransform = tr;
       }
-      const x = gx * k.x + offset.x, y = gy * k.y + offset.y;
-      this.element.style.transformOrigin = `${pivot[0] * 100}% ${pivot[1] * 100}%`;
-      this.element.style.transform =
-        `translate(${x}px, ${y}px) translate(${-pivot[0] * 100}%, ${-pivot[1] * 100}%)${zoom !== 1 ? ` scale(${zoom})` : ''}`;
     }
   }
 
   #setVisible(v: boolean) {
+    if (this.#visible === v) return;
+    this.#visible = v;
     if (this.container) (this.container as Any).visible = v;
     if (this.element) this.element.style.display = v ? '' : 'none';
   }

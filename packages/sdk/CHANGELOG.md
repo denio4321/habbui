@@ -4,6 +4,15 @@
 
 - `HEntityUpdate` lee el entero que el cliente HTML5 envía entre la orientación y el estado (comprobado con un
   `UserUpdate` real de la build 114). En 0.1.0 fallaba al parsear.
+- Rendimiento: `HabboRoom` calcula la escena una vez por fotograma, busca objetos por id sin recorrer la sala y solo
+  calcula las cajas que se leen. En una sala de 348 objetos, localizarlos todos pasa de 190 ms a 1,4 ms por fotograma.
+- Rendimiento: los overlays y anclajes solo escriben en el DOM o en Pixi cuando cambian; la escala y el zoom se
+  calculan una vez por fotograma; el puente copia cada paquete entrante una sola vez.
+- El registro de paquetes calcula `string`, `expression` y `structure` solo cuando se leen.
+- Nueva opción `interactive` en los overlays de sala. Por defecto son solo visuales (los clics pasan al juego y su
+  texto no se selecciona), salvo los paneles.
+- `ModuleManager`: `setHidden()`, `toggleHidden()` y `hidden` para ocultar todos los paneles; pestaña en el borde
+  izquierdo y atajo Alt+H.
 
 ## 0.1.0
 

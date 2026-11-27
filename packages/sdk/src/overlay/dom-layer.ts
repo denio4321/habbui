@@ -55,7 +55,8 @@ const BASE_CSS = `
 .pi-frame.clip { overflow: hidden; }
 .pi-frame > * { pointer-events: auto; }
 .pi-frame > .pi-anchor { position: absolute; left: 0; top: 0; will-change: transform; }
-.pi-passthrough, .pi-frame > .pi-passthrough { pointer-events: none; }
+.pi-passthrough, .pi-frame > .pi-passthrough { pointer-events: none; user-select: none; -webkit-user-select: none; }
+.pi-frame.pi-hidden > .pi-panel, .pi-frame.pi-hidden > .pi-toasts { display: none !important; }
 `;
 
 /** Eventos que no dejamos salir de la interfaz. Los de soltar/cancelar salen siempre. */
@@ -188,11 +189,11 @@ class AnchorImpl implements Anchor {
     const o = this.options;
     const node: any = this.target;
     if (node.destroyed) {
-      if (o.removeOnDestroy !== false) this.destroy(); else this.element.style.display = 'none';
+      if (o.removeOnDestroy !== false) this.destroy(); else this.#show(false);
       return;
     }
-    if (o.hideWhenHidden !== false && !t.isShown(node)) { this.element.style.display = 'none'; return; }
-    if (this.element.style.display === 'none') this.element.style.display = '';
+    if (o.hideWhenHidden !== false && !t.isShown(node)) { this.#show(false); return; }
+    this.#show(true);
 
     let g: Point;
     if (o.bounds) {
@@ -212,11 +213,21 @@ class AnchorImpl implements Anchor {
       const p1 = node.toGlobal({ x: 1, y: 0 });
       let z = Math.hypot(p1.x - p0.x, p1.y - p0.y) * k.x;
       if (typeof o.scale === 'object') z = Math.min(o.scale.max ?? Infinity, Math.max(o.scale.min ?? 0, z));
-      scalePart = ` scale(${z})`;
-      this.element.style.transformOrigin = `${ax * 100}% ${ay * 100}%`;
+      scalePart = ` scale(${z.toFixed(3)})`;
     }
-    this.element.style.transform =
-      `translate(${x}px, ${y}px) translate(${-ax * 100}%, ${-ay * 100}%)${scalePart}`;
+    const tr = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(${-ax * 100}%, ${-ay * 100}%)${scalePart}`;
+    if (tr === this.#last) return; // nada que escribir: evita recalcular estilos en cada fotograma
+    this.#last = tr;
+    if (scalePart) this.element.style.transformOrigin = `${ax * 100}% ${ay * 100}%`;
+    this.element.style.transform = tr;
+  }
+
+  #last = '';
+  #shown: boolean | null = null;
+  #show(v: boolean) {
+    if (this.#shown === v) return;
+    this.#shown = v;
+    this.element.style.display = v ? '' : 'none';
   }
 
   destroy() {

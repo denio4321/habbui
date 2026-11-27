@@ -16,7 +16,8 @@ recarga el juego.
 
 ## Módulos integrados
 
-Se activan y desactivan desde el panel **Habbui Studio**; el estado se guarda entre sesiones.
+Se activan y desactivan desde el panel **Habbui Studio**; el estado se guarda entre sesiones. Para ocultar todos los
+paneles de golpe: la pestaña con el icono en el borde izquierdo o **Alt+H**. Los overlays de la sala siguen visibles.
 
 | Módulo | |
 | --- | --- |

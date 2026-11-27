@@ -58,14 +58,34 @@ export const packetLogger: ModuleDefinition = {
       .writeText(entries.filter(visible).map((e) => `${formatLogLine(e)}\n${e.expression}`).join('\n\n'))
       .then(() => ctx.ui.toast('Copiado al portapapeles'));
 
+    // Los paquetes se acumulan y se pintan por lotes, una vez por fotograma como mucho, y solo si
+    // el panel se ve: plegado, en pausa o con Studio oculto no se toca el DOM.
+    let pending: PacketLogEntry[] = [];
+    let scheduled = false;
+    let stale = false;
+    const shown = () => !pause.checked && !panel.root.classList.contains('collapsed') && panel.root.offsetParent !== null;
+    const flush = () => {
+      scheduled = false;
+      count.textContent = `${entries.length} paquetes`;
+      if (!shown()) { stale = true; pending = []; return; }
+      if (stale) { stale = false; pending = []; render(); return; }
+      const fresh = pending.filter(visible).slice(-200);
+      pending = [];
+      if (!fresh.length) return;
+      const frag = document.createDocumentFragment();
+      for (let i = fresh.length - 1; i >= 0; i--) frag.append(row(fresh[i]));
+      list.prepend(frag);
+      while (list.childElementCount > 200) list.lastChild!.remove();
+    };
     ctx.ext.onPacketLog((e) => {
       entries.push(e);
-      if (entries.length > 5000) entries.shift();
-      count.textContent = `${entries.length} paquetes`;
-      if (pause.checked || !visible(e)) return;
-      list.prepend(row(e));
-      while (list.childElementCount > 200) list.lastChild!.remove();
+      if (entries.length > 5000) entries.splice(0, entries.length - 5000);
+      pending.push(e);
+      if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
     });
+    // Al despausar o desplegar, ponerse al día.
+    pause.addEventListener('change', () => { if (!pause.checked) render(); });
+    new MutationObserver(() => { if (shown() && stale) { stale = false; render(); } }).observe(panel.root, { attributes: true, attributeFilter: ['class'] });
     render();
   },
 };

@@ -28,11 +28,11 @@ export interface PacketLogEntry {
   /** Paquete completo ([len][header][datos]) tal como lo vio el cliente o el servidor. */
   packet: HPacket;
   /** Bytes en formato G-Earth: [0][0][0][6][8]7… */
-  string: string;
+  readonly string: string;
   /** Expresión G-Earth: {h:2103}{i:42} (o {out:Nombre}{i:42} si hay nombre). */
-  expression: string;
+  readonly expression: string;
   /** Estructura (letras de HPacket.read). */
-  structure: string;
+  readonly structure: string;
   /** true si la estructura es la real (leída por el cliente); false si es una suposición. */
   exact: boolean;
   blocked: boolean;
@@ -135,12 +135,15 @@ export class HabboClientBridge {
 
   #log(direction: HDirection, packet: HPacket, structure: string | null, flags: { blocked?: boolean; injected?: boolean; edited?: boolean } = {}) {
     if (!this.#logListeners.length) return;
-    const st = structure ?? guessStructure(packet);
+    // Bytes, expresión y estructura supuesta son caros: se calculan solo si alguien los lee.
+    const self = this;
+    let st: string | null = structure, str: string | null = null, exp: string | null = null;
     const entry: PacketLogEntry = {
       time: Date.now(), direction, headerId: packet.headerId(), packet,
-      string: packet.toString(),
-      expression: toGEarthExpression(packet, st, direction, this.nameOf(direction, packet.headerId())),
-      structure: st, exact: structure !== null,
+      get string() { return (str ??= packet.toString()); },
+      get structure() { return (st ??= guessStructure(packet)); },
+      get expression() { return (exp ??= toGEarthExpression(packet, this.structure, direction, self.nameOf(direction, packet.headerId()))); },
+      exact: structure !== null,
       blocked: !!flags.blocked, injected: !!flags.injected, edited: !!flags.edited,
     };
     for (const fn of [...this.#logListeners]) { try { fn(entry); } catch (e) { console.error('[habbui] log', e); } }
@@ -293,14 +296,15 @@ export class HabboClientBridge {
     while (pos + 4 <= bytes.length) {
       const len = view.getInt32(pos);
       if (pos + 4 + len > bytes.length) break;
-      const raw = bytes.slice(pos, pos + 4 + len);
+      const raw = bytes.subarray(pos, pos + 4 + len); // HPacket copia: una sola copia por paquete
       pos += 4 + len;
-      const original = new HPacket(raw);
-      const msg = new HMessage(new HPacket(raw), HDirection.TOCLIENT, this.#index++);
+      const packet = new HPacket(raw);
+      const msg = new HMessage(packet, HDirection.TOCLIENT, this.#index++);
       this.#dispatch(msg);
-      if (msg.blocked) { changed = true; this.#log(HDirection.TOCLIENT, original, null, { blocked: true }); continue; }
+      if (msg.blocked) { changed = true; this.#log(HDirection.TOCLIENT, new HPacket(raw), null, { blocked: true }); continue; }
       const p = msg.getPacket();
-      const edited = p.isReplaced() || !p.equals(original);
+      // Toda edición de HPacket marca isReplaced; setPacket() cambia el objeto.
+      const edited = p !== packet || p.isReplaced();
       if (edited) changed = true;
       this.#batchFlags.push({ edited });
       out.push(p.toBytes());
@@ -382,12 +386,14 @@ export class HabboClientBridge {
     if (id == null || id < 0 || !encoder) return this.#origSend.call(conn, composer, ...rest);
     const values = composer.getMessageArray();
     const raw = this.#toU8(encoder.encode(id, values));
-    const original = new HPacket(raw);
-    const msg = new HMessage(new HPacket(raw), HDirection.TOSERVER, this.#index++);
+    const packet = new HPacket(raw);
+    const msg = new HMessage(packet, HDirection.TOSERVER, this.#index++);
     this.#dispatch(msg);
     const p = msg.getPacket();
-    const edited = p.isReplaced() || !p.equals(original);
-    this.#log(HDirection.TOSERVER, msg.blocked ? original : p, edited ? null : this.#outgoingStructure(values, encoder), { blocked: msg.blocked, edited });
+    const edited = p !== packet || p.isReplaced();
+    if (this.#logListeners.length) {
+      this.#log(HDirection.TOSERVER, msg.blocked ? new HPacket(raw) : p, edited ? null : this.#outgoingStructure(values, encoder), { blocked: msg.blocked, edited });
+    }
     if (msg.blocked) return false;
     if (!edited) return this.#origSend.call(conn, composer, ...rest);
     return this.#writeRaw(p.toBytes());

@@ -224,6 +224,51 @@ export class ModuleManager extends Emitter {
     };
     this.on('change', render);
     render();
+    this.#installToggle();
+  }
+
+  // ---------- mostrar / ocultar ----------
+
+  #hidden = false;
+
+  /** ¿Están ocultos los paneles? (los overlays de la sala siguen visibles). */
+  get hidden(): boolean { return this.#hidden; }
+
+  /** Oculta o muestra de golpe el gestor y los paneles de todos los módulos. */
+  setHidden(v: boolean): void {
+    this.#hidden = v;
+    this.#ui?.dom.frame.classList.toggle('pi-hidden', v);
+    localStorage.setItem('habbui:hidden', v ? '1' : '0');
+    this.emit('visibility', v);
+  }
+  toggleHidden(): void { this.setHidden(!this.#hidden); }
+
+  /** Pestaña en el borde izquierdo y atajo Alt+H. */
+  #installToggle() {
+    const frame = this.#ui!.dom.frame;
+    this.#ui!.dom.addCss(`
+      .pi-launcher { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 22px; height: 46px;
+        display: grid; place-items: center; cursor: pointer; border: 1px solid rgba(255,255,255,.14); border-left: 0;
+        border-radius: 0 8px 8px 0; background: rgba(18,22,30,.82); opacity: .55; transition: opacity .15s, width .15s; }
+      .pi-launcher:hover, .pi-launcher:focus-visible { opacity: 1; width: 26px; outline: none; }
+      .pi-launcher svg { width: 14px; height: 14px; }
+      .pi-frame.pi-hidden .pi-launcher { opacity: .35; }
+    `);
+    const btn = h('button', {
+      class: 'pi-launcher', type: 'button', title: 'Mostrar u ocultar Habbui (Alt+H)', 'aria-label': 'Mostrar u ocultar Habbui',
+      onclick: () => this.toggleHidden(),
+    });
+    btn.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,8 92,29 50,50 8,29" fill="#94aaff"/><polygon points="8,29 50,50 50,92 8,71" fill="#5c70e6"/><polygon points="50,50 92,29 92,71 50,92" fill="#3a48aa"/></svg>';
+    frame.append(btn);
+
+    // Alt+H en fase de captura para que el juego no lo reciba.
+    const win = frame.ownerDocument.defaultView ?? window;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') { e.preventDefault(); e.stopImmediatePropagation(); this.toggleHidden(); }
+    };
+    win.addEventListener('keydown', onKey, true);
+
+    this.setHidden(localStorage.getItem('habbui:hidden') === '1');
   }
 }
 
