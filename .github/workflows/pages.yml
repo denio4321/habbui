@@ -31,12 +31,7 @@ jobs:
       - run: npm test
       # Web + demo en vivo (el playground de Pixi con el SDK recién compilado).
       - name: Montar la web
-        run: |
-          mkdir -p _site/playground/host/dist _site/dist
-          cp -r site/. _site/
-          cp packages/sdk/playground/index.html packages/sdk/playground/demo-mod.js _site/playground/
-          cp packages/sdk/playground/host/dist/host.js _site/playground/host/dist/
-          cp packages/sdk/dist/habbui.iife.js _site/dist/
+        run: npm run site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

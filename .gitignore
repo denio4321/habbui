@@ -7,3 +7,4 @@ examples/extension-template/habbui.iife.js
 Thumbs.db
 .claude/
 dist-dev/
+_site/

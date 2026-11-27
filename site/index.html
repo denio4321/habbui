@@ -43,7 +43,7 @@
     .lang button:focus-visible { outline: 2px solid var(--brand2); outline-offset: -2px; }
 
     .hero { padding-top: 80px; padding-bottom: 64px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
-    h1 { font-size: clamp(34px, 4.6vw, 50px); line-height: 1.08; margin: 0 0 20px; letter-spacing: -0.02em; }
+    h1 { font-size: clamp(34px, 4.6vw, 50px); line-height: 1.08; margin: 0 0 20px; letter-spacing: -0.02em; text-wrap: balance; }
     .lead { font-size: 18px; color: var(--muted); max-width: 32em; margin: 0; }
     .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
     .btn { display: inline-flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: none; cursor: pointer; font-size: 15px; }
@@ -70,12 +70,18 @@
     .demo figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; }
 
     section { padding: 64px 0; border-top: 1px solid var(--line); }
-    h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; }
-    .sub { color: var(--muted); margin: 0 0 32px; max-width: 44em; }
+    h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; text-wrap: balance; }
+    .sub { color: var(--muted); margin: 0 0 32px; max-width: 62ch; text-wrap: pretty; }
     .parts { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
     .parts li { display: grid; grid-template-columns: 15rem 1fr; gap: 8px 32px; padding: 22px 0; border-bottom: 1px solid var(--line); }
     .parts h3 { margin: 0 0 6px; font-size: 18px; }
-    .parts p { margin: 0; color: var(--muted); max-width: 60ch; }
+    .parts p { margin: 0; color: var(--muted); max-width: 62ch; text-wrap: pretty; }
+    .parts .name { font-weight: 600; padding-top: 1px; }
+    .parts p code { font-size: 12.5px; }
+    .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; font-weight: 600; }
+    .more::after { content: ""; width: 7px; height: 7px; border-top: 1.75px solid currentColor; border-right: 1.75px solid currentColor; transform: rotate(45deg); transition: transform .2s cubic-bezier(.16,1,.3,1); }
+    .more:hover { text-decoration: none; }
+    .more:hover::after { transform: translateX(3px) rotate(45deg); }
     code { font: 13px var(--mono); background: #ffffff0f; padding: 1px 5px; border-radius: 4px; color: var(--text); }
     .parts .imp { font: 13px/1.6 var(--mono); color: var(--brand2); background: none; padding: 3px 0 0; height: fit-content; }
 
@@ -85,14 +91,8 @@
     .two { display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; align-items: start; }
     .two p { color: var(--muted); margin: 0 0 14px; }
 
-    table { width: 100%; border-collapse: collapse; font-size: 15px; }
-    td, th { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; font-size: 13px; }
-    td:first-child { white-space: nowrap; font-weight: 600; }
-    td:last-child { color: var(--muted); }
-
-    .support { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-    .support p { margin: 0; color: var(--muted); max-width: 40em; }
+    .support { display: flex; align-items: center; gap: 20px 28px; flex-wrap: wrap; }
+    .support p { margin: 0; color: var(--muted); max-width: 52ch; text-wrap: pretty; }
 
     footer { padding: 36px 0 52px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
     footer .wrap { display: grid; gap: 10px; }
@@ -192,12 +192,13 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       <div class="wrap">
         <h2>Habbui Studio</h2>
         <p class="sub" data-i18n="studio.sub"></p>
-        <table>
-          <tr><td>Packet logger</td><td data-i18n="studio.logger"></td></tr>
-          <tr><td>Packet injector</td><td data-i18n="studio.injector"></td></tr>
-          <tr><td>Room inspector</td><td data-i18n="studio.inspector"></td></tr>
-          <tr><td data-i18n="studio.ownName"></td><td data-i18n="studio.own"></td></tr>
-        </table>
+        <ul class="parts">
+          <li><span class="name">Packet logger</span><p data-i18n="studio.logger"></p></li>
+          <li><span class="name">Packet injector</span><p data-i18n="studio.injector"></p></li>
+          <li><span class="name">Room inspector</span><p data-i18n="studio.inspector"></p></li>
+          <li><span class="name" data-i18n="studio.ownName"></span><p data-i18n-html="studio.own"></p></li>
+        </ul>
+        <a class="more" id="guide" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="studio.guide"></a>
       </div>
     </section>
 
@@ -238,12 +239,14 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'gearth.p1': 'Para portar una extensión de G-Node normalmente basta con cambiar el import y pasarle la tabla de nombres de paquetes.',
         'gearth.p2': 'No hace falta proxy: Habbui se engancha a la conexión del propio cliente, así que ve los paquetes salientes antes del cifrado RC4 y los entrantes antes de que se procesen.',
         'gearth.p3': 'El paquete no tiene dependencias. La versión para script suelto ocupa unos 50 KB.',
-        'studio.sub': 'Una extensión de Chrome parecida a G-Earth, hecha con el SDK. Los módulos se activan y desactivan desde un panel, y al desactivarlos se quita todo lo que pusieron.',
+        'studio.sub': 'Una extensión de Chrome parecida a G-Earth, hecha con el SDK. El botón del borde izquierdo (o Alt+H) abre el menú: activas y apagas módulos, instalas los tuyos y fijas los paneles que quieres tener siempre a mano. Al apagar un módulo se quita todo lo que puso.',
         'studio.logger': 'Paquetes descifrados en los dos sentidos, con bytes y expresión. Filtro, pausa y copiar.',
         'studio.injector': 'Envía expresiones de G-Earth al servidor o al cliente. Guarda un historial.',
         'studio.inspector': 'Pone el id encima de cada objeto de la sala y un recuadro en los avatares.',
         'studio.ownName': 'Módulos propios',
-        'studio.own': 'Un objeto con setup(ctx). Lo que registra a través de ctx se limpia solo.',
+        'studio.own': 'Un archivo <code>.js</code> que se instala desde el menú. Lo que registra a través de <code>ctx</code> se limpia solo al apagarlo.',
+        'studio.guide': 'Cómo escribir módulos y extensiones',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
         'support.text': 'Habbui es gratis y de código abierto. Si te sirve y quieres apoyarlo, puedes hacerlo en Ko-fi.',
         'footer.by': 'Hecho por',
         'footer.disclaimer': 'Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo no permiten herramientas que modifiquen el cliente: úsalo bajo tu responsabilidad.',
@@ -269,12 +272,14 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'gearth.p1': 'Porting a G-Node extension is usually a matter of changing the import and passing a packet name table.',
         'gearth.p2': 'No proxy needed: Habbui hooks the client\'s own connection, so it sees outgoing packets before RC4 encryption and incoming ones before they are processed.',
         'gearth.p3': 'The package has no dependencies. The standalone script build is about 50 KB.',
-        'studio.sub': 'A Chrome extension in the spirit of G-Earth, built with the SDK. Modules are turned on and off from a panel, and turning one off removes everything it added.',
+        'studio.sub': 'A Chrome extension in the spirit of G-Earth, built with the SDK. The button on the left edge (or Alt+H) opens the menu: turn modules on and off, install your own and pin the panels you want to keep at hand. Turning a module off removes everything it added.',
         'studio.logger': 'Decrypted packets in both directions, with bytes and expression. Filter, pause and copy.',
         'studio.injector': 'Sends G-Earth expressions to the server or the client. Keeps a history.',
         'studio.inspector': 'Shows the id above every room object and a box around avatars.',
         'studio.ownName': 'Your own modules',
-        'studio.own': 'An object with setup(ctx). Whatever it registers through ctx is cleaned up for you.',
+        'studio.own': 'A <code>.js</code> file installed from the menu. Whatever it registers through <code>ctx</code> is cleaned up when you turn it off.',
+        'studio.guide': 'How to write modules and extensions',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.md',
         'support.text': 'Habbui is free and open source. If it is useful to you and you want to support it, you can do so on Ko-fi.',
         'footer.by': 'Made by',
         'footer.disclaimer': 'Independent project, not affiliated with Sulake or Habbo. Habbo\'s terms of use do not allow tools that modify the client: use it at your own risk.',
@@ -300,12 +305,14 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'gearth.p1': 'Para portar uma extensão do G-Node, normalmente basta trocar o import e passar a tabela de nomes de pacotes.',
         'gearth.p2': 'Não precisa de proxy: o Habbui se conecta à conexão do próprio cliente, então vê os pacotes de saída antes da criptografia RC4 e os de entrada antes de serem processados.',
         'gearth.p3': 'O pacote não tem dependências. A versão em script avulso tem uns 50 KB.',
-        'studio.sub': 'Uma extensão do Chrome parecida com o G-Earth, feita com o SDK. Os módulos são ligados e desligados por um painel, e ao desligar um módulo tudo o que ele colocou é removido.',
+        'studio.sub': 'Uma extensão do Chrome parecida com o G-Earth, feita com o SDK. O botão na borda esquerda (ou Alt+H) abre o menu: você liga e desliga módulos, instala os seus e fixa os painéis que quer ter sempre à mão. Ao desligar um módulo, tudo o que ele colocou é removido.',
         'studio.logger': 'Pacotes descriptografados nos dois sentidos, com bytes e expressão. Filtro, pausa e copiar.',
         'studio.injector': 'Envia expressões do G-Earth ao servidor ou ao cliente. Guarda um histórico.',
         'studio.inspector': 'Mostra o id acima de cada objeto do quarto e um quadro nos avatares.',
         'studio.ownName': 'Seus módulos',
-        'studio.own': 'Um objeto com setup(ctx). O que ele registra pelo ctx é limpo automaticamente.',
+        'studio.own': 'Um arquivo <code>.js</code> instalado pelo menu. O que ele registra pelo <code>ctx</code> é limpo quando você o desliga.',
+        'studio.guide': 'Como escrever módulos e extensões',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.pt.md',
         'support.text': 'O Habbui é gratuito e de código aberto. Se ele te ajuda e você quiser apoiar, pode fazer isso no Ko-fi.',
         'footer.by': 'Feito por',
         'footer.disclaimer': 'Projeto independente, sem relação com a Sulake ou o Habbo. Os termos de uso do Habbo não permitem ferramentas que modificam o cliente: use por sua conta e risco.',
@@ -327,6 +334,9 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
       document.title = t['meta.title'];
       for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n] ?? el.textContent;
+      // Solo textos nuestros (la tabla T de arriba), nunca nada que venga de fuera.
+      for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = t[el.dataset.i18nHtml] ?? el.innerHTML;
+      document.getElementById('guide').href = t['studio.guideHref'];
       for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
     };
 
