@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Mi extensión para Habbo",
+  "version": "0.1.0",
+  "description": "Plantilla mínima con el SDK de Habbui, sin módulos ni Studio.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.habbo.fi/*"],
+      "js": ["habbui.iife.js", "content.js"],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": true
+    }
+  ]
+}

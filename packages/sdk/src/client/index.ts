@@ -1,0 +1,9 @@
+/** Integración con el cliente HTML5 de Habbo: conexión, extensiones y sala. */
+export { HabboClientBridge, findClientWindow } from './bridge';
+export type { ClientInfo, PacketHandler, PacketLogEntry, PacketLogListener } from './bridge';
+export { Extension } from './extension';
+export type { ExtensionInfo, ExtensionOptions } from './extension';
+export { HabboRoom } from './room';
+export type {
+  RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, OverlayOptions, Placement, Overlay, DrawContext, Box,
+} from './room';

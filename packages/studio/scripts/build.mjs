@@ -1,0 +1,26 @@
+// Empaqueta Habbui Studio como extensión de Chrome lista para "Cargar descomprimida": packages/studio/dist
+import { build } from 'esbuild';
+import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+
+rmSync('dist', { recursive: true, force: true });
+mkdirSync('dist', { recursive: true });
+
+await build({
+  entryPoints: ['src/content.ts'],
+  bundle: true,
+  format: 'iife',
+  target: 'es2022',
+  outfile: 'dist/content.js',
+  minify: true,
+  legalComments: 'none',
+  banner: { js: '/*! Habbui Studio · MIT */' },
+  external: ['pixi.js'],
+  logLevel: 'warning',
+});
+
+copyFileSync('manifest.json', 'dist/manifest.json');
+if (!existsSync('icons/128.png')) await import('./icons.mjs');
+cpSync('icons', 'dist/icons', { recursive: true });
+
+const { version } = JSON.parse(readFileSync('manifest.json', 'utf8'));
+console.log(`habbui-studio ${version}: extensión en packages/studio/dist`);

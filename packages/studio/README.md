@@ -1,0 +1,36 @@
+# Habbui Studio
+
+Extensión de Chrome al estilo G-Earth para el cliente HTML5 de Habbo, construida con el SDK [`habbui`](../sdk).
+No necesita G-Earth ni proxy: trabaja dentro del propio cliente.
+
+## Instalar
+
+```bash
+npm install
+npm run build
+```
+
+En Chrome: `chrome://extensions` → **Modo de desarrollador** → **Cargar descomprimida** → `packages/studio/dist`.
+Entra en el hotel con **Play in browser**. Tras cambiar el código: `npm run build`, ↻ en la tarjeta de la extensión y
+recarga el juego.
+
+## Módulos integrados
+
+Se activan y desactivan desde el panel **Habbui Studio**; el estado se guarda entre sesiones.
+
+| Módulo | |
+| --- | --- |
+| **Packet logger** | Paquetes descifrados en los dos sentidos, con bytes y expresión G-Earth exacta. Filtro, pausa, copiar. |
+| **Packet injector** | Envía expresiones G-Earth (`{h:2103}{i:1}`, `{out:Nombre}{s:"x"}` o bytes) al servidor o al cliente. Con historial. |
+| **Room inspector** | Id sobre cada objeto pintado en la sala y recuadro en los avatares. |
+
+El SDK queda disponible en la consola del frame del cliente como `window.Habbui`.
+
+## Añadir un módulo
+
+Crea `src/modules/mi-modulo.ts` (ver [docs/modulos.md](../../docs/modulos.md)), regístralo en `src/content.ts` y
+vuelve a compilar.
+
+## Nombres de paquetes
+
+`src/packet-names.ts` tiene los headers identificados de la build actual. Cambian con cada versión del cliente.

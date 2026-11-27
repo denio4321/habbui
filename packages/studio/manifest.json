@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Habbui Studio",
+  "version": "0.1.0",
+  "description": "Packet logger, inyector, inspector de sala y módulos para el cliente HTML5 de Habbo.",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.habbo.com/*",
+        "https://www.habbo.com.br/*",
+        "https://www.habbo.com.tr/*",
+        "https://www.habbo.de/*",
+        "https://www.habbo.es/*",
+        "https://www.habbo.fi/*",
+        "https://www.habbo.fr/*",
+        "https://www.habbo.it/*",
+        "https://www.habbo.nl/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": true
+    }
+  ]
+}

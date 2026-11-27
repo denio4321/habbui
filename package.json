@@ -1,0 +1,24 @@
+{
+  "name": "habbui-monorepo",
+  "private": true,
+  "description": "Habbui: SDK y herramientas para crear extensiones del cliente HTML5 de Habbo",
+  "license": "MIT",
+  "workspaces": [
+    "packages/sdk",
+    "packages/studio"
+  ],
+  "scripts": {
+    "build": "npm run build -w habbui && npm run build -w habbui-studio",
+    "test": "npm test -w habbui",
+    "typecheck": "npm run typecheck --workspaces",
+    "playground": "npm run playground -w habbui"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "pixi.js": "^8.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

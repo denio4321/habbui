@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>habbui · demo</title>
+  <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #111; } #game { position: fixed; inset: 0; }</style>
+  <!-- 1) habbui y el mod se cargan PRIMERO (equivale a document_start en una extensión). -->
+  <script src="../dist/habbui.iife.js"></script>
+  <script src="./demo-mod.js"></script>
+  <!-- 2) La app anfitriona, empaquetada con su propio Pixi v8. -->
+  <script type="module" src="./host/dist/host.js"></script>
+</head>
+<body><div id="game"></div></body>
+</html>

@@ -1,0 +1,171 @@
+# habbui
+
+SDK para el **cliente HTML5 de Habbo** y para cualquier app **Pixi v8**. Sin dependencias.
+
+```bash
+npm install habbui
+```
+
+```js
+import { Extension, HDirection, HPacket, HabboRoom, inject } from 'habbui';
+```
+
+O como script suelto (userscripts, extensiones sin bundler), con el global `Habbui`:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/habbui@0.1/dist/habbui.iife.min.js"></script>
+```
+
+| Import | Contenido | Necesita |
+| --- | --- | --- |
+| `habbui` | Todo lo de abajo excepto los módulos | navegador |
+| `habbui/overlay` | Interfaz sobre cualquier app Pixi v8 | navegador |
+| `habbui/protocol` | `HPacket`, `HMessage`, `HDirection`, parsers, expresiones G-Earth | nada (también Node) |
+| `habbui/client` | Conexión con el cliente de Habbo, `Extension`, sala y overlays | cliente HTML5 de Habbo |
+| `habbui/modules` | Módulos que se activan y desactivan (lo que usa Habbui Studio) | cliente HTML5 de Habbo |
+
+> **Dónde se ejecuta.** El cliente de Habbo vive dentro de un iframe `/client/...` en la web del hotel. Tu código
+> tiene que correr en el mundo `MAIN` de la página (no en el mundo aislado de una extensión), y lo más cómodo es
+> dentro de ese iframe: en una extensión, `"world": "MAIN"` y `"all_frames": true`. Ver `examples/extension-template`.
+
+---
+
+## Paquetes (`habbui/protocol` + `habbui/client`)
+
+La misma API que [G-Node](https://github.com/WiredSpast/G-Node) (`gnode-api`), pero dentro del cliente.
+
+```js
+import { Extension, HDirection, HPacket } from 'habbui';
+
+const ext = new Extension({ name: 'demo', description: '', version: '1.0.0', author: 'yo' });
+
+ext.interceptByHeaderId(HDirection.TOCLIENT, 636, (msg) => {
+  const p = msg.getPacket();
+  console.log(p.readInteger());
+  // msg.blocked = true;          // bloquear
+  // p.replaceInt(6, 0);           // modificar
+});
+ext.interceptAll(HDirection.TOSERVER, (msg) => console.log(msg.getPacket().toString()));
+
+await ext.run();
+ext.sendToServer(new HPacket('{h:2103}{i:1}'));
+ext.sendToClient(new HPacket(1234).appendString('hola', 'utf8'));
+```
+
+- **Entrantes**: llegan en claro y pasan por tus interceptores antes de que el cliente los procese.
+- **Salientes**: los ves antes del cifrado RC4 del cliente. `sendToServer` cifra con el propio cliente.
+- **Nombres**: el cliente solo trae headers numéricos. Para `interceptByNameOrHash('Users', …)` pasa una tabla:
+  `new Extension(info, { packetNames: [{ direction: 'in', id: 1234, name: 'Users' }] })`.
+- **Portar de G-Node**: cambia `import … from 'gnode-api'` por `import … from 'habbui'` y añade `packetNames`.
+- `ext.dispose()` desengancha la extensión (G-Node no lo tiene).
+
+### Registro de paquetes (formato G-Earth)
+
+```js
+import { formatLogLine } from 'habbui';
+
+ext.onPacketLog((e) => {
+  console.log(formatLogLine(e));   // Outgoing[2103] -> [0][0][0][6][8]7[0][0][0][1]
+  console.log(e.expression);       // {h:2103}{i:1}
+});
+```
+
+La estructura es **exacta**: para los salientes sale de los valores que codifica el cliente, y para los entrantes de
+las lecturas que hace su parser. Cuando el cliente no procesa un paquete se adivina como G-Earth (`e.exact === false`).
+
+### HPacket
+
+| | |
+| --- | --- |
+| Crear | `new HPacket(header)`, `new HPacket(bytes)`, `new HPacket('{h:1}{i:5}{s:"x"}')`, `new HPacket('Users', HDirection.TOCLIENT)` |
+| Leer | `readInteger/Short/UShort/Byte/Boolean/Long/Float/Double/String/LongString/Bytes`, `read('iSB…')` |
+| Escribir | `append*`, `insert*`, `replace*`, `append('iSB', 1, 'a', true)`, `replaceAllStrings`, `replaceAllIntegers`… |
+| Texto | `toString()` (bytes G-Earth), `toExpression('iS')`, `stringify()` / `constructFromString()` |
+| Cadenas | latin1 por defecto, como gnode. Para tildes y emojis: `appendString(s, 'utf8')`, `readString('utf8')` |
+
+Estructuras: `b` byte · `i` int · `s` short · `u` ushort · `l` long · `d` double · `f` float · `B` boolean · `S` string.
+
+---
+
+## Sala y overlays (`habbui/client`)
+
+```js
+import { HabboRoom } from 'habbui';
+
+const room = await HabboRoom.attach();
+room.objects();   // [{ id, kind: 'avatar' | 'object' | 'room', tags, sprites, bounds }]
+room.sprites();   // cada pieza pintada: { flash, pixi, identifier, tag, bounds }
+```
+
+Pega cualquier contenido a un objeto o a una pieza:
+
+```js
+// Dibujo de Pixi, con (0,0) en la esquina superior izquierda del objeto
+room.renderOnObject(id, ({ container, width, height, classes }) => {
+  container.addChild(new classes.graphics().rect(0, 0, width, height).stroke(0x00ff88));
+});
+
+// Imagen, HTML o panel, con colocación
+room.overlay(id, { image: 'https://…/icono.png', width: 24 }, { anchor: [0.5, 0], pivot: [0.5, 1] });
+const tag = room.overlay(id, { html: '<b>hola</b>' }, { anchor: [0.5, 0], pivot: [0.5, 1], offset: { x: 0, y: -4 } });
+room.overlay(id, { panel: { title: 'Furni' }, body: 'info' }, { anchor: [1, 0] });
+
+tag.set({ offset: { x: 0, y: -30 } });   // mover en caliente
+tag.follow(otroId);                      // cambiar de objetivo
+tag.destroy();
+
+room.onFrame((objects) => { /* antes de cada fotograma */ });
+```
+
+| Opción | |
+| --- | --- |
+| `anchor` | Punto de la caja del objetivo, `[0..1, 0..1]`. Por defecto `[0, 0]`. |
+| `pivot` | Punto del contenido que cae en `anchor`. Por defecto `[0, 0]`. |
+| `offset` | Desplazamiento en píxeles. |
+| `zoom` | HTML: escalar con el zoom de la sala. |
+| `redraw` | Dibujo: `'once'` (y al cambiar de tamaño) o `'frame'`. |
+
+Los dibujos e imágenes de Pixi van **dentro de la sala** (encima de los furnis, debajo de las ventanas del juego). El
+HTML y los paneles van en una capa DOM encima de todo.
+
+`identifier` es el id del objeto en el motor de sala del cliente. Todavía no está resuelto qué furni o qué habbo es
+cada uno (tipo, id del servidor, nombre).
+
+---
+
+## Interfaz sobre cualquier app Pixi v8 (`habbui/overlay`)
+
+Funciona con cualquier web hecha con Pixi v8, no solo Habbo. Se engancha a los ganchos de arranque de Pixi
+(`__PIXI_APP_INIT__`), así que debe cargarse **antes** que la app (`document_start`), o la app debe publicarse en
+`window.__PIXI_APP__` / `__PIXI_DEVTOOLS__`, o puedes pasársela con `register(app)`.
+
+```js
+import { inject } from 'habbui/overlay';
+
+const ui = await inject();
+const panel = ui.panel({ title: 'Mi panel', persist: 'mi-panel' });      // arrastrable, plegable, recuerda posición
+panel.body.append(ui.h('button', { class: 'pi-btn', onclick: () => ui.toast('hola') }, 'Probar'));
+
+const player = ui.target.findByLabel('player');
+ui.tag(player, 'Yo');                                                    // etiqueta que sigue al objeto
+ui.anchor(miElemento, player, { bounds: [0.5, 1], align: [0.5, 0] });
+ui.onFrame((t) => { /* después de cada render */ });
+
+const { graphics: Graphics } = ui.target.classes();                      // clases DE LA APP, no un pixi.js propio
+ui.pixi.add(new Graphics().circle(0, 0, 8).fill(0xffd23f));
+```
+
+- La capa DOM vive en un Shadow DOM, sigue al canvas (scroll, resize, pantalla completa) y no deja escapar a la
+  página los eventos de tu interfaz (teclas, rueda, clics).
+- La capa Pixi es un `Container` de la propia app, siempre encima. Úsala si el canvas está a pantalla completa por sí mismo.
+
+---
+
+## Módulos (`habbui/modules`)
+
+Opcional. Es lo que usa Habbui Studio: unidades que se activan y desactivan y que lo limpian todo al desactivarse.
+Ver [docs/modulos.md](../../docs/modulos.md).
+
+## Licencia
+
+MIT
