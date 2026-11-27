@@ -35,7 +35,7 @@ writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ],
 }, null, 2));
 cpSync('dev', OUT, { recursive: true });
-if (!existsSync('icons/128.png')) await import('./icons.mjs');
+if (!existsSync('icons/128.png')) (await import('./icons.mjs')).generateIcons();
 cpSync('icons', `${OUT}/icons`, { recursive: true });
 
 // ---------- compilación ----------

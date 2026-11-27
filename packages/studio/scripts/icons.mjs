@@ -1,7 +1,67 @@
-// Genera los iconos de la extensión (un bloque isométrico, como una baldosa de Habbo) sin dependencias.
+// Iconos de Habbui en pixel art, sin dependencias: un bloque isométrico 2:1 (como un furni de Habbo)
+// con un panel claro en la cara de arriba (la interfaz encima del juego).
+// Se dibuja píxel a píxel a 16 y 32 px y se amplía sin suavizado a 48 y 128.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
+const C = {
+  outline: [27, 31, 75],
+  top: [148, 170, 255],
+  edge: [199, 211, 255],   // brillo en las aristas de arriba
+  left: [92, 112, 230],
+  right: [58, 72, 170],
+  crease: [44, 54, 140],   // arista vertical del frente
+  panel: [238, 242, 255],
+  panelShade: [112, 136, 240],
+};
+
+/** Rejilla N×N con el bloque. Devuelve una matriz de colores (o null = transparente). */
+export function drawCube(N) {
+  const cx = N / 2, w = N / 2 - 2, hh = w / 2;     // media anchura, media altura (2:1)
+  const top = 2, mid = top + hh, side = Math.round(N * 0.42);
+  const inPoly = (x, y, p) => {
+    let c = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const [xi, yi] = p[i], [xj, yj] = p[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  const topF = [[cx, top], [cx + w, mid], [cx, mid + hh], [cx - w, mid]];
+  const leftF = [[cx - w, mid], [cx, mid + hh], [cx, mid + hh + side], [cx - w, mid + side]];
+  const rightF = [[cx, mid + hh], [cx + w, mid], [cx + w, mid + side], [cx, mid + hh + side]];
+  const face = (x, y) => (inPoly(x, y, topF) ? 'top' : inPoly(x, y, leftF) ? 'left' : inPoly(x, y, rightF) ? 'right' : null);
+
+  const g = Array.from({ length: N }, (_, y) => Array.from({ length: N }, (_, x) => face(x + 0.5, y + 0.5)));
+  const at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? null : g[y][x]);
+  const out = g.map((row, y) => row.map((f, x) => {
+    if (!f) return null;
+    // Contorno: borde exterior del bloque.
+    if (!at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || !at(x, y + 1)) return C.outline;
+    if (f === 'top') {
+      // Brillo donde la cara de arriba se encuentra con los lados.
+      if (at(x, y + 1) && at(x, y + 1) !== 'top') return C.edge;
+      return C.top;
+    }
+    if (f === 'left') return x === Math.floor(cx) - 1 ? C.crease : C.left;
+    return x === Math.floor(cx) ? C.crease : C.right;
+  }));
+
+  // Panel en la cara de arriba: un rombo 2:1 más pequeño, un poco por encima del centro, con su
+  // sombra de 1 px justo debajo (como si flotara sobre el bloque).
+  const pw = N >= 32 ? 6 : 3, ph = pw / 2, pcx = cx, pcy = mid - (N >= 32 ? 1 : 0.5);
+  const panel = [[pcx, pcy - ph], [pcx + pw, pcy], [pcx, pcy + ph], [pcx - pw, pcy]];
+  const inPanel = (x, y) => y >= 0 && inPoly(x + 0.5, y + 0.5, panel);
+  // A 16 px el panel no cabe: se deja solo el bloque, que se lee mejor.
+  if (N >= 32) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (g[y][x] !== 'top' || out[y][x] === C.outline) continue;
+    if (inPanel(x, y)) out[y][x] = C.panel;
+    else if (inPanel(x, y - 1)) out[y][x] = C.panelShade;
+  }
+  return out;
+}
+
+// ---------- PNG ----------
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
 const crc32 = (b) => { let c = -1; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
 const chunk = (type, data) => {
@@ -10,41 +70,41 @@ const chunk = (type, data) => {
   const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 };
-const png = (w, h, rgba) => {
-  const raw = Buffer.alloc((w * 4 + 1) * h);
-  for (let y = 0; y < h; y++) rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4);
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-};
-
-// Cubo isométrico en coordenadas 0..1: cara de arriba, izquierda y derecha.
-const top = [[0.5, 0.08], [0.92, 0.29], [0.5, 0.5], [0.08, 0.29]];
-const left = [[0.08, 0.29], [0.5, 0.5], [0.5, 0.92], [0.08, 0.71]];
-const right = [[0.5, 0.5], [0.92, 0.29], [0.92, 0.71], [0.5, 0.92]];
-const faces = [[top, [148, 170, 255]], [left, [92, 112, 230]], [right, [58, 72, 170]]];
-const inside = (x, y, poly) => {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-};
-
-mkdirSync('icons', { recursive: true });
-for (const size of [16, 32, 48, 128]) {
-  const buf = Buffer.alloc(size * size * 4);
-  const ss = 4; // supersampling para bordes suaves
+export function png(grid, scale = 1) {
+  const n = grid.length, size = n * scale;
+  const raw = Buffer.alloc((size * 4 + 1) * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    let r = 0, g = 0, b = 0, a = 0;
-    for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) {
-      const px = (x + (sx + 0.5) / ss) / size, py = (y + (sy + 0.5) / ss) / size;
-      const face = faces.find(([poly]) => inside(px, py, poly));
-      if (face) { r += face[1][0]; g += face[1][1]; b += face[1][2]; a++; }
-    }
-    const i = (y * size + x) * 4;
-    if (a) { buf[i] = r / a; buf[i + 1] = g / a; buf[i + 2] = b / a; buf[i + 3] = (255 * a) / (ss * ss); }
+    const c = grid[Math.floor(y / scale)][Math.floor(x / scale)];
+    if (!c) continue;
+    const i = y * (size * 4 + 1) + 1 + x * 4;
+    raw[i] = c[0]; raw[i + 1] = c[1]; raw[i + 2] = c[2]; raw[i + 3] = 255;
   }
-  writeFileSync(`icons/${size}.png`, png(size, size, buf));
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
-console.log('iconos generados en icons/');
+
+/** SVG con un rect por píxel (para la web: nítido a cualquier tamaño). */
+export function svg(grid) {
+  const n = grid.length;
+  const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+  let rects = '';
+  grid.forEach((row, y) => row.forEach((c, x) => { if (c) rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${hex(c)}"/>`; }));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges">${rects}</svg>\n`;
+}
+
+/** Escribe 16/32/48/128 px y el SVG en `dir`. */
+export function generateIcons(dir = 'icons') {
+  mkdirSync(dir, { recursive: true });
+  const g16 = drawCube(16), g32 = drawCube(32);
+  writeFileSync(`${dir}/16.png`, png(g16));
+  writeFileSync(`${dir}/32.png`, png(g32));
+  writeFileSync(`${dir}/48.png`, png(g16, 3));
+  writeFileSync(`${dir}/128.png`, png(g32, 4));
+  writeFileSync(`${dir}/icon.svg`, svg(g32));
+}
+
+// `node scripts/icons.mjs` (npm run icons)
+if (process.argv[1] && /icons\.mjs$/.test(process.argv[1])) {
+  generateIcons();
+  console.log('iconos generados en icons/');
+}

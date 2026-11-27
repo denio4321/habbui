@@ -21,7 +21,7 @@ await build({
 });
 
 copyFileSync('manifest.json', 'dist/manifest.json');
-if (!existsSync('icons/128.png')) await import('./icons.mjs');
+if (!existsSync('icons/128.png')) (await import('./icons.mjs')).generateIcons();
 cpSync('icons', 'dist/icons', { recursive: true });
 
 const { version } = JSON.parse(readFileSync('manifest.json', 'utf8'));
