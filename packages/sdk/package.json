@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "SDK para el cliente HTML5 de Habbo: interfaz sobre Pixi v8, paquetes con la API de G-Node y overlays sobre la sala. Sin dependencias.",
   "license": "MIT",
+  "funding": "https://ko-fi.com/denio4321",
   "type": "module",
   "main": "./dist/esm/index.js",
   "module": "./dist/esm/index.js",

@@ -62,6 +62,11 @@ Versión 0.1. Probado contra la build `114_classic-js` en Habbo.fi, donde se pil
 - Los **headers** de los paquetes también cambian con cada versión, y el cliente no trae sus nombres. Interceptar por
   header funciona siempre; para interceptar por nombre (`'Users'`, `'Chat'`…) hay que darle una tabla de nombres.
 
+## Apoyar el proyecto
+
+Habbui es gratuito y lo seguirá siendo. Si te resulta útil, puedes invitar a un café en
+[ko-fi.com/denio4321](https://ko-fi.com/denio4321).
+
 ## Aviso
 
 Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo prohíben las herramientas

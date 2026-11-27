@@ -166,6 +166,10 @@ ui.pixi.add(new Graphics().circle(0, 0, 8).fill(0xffd23f));
 Opcional. Es lo que usa Habbui Studio: unidades que se activan y desactivan y que lo limpian todo al desactivarse.
 Ver [docs/modulos.md](../../docs/modulos.md).
 
+## Apoyar el proyecto
+
+Gratuito y de código abierto. Si te resulta útil: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).
+
 ## Licencia
 
 MIT
