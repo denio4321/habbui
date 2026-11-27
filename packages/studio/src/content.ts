@@ -9,13 +9,35 @@ import { packetLogger } from './modules/packet-logger';
 import { packetInjector } from './modules/packet-injector';
 import { roomInspector } from './modules/room-inspector';
 
+declare const __HABBUI_DEV__: boolean;
+declare const __HABBUI_DEV_TOKEN__: string;
+
 const isClientFrame = () =>
   location.pathname.startsWith('/client/') ||
   Array.from(document.scripts).some((s) => /HabboAirLauncher/.test(s.src));
 
 if (isClientFrame()) {
+  const G = globalThis as any;
   // El SDK queda disponible para scripts de usuario (consola, userscripts) como window.Habbui.
-  (globalThis as any).Habbui ??= { ...Habbui, modules };
+  G.Habbui = { ...Habbui, modules };
+  // Si ya había módulos con el mismo id (recarga en caliente), register() los sustituye.
   for (const m of [packetLogger, packetInjector, roomInspector]) modules.register(m);
   modules.start({ packetNames, title: 'Habbui Studio' }).catch((e) => console.error('[habbui studio]', e));
+
+  // Solo en `npm run dev`: recibir el código nuevo y ejecutarlo sin recargar el juego.
+  if (__HABBUI_DEV__ && !G.__habbuiDevListener) {
+    G.__habbuiDevListener = true;
+    // El código nuevo trae el mismo token: es la misma sesión de `npm run dev`.
+    const token = __HABBUI_DEV_TOKEN__;
+    addEventListener('message', (e: MessageEvent) => {
+      const d = e.data;
+      if (e.source !== window || d?.type !== 'habbui:hot' || typeof d.code !== 'string' || d.token !== token) return;
+      try {
+        (0, eval)(d.code);
+        console.log('%c[habbui dev] módulos recargados', 'color:#7be0b0');
+      } catch (err) {
+        console.error('[habbui dev] la versión nueva falló al cargar', err);
+      }
+    });
+  }
 }

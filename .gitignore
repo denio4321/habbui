@@ -6,3 +6,4 @@ examples/extension-template/habbui.iife.js
 .DS_Store
 Thumbs.db
 .claude/
+dist-dev/

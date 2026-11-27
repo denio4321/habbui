@@ -27,6 +27,21 @@ paneles de golpe: la pestaña con el icono en el borde izquierdo o **Alt+H**. Lo
 
 El SDK queda disponible en la consola del frame del cliente como `window.Habbui`.
 
+## Desarrollar con recarga automática
+
+```bash
+npm run dev
+```
+
+Carga **una sola vez** la extensión de desarrollo: `chrome://extensions` → Cargar descomprimida →
+`packages/studio/dist-dev` (quita la versión normal mientras la uses). A partir de ahí, al guardar:
+
+- **Un módulo de Studio** (`src/`): se sustituye en caliente. No se recarga el juego; sigues en la sala.
+- **El SDK** (`packages/sdk/src/`): se recargan solas la extensión y la pestaña del juego.
+
+La extensión de desarrollo tiene además un service worker que escucha a `localhost:5199`. La versión normal no
+incluye nada de esto.
+
 ## Añadir un módulo
 
 Crea `src/modules/mi-modulo.ts` (ver [docs/modulos.md](../../docs/modulos.md)), regístralo en `src/content.ts` y

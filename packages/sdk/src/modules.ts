@@ -83,7 +83,7 @@ export interface ManagerOptions {
 const STORE = 'habbui:modules';
 
 export class ModuleManager extends Emitter {
-  #modules = new Map<string, ModuleState & { cleanups: Cleanup[] }>();
+  #modules = new Map<string, { definition: ModuleDefinition; enabled: boolean; running: boolean; error: string | null; cleanups: Cleanup[] }>();
   #started = false;
   #opts: ManagerOptions = {};
   #ui?: Injection;
@@ -93,7 +93,18 @@ export class ModuleManager extends Emitter {
   /** Registra un módulo. Si el gestor ya arrancó y el módulo estaba activo, lo arranca. */
   register(def: ModuleDefinition): void {
     if (!def?.id || typeof def.setup !== 'function') throw new Error('[habbui] módulo inválido: necesita id y setup()');
-    if (this.#modules.has(def.id)) throw new Error(`[habbui] módulo duplicado: ${def.id}`);
+    const existing = this.#modules.get(def.id);
+    if (existing) {
+      // Mismo id: es una versión nueva del módulo (recarga en caliente). Se desmonta la anterior,
+      // se cambia el código y, si estaba activo, se vuelve a arrancar. El estado activo se conserva.
+      this.#cleanup(existing);
+      existing.running = false;
+      existing.error = null;
+      existing.definition = def;
+      this.emit('change');
+      if (this.#started && existing.enabled) void this.#run(def.id);
+      return;
+    }
     const saved = this.#saved()[def.id];
     this.#modules.set(def.id, { definition: def, enabled: saved ?? !!def.enabledByDefault, running: false, error: null, cleanups: [] });
     this.emit('change');

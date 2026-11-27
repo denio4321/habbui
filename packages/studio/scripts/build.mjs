@@ -15,6 +15,8 @@ await build({
   legalComments: 'none',
   banner: { js: '/*! Habbui Studio · MIT */' },
   external: ['pixi.js'],
+  // La recarga en caliente solo existe en `npm run dev`: aquí desaparece al compilar.
+  define: { __HABBUI_DEV__: 'false', __HABBUI_DEV_TOKEN__: '""' },
   logLevel: 'warning',
 });
 
