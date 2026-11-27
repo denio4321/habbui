@@ -66,18 +66,69 @@
     section { padding: 64px 0; border-top: 1px solid var(--line); }
     h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; text-wrap: balance; }
     .sub { color: var(--muted); margin: 0 0 32px; max-width: 62ch; text-wrap: pretty; }
-    .parts { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-    .parts li { display: grid; grid-template-columns: 15rem 1fr; gap: 8px 32px; padding: 22px 0; border-bottom: 1px solid var(--line); }
-    .parts h3 { margin: 0 0 6px; font-size: 18px; }
-    .parts p { margin: 0; color: var(--muted); max-width: 62ch; text-wrap: pretty; }
-    .parts .name { font-weight: 600; padding-top: 1px; }
-    .parts p code { font-size: 12.5px; }
-    .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 24px; font-weight: 600; }
+    .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; }
     .more::after { content: ""; width: 7px; height: 7px; border-top: 1.75px solid currentColor; border-right: 1.75px solid currentColor; transform: rotate(45deg); transition: transform .2s cubic-bezier(.16,1,.3,1); }
     .more:hover { text-decoration: none; }
     .more:hover::after { transform: translateX(3px) rotate(45deg); }
     code { font: 13px var(--mono); background: #ffffff0f; padding: 1px 5px; border-radius: 4px; color: var(--text); }
-    .parts .imp { font: 13px/1.6 var(--mono); color: var(--brand2); background: none; padding: 3px 0 0; height: fit-content; }
+
+    /* Qué incluye: las tres capas del SDK, de arriba (interfaz) a abajo (paquetes), como en el juego. */
+    .layers-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 8px 72px; align-items: center; }
+    .layers-head { grid-column: 1 / -1; margin-bottom: 24px; }
+    .stack-wrap { align-self: stretch; display: flex; align-items: center; }
+    .stack { width: 100%; height: auto; overflow: visible; }
+    .slab { transition: transform .45s cubic-bezier(.16,1,.3,1), opacity .3s cubic-bezier(.16,1,.3,1); }
+    .slab .f-top { fill: color-mix(in srgb, var(--c) 18%, var(--bg)); stroke: var(--c); stroke-width: 1.25; stroke-linejoin: round; }
+    .slab .f-left { fill: color-mix(in srgb, var(--c) 30%, #05070d); }
+    .slab .f-right { fill: color-mix(in srgb, var(--c) 16%, #05070d); }
+    .slab .motif * { fill: none; stroke: var(--c); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .75; }
+    .slab[data-layer="packets"] .motif rect { fill: var(--c); stroke: none; opacity: .9; }
+    .stack.focus .slab { opacity: .32; }
+    .stack.focus .slab.on { opacity: 1; transform: translateY(-8px); }
+    .layer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .layer-list li { position: relative; padding: 18px 20px 18px 22px; border-radius: 12px; cursor: default; outline: none;
+      transition: background-color .25s cubic-bezier(.16,1,.3,1); }
+    .layer-list li::before { content: ""; position: absolute; left: 0; top: 22px; width: 10px; height: 5px;
+      background: var(--c); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+    .layer-list li[data-layer="ui"] { --c: #7d93ff; } .layer-list li[data-layer="room"] { --c: #ffd38f; } .layer-list li[data-layer="packets"] { --c: #8fd3ff; }
+    .layer-list li:hover, .layer-list li:focus-visible { background: #ffffff08; }
+    .layer-list li:focus-visible { box-shadow: inset 0 0 0 2px var(--brand2); }
+    .layer-list .imp { display: inline-block; font: 12px var(--mono); color: color-mix(in srgb, var(--c) 80%, #fff); background: none; padding: 0; margin-bottom: 6px; }
+    .layer-list h3 { margin: 0 0 4px; font-size: 18px; }
+    .layer-list p { margin: 0; color: var(--muted); max-width: 60ch; text-wrap: pretty; }
+
+    /* Habbui Studio: el menú de verdad, en pequeño, con interruptores que funcionan. */
+    .studio { background: linear-gradient(180deg, #ffffff05, transparent 70%); }
+    .studio-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 40px 64px; align-items: center; }
+    .studio-copy .sub { margin-bottom: 20px; }
+    .studio-menu { --hb-line: rgba(255,255,255,.12); --hb-line-soft: rgba(255,255,255,.07); --hb-muted: #a3adc8; --hb-faint: #7d88a6;
+      background: rgba(18,22,30,.98); border: 1px solid var(--hb-line); border-radius: 14px; font-size: 13px; color: #eef1f5;
+      box-shadow: 0 30px 60px -28px rgba(0,0,0,.8), 0 2px 0 rgba(255,255,255,.03) inset; overflow: hidden; }
+    .sm-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--hb-line-soft); }
+    .sm-head img { image-rendering: pixelated; }
+    .sm-head b { flex: 1; font-size: 14px; letter-spacing: -.01em; }
+    .sm-head kbd { font: 11px var(--mono); color: var(--hb-faint); border: 1px solid var(--hb-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
+    .sm-list { padding: 6px; display: grid; gap: 2px; }
+    .sm-mod { display: flex; gap: 14px; align-items: flex-start; padding: 10px; border-radius: 9px; cursor: pointer; transition: background-color .14s cubic-bezier(.16,1,.3,1); }
+    .sm-mod:hover { background: rgba(255,255,255,.045); }
+    .sm-text { flex: 1; display: grid; gap: 2px; min-width: 0; }
+    .sm-name { font-weight: 600; transition: color .14s; }
+    .sm-mod:not(.on) .sm-name { color: var(--hb-muted); }
+    .sm-meta { font-size: 11px; color: var(--hb-faint); }
+    .sm-desc { font-size: 12.5px; color: var(--hb-muted); line-height: 1.45; text-wrap: pretty; }
+    .sm-desc code { font-size: 11.5px; padding: 0 4px; }
+    .sm-switch { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 10px; margin: 1px 0 0; cursor: pointer; flex: none;
+      background: rgba(255,255,255,.16); position: relative; transition: background-color .2s cubic-bezier(.16,1,.3,1); }
+    .sm-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .26s cubic-bezier(.16,1,.3,1), width .14s cubic-bezier(.16,1,.3,1); }
+    .sm-switch:active::after { width: 18px; }
+    .sm-switch:checked { background: #5c70e6; }
+    .sm-switch:checked::after { transform: translateX(14px); }
+    .sm-switch:checked:active::after { transform: translateX(10px); }
+    .sm-switch:focus-visible { outline: 2px solid var(--brand2); outline-offset: 2px; }
+    .sm-foot { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-top: 1px solid var(--hb-line-soft); font-weight: 600; color: var(--hb-muted); }
+    .sm-chev { width: 6px; height: 6px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); }
+    @media (prefers-reduced-motion: reduce) { .slab, .layer-list li, .sm-mod, .sm-switch, .sm-switch::after { transition: none; } }
 
     pre { margin: 0; background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 22px; overflow: auto; font: 14px/1.6 var(--mono); }
     pre code { background: none; padding: 0; font: inherit; }
@@ -92,10 +143,11 @@
     footer .wrap { display: grid; gap: 10px; }
 
     @media (max-width: 860px) {
-      .hero, .two, .parts li { grid-template-columns: 1fr; }
+      .hero, .two, .layers-grid, .studio-grid { grid-template-columns: 1fr; }
+      .stack-wrap { justify-content: center; } .stack { max-width: 140px; }
+      .layers-head { margin-bottom: 8px; }
       nav a { display: none; }
       .hero { padding-top: 48px; }
-      .parts li { gap: 6px; }
     }
   </style>
 </head>
@@ -138,15 +190,39 @@
       </figure>
     </div>
 
-    <section>
-      <div class="wrap">
-        <h2 data-i18n="parts.title"></h2>
-        <p class="sub" data-i18n="parts.sub"></p>
-        <ul class="parts">
-          <li><code class="imp">habbui/protocol<br>habbui/client</code><div><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></div></li>
-          <li><code class="imp">habbui/client</code><div><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></div></li>
-          <li><code class="imp">habbui/overlay</code><div><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></div></li>
-        </ul>
+    <section class="layers">
+      <div class="wrap layers-grid">
+        <div class="layers-head">
+          <h2 data-i18n="parts.title"></h2>
+          <p class="sub" data-i18n="parts.sub"></p>
+        </div>
+        <div class="stack-wrap">
+  <svg class="stack" viewBox="0 0 200 330" aria-hidden="true">
+    <g class="slab" data-layer="packets" style="--c: #8fd3ff">
+      <polygon class="f-left" points="10,265 100,310 100,324 10,279"/>
+      <polygon class="f-right" points="100,310 190,265 190,279 100,324"/>
+      <polygon class="f-top" points="100,220 190,265 100,310 10,265"/>
+      <g class="motif" transform="matrix(9,4.5,-9,4.5,100,220)"><rect x="1.2" y="4.4" width="0.9" height="1.2"/><rect x="2.5" y="4.4" width="0.9" height="1.2"/><rect x="3.8" y="4.4" width="0.9" height="1.2"/><rect x="5.1" y="4.4" width="0.9" height="1.2"/><rect x="6.4" y="4.4" width="0.9" height="1.2"/><rect x="7.7" y="4.4" width="0.9" height="1.2"/></g>
+    </g>
+    <g class="slab" data-layer="room" style="--c: #ffd38f">
+      <polygon class="f-left" points="10,155 100,200 100,214 10,169"/>
+      <polygon class="f-right" points="100,200 190,155 190,169 100,214"/>
+      <polygon class="f-top" points="100,110 190,155 100,200 10,155"/>
+      <g class="motif" transform="matrix(9,4.5,-9,4.5,100,110)"><line x1="2.5" y1="0.6" x2="2.5" y2="9.4"/><line x1="0.6" y1="2.5" x2="9.4" y2="2.5"/><line x1="5" y1="0.6" x2="5" y2="9.4"/><line x1="0.6" y1="5" x2="9.4" y2="5"/><line x1="7.5" y1="0.6" x2="7.5" y2="9.4"/><line x1="0.6" y1="7.5" x2="9.4" y2="7.5"/></g>
+    </g>
+    <g class="slab" data-layer="ui" style="--c: #7d93ff">
+      <polygon class="f-left" points="10,45 100,90 100,104 10,59"/>
+      <polygon class="f-right" points="100,90 190,45 190,59 100,104"/>
+      <polygon class="f-top" points="100,0 190,45 100,90 10,45"/>
+      <g class="motif" transform="matrix(9,4.5,-9,4.5,100,0)"><rect x="1.6" y="1.6" width="4.4" height="3.4" rx=".3"/><line x1="1.6" y1="2.5" x2="6" y2="2.5"/><rect x="6.8" y="5.6" width="1.8" height="1.8" rx=".9"/></g>
+    </g>
+  </svg>
+        </div>
+        <ol class="layer-list">
+          <li data-layer="ui" tabindex="0"><code class="imp">habbui/overlay</code><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></li>
+          <li data-layer="room" tabindex="0"><code class="imp">habbui/client</code><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></li>
+          <li data-layer="packets" tabindex="0"><code class="imp">habbui/protocol · habbui/client</code><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></li>
+        </ol>
       </div>
     </section>
 
@@ -175,17 +251,35 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       </div>
     </section>
 
-    <section>
-      <div class="wrap">
-        <h2>Habbui Studio</h2>
-        <p class="sub" data-i18n="studio.sub"></p>
-        <ul class="parts">
-          <li><span class="name">Packet logger</span><p data-i18n="studio.logger"></p></li>
-          <li><span class="name">Packet injector</span><p data-i18n="studio.injector"></p></li>
-          <li><span class="name">Room inspector</span><p data-i18n="studio.inspector"></p></li>
-          <li><span class="name" data-i18n="studio.ownName"></span><p data-i18n-html="studio.own"></p></li>
-        </ul>
-        <a class="more" id="guide" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="studio.guide"></a>
+    <section class="studio">
+      <div class="wrap studio-grid">
+        <div class="studio-copy">
+          <h2>Habbui Studio</h2>
+          <p class="sub" data-i18n="studio.sub"></p>
+          <a class="more" id="guide" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="studio.guide"></a>
+        </div>
+        <div class="studio-menu" role="group" aria-label="Habbui Studio">
+          <div class="sm-head"><img src="icon.svg" width="18" height="18" alt=""><b>Habbui Studio</b><kbd>Alt+H</kbd></div>
+          <div class="sm-list">
+            <label class="sm-mod on">
+              <span class="sm-text"><span class="sm-name">Packet logger</span><span class="sm-desc" data-i18n="studio.logger"></span></span>
+              <input type="checkbox" class="sm-switch" checked>
+            </label>
+            <label class="sm-mod">
+              <span class="sm-text"><span class="sm-name">Packet injector</span><span class="sm-desc" data-i18n="studio.injector"></span></span>
+              <input type="checkbox" class="sm-switch">
+            </label>
+            <label class="sm-mod on">
+              <span class="sm-text"><span class="sm-name">Room inspector</span><span class="sm-desc" data-i18n="studio.inspector"></span></span>
+              <input type="checkbox" class="sm-switch" checked>
+            </label>
+            <label class="sm-mod on">
+              <span class="sm-text"><span class="sm-name"><span data-i18n="studio.ownName"></span></span><span class="sm-meta" data-i18n="studio.installed"></span><span class="sm-desc" data-i18n-html="studio.own"></span></span>
+              <input type="checkbox" class="sm-switch" checked>
+            </label>
+          </div>
+          <div class="sm-foot"><span class="sm-chev" aria-hidden="true"></span><span data-i18n="studio.install"></span></div>
+        </div>
       </div>
     </section>
 
@@ -232,6 +326,8 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.ownName': 'Módulos propios',
         'studio.own': 'Un archivo <code>.js</code> que se instala desde el menú. Lo que registra a través de <code>ctx</code> se limpia solo al apagarlo.',
         'studio.guide': 'Cómo escribir módulos y extensiones',
+        'studio.install': 'Instalar módulo',
+        'studio.installed': 'instalado',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
         'support.text': 'Habbui es gratis y de código abierto. Si te sirve y quieres apoyarlo, puedes hacerlo en Ko-fi.',
         'footer.by': 'Hecho por',
@@ -264,6 +360,8 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.ownName': 'Your own modules',
         'studio.own': 'A <code>.js</code> file installed from the menu. Whatever it registers through <code>ctx</code> is cleaned up when you turn it off.',
         'studio.guide': 'How to write modules and extensions',
+        'studio.install': 'Install module',
+        'studio.installed': 'installed',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.md',
         'support.text': 'Habbui is free and open source. If it is useful to you and you want to support it, you can do so on Ko-fi.',
         'footer.by': 'Made by',
@@ -296,6 +394,8 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.ownName': 'Seus módulos',
         'studio.own': 'Um arquivo <code>.js</code> instalado pelo menu. O que ele registra pelo <code>ctx</code> é limpo quando você o desliga.',
         'studio.guide': 'Como escrever módulos e extensões',
+        'studio.install': 'Instalar módulo',
+        'studio.installed': 'instalado',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.pt.md',
         'support.text': 'O Habbui é gratuito e de código aberto. Se ele te ajuda e você quiser apoiar, pode fazer isso no Ko-fi.',
         'footer.by': 'Feito por',
@@ -337,6 +437,20 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
     }));
   </script>
   <script>
+    {
+      const stack = document.querySelector('.stack');
+      const set = (layer) => {
+        stack.classList.toggle('focus', !!layer);
+        for (const g of stack.querySelectorAll('.slab')) g.classList.toggle('on', g.dataset.layer === layer);
+      };
+      for (const li of document.querySelectorAll('.layer-list li')) {
+        li.addEventListener('pointerenter', () => set(li.dataset.layer));
+        li.addEventListener('focus', () => set(li.dataset.layer));
+        li.addEventListener('pointerleave', () => set(null));
+        li.addEventListener('blur', () => set(null));
+      }
+      for (const sw of document.querySelectorAll('.sm-switch')) sw.addEventListener('change', () => sw.closest('.sm-mod').classList.toggle('on', sw.checked));
+    }
     {
       const v = document.getElementById('demo');
       const show = () => v.classList.add('ready');
