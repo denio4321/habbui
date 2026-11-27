@@ -1,5 +1,5 @@
 // Iconos de Habbui en pixel art, sin dependencias: un bloque isométrico 2:1 (como un furni de Habbo)
-// con un panel claro en la cara de arriba (la interfaz encima del juego).
+// con un conector encima, como una pieza de construcción: se encaja (plug and play).
 // Se dibuja píxel a píxel a 16 y 32 px y se amplía sin suavizado a 48 y 128.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
@@ -47,16 +47,18 @@ export function drawCube(N) {
     return x === Math.floor(cx) ? C.crease : C.right;
   }));
 
-  // Panel en la cara de arriba: un rombo 2:1 más pequeño, un poco por encima del centro, con su
-  // sombra de 1 px justo debajo (como si flotara sobre el bloque).
-  const pw = N >= 32 ? 6 : 3, ph = pw / 2, pcx = cx, pcy = mid - (N >= 32 ? 1 : 0.5);
-  const panel = [[pcx, pcy - ph], [pcx + pw, pcy], [pcx, pcy + ph], [pcx - pw, pcy]];
-  const inPanel = (x, y) => y >= 0 && inPoly(x + 0.5, y + 0.5, panel);
-  // A 16 px el panel no cabe: se deja solo el bloque, que se lee mejor.
-  if (N >= 32) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    if (g[y][x] !== 'top' || out[y][x] === C.outline) continue;
-    if (inPanel(x, y)) out[y][x] = C.panel;
-    else if (inPanel(x, y - 1)) out[y][x] = C.panelShade;
+  // Conector encima: un saliente cilíndrico en la cara de arriba, como el de una pieza de
+  // construcción. Dice "esto se encaja" (plug and play) sin dejar de ser un bloque de Habbo.
+  const rx = N >= 32 ? 5 : 3, ry = rx / 2, hgt = N >= 32 ? 2 : 1, base = mid + (N >= 32 ? 1 : 0.5);
+  const inE = (px, py, cy) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1;
+  const cap = (x, y) => inE(x + 0.5, y + 0.5, base - hgt);
+  const stud = (x, y) => { for (let t = 0; t <= hgt; t++) if (inE(x + 0.5, y + 0.5 - t, base - hgt)) return true; return false; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!stud(x, y)) continue;
+    const edge = !stud(x - 1, y) || !stud(x + 1, y) || !stud(x, y - 1) || !stud(x, y + 1);
+    if (edge) out[y][x] = C.outline;
+    else if (cap(x, y)) out[y][x] = C.edge;                         // tapa clara
+    else out[y][x] = x + 0.5 < cx ? C.left : C.right;                 // lateral del cilindro
   }
   return out;
 }
