@@ -50,6 +50,41 @@ export const latencia: ModuleDefinition = {
 
 Si `setup` lanza un error, el módulo queda desactivado y el error aparece en el panel de Studio.
 
+## Instalar un módulo en Studio sin compilar nada
+
+Un módulo puede ser un único fichero `.js` que llame a `Habbui.modules.register(...)`:
+
+```js
+// latencia.js
+Habbui.modules.register({
+  id: 'latencia',
+  name: 'Latencia',
+  description: 'Muestra el ping con el servidor.',
+  version: '1.0.0',
+  setup(ctx) {
+    const label = ctx.ui.h('div', null, '…');
+    ctx.ui.panel({ title: 'Latencia', width: 160 }).body.append(label);
+    // …
+  },
+});
+```
+
+En el menú de Studio (botón del borde izquierdo o Alt+H) → **Instalar módulo**: desde un archivo `.js`, pegando el
+código o desde una URL `https://`. Antes de ejecutarlo, Studio enseña de dónde viene, el tamaño y las primeras
+líneas, y pide confirmación: el código corre dentro del juego con acceso a la cuenta. Los módulos instalados se
+guardan y se cargan solos; cada uno tiene su interruptor y un botón **Quitar**.
+
+`module.exports = { id, name, setup }` también vale.
+
+## Paneles de módulo
+
+Los paneles creados con `ctx.ui.panel()` traen:
+
+- **Chincheta**: un panel fijado se sigue viendo aunque se oculten los demás desde el menú.
+- **✕**: apaga el módulo entero (lo mismo que su interruptor en el menú).
+- El último panel que tocas pasa por encima de los demás. Se arrastran, se pliegan y se redimensionan, y recuerdan
+  posición, tamaño, plegado y si están fijados.
+
 ## Registrar
 
 En Studio, añade el módulo a la lista de `packages/studio/src/content.ts`. Fuera de Studio:

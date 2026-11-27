@@ -23,6 +23,11 @@
     body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
     a { color: var(--brand2); text-decoration: none; }
     a:hover { text-decoration: underline; }
+    ::selection { background: rgba(125,147,255,.45); color: #fff; }
+    :focus-visible { outline: 2px solid var(--brand2); outline-offset: 3px; border-radius: 6px; }
+    html { scrollbar-color: #2b3554 var(--bg); }
+    body { caret-color: var(--brand2); }
+    code, .log, pre { font-variant-numeric: tabular-nums; }
     .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
     header { border-bottom: 1px solid var(--line); }
@@ -37,7 +42,7 @@
     .lang button[aria-pressed="true"] { background: var(--brand); color: #0b1020; }
     .lang button:focus-visible { outline: 2px solid var(--brand2); outline-offset: -2px; }
 
-    .hero { padding: 80px 0 64px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
+    .hero { padding-top: 80px; padding-bottom: 64px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
     h1 { font-size: clamp(34px, 4.6vw, 50px); line-height: 1.08; margin: 0 0 20px; letter-spacing: -0.02em; }
     .lead { font-size: 18px; color: var(--muted); max-width: 32em; margin: 0; }
     .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
@@ -52,16 +57,22 @@
     .log p { margin: 0 0 10px; white-space: pre-wrap; word-break: break-all; }
     .log .in { color: var(--in); } .log .out { color: var(--out); }
     .log .exp { opacity: .8; display: block; }
+    /* Las líneas llegan una tras otra, como en el logger de verdad. */
+    @keyframes arrive { from { opacity: 0; transform: translateY(-4px); } }
+    .log p { animation: arrive .45s cubic-bezier(.16,1,.3,1) both; }
+    .log p:nth-of-type(1) { animation-delay: .25s; } .log p:nth-of-type(2) { animation-delay: .7s; }
+    .log p:nth-of-type(3) { animation-delay: 1.15s; } .log p:nth-of-type(4) { animation-delay: 1.45s; }
+    @media (prefers-reduced-motion: reduce) { .log p { animation: none; } }
 
     section { padding: 64px 0; border-top: 1px solid var(--line); }
     h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; }
     .sub { color: var(--muted); margin: 0 0 32px; max-width: 44em; }
-    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-    .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
-    .card h3 { margin: 0 0 8px; font-size: 17px; }
-    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+    .parts { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+    .parts li { display: grid; grid-template-columns: 15rem 1fr; gap: 8px 32px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+    .parts h3 { margin: 0 0 6px; font-size: 18px; }
+    .parts p { margin: 0; color: var(--muted); max-width: 60ch; }
     code { font: 13px var(--mono); background: #ffffff0f; padding: 1px 5px; border-radius: 4px; color: var(--text); }
-    .imp { font: 12px var(--mono); color: var(--brand2); display: block; margin-bottom: 10px; }
+    .parts .imp { font: 13px/1.6 var(--mono); color: var(--brand2); background: none; padding: 3px 0 0; height: fit-content; }
 
     pre { margin: 0; background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 22px; overflow: auto; font: 14px/1.6 var(--mono); }
     pre code { background: none; padding: 0; font: inherit; }
@@ -82,9 +93,10 @@
     footer .wrap { display: grid; gap: 10px; }
 
     @media (max-width: 860px) {
-      .hero, .two, .grid { grid-template-columns: 1fr; }
+      .hero, .two, .parts li { grid-template-columns: 1fr; }
       nav a { display: none; }
       .hero { padding-top: 48px; }
+      .parts li { gap: 6px; }
     }
   </style>
 </head>
@@ -128,11 +140,11 @@
       <div class="wrap">
         <h2 data-i18n="parts.title"></h2>
         <p class="sub" data-i18n="parts.sub"></p>
-        <div class="grid">
-          <div class="card"><span class="imp">habbui/protocol · habbui/client</span><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></div>
-          <div class="card"><span class="imp">habbui/client</span><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></div>
-          <div class="card"><span class="imp">habbui/overlay</span><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></div>
-        </div>
+        <ul class="parts">
+          <li><code class="imp">habbui/protocol<br>habbui/client</code><div><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></div></li>
+          <li><code class="imp">habbui/client</code><div><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></div></li>
+          <li><code class="imp">habbui/overlay</code><div><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></div></li>
+        </ul>
       </div>
     </section>
 

@@ -12,14 +12,14 @@ export const roomInspector: ModuleDefinition = {
   setup(ctx) {
     const { h } = ctx.ui;
     const panel = ctx.ui.panel({ title: 'Room inspector', x: 16, y: 360, width: 300 });
-    const ids = h('input', { type: 'checkbox', id: 'ri-ids', checked: ctx.storage.get('ids', true) });
-    const boxes = h('input', { type: 'checkbox', id: 'ri-boxes', checked: ctx.storage.get('boxes', true) });
-    const height = h('input', { type: 'range', min: -60, max: 0, value: ctx.storage.get('offset', -4) });
-    const summary = h('div', { style: 'font-size:12px;opacity:.75' });
+    const ids = h('input', { type: 'checkbox', class: 'pi-switch', id: 'ri-ids', checked: ctx.storage.get('ids', true) });
+    const boxes = h('input', { type: 'checkbox', class: 'pi-switch', id: 'ri-boxes', checked: ctx.storage.get('boxes', true) });
+    const height = h('input', { type: 'range', id: 'ri-height', min: -60, max: 0, value: ctx.storage.get('offset', -4), style: 'flex:1' });
+    const summary = h('div', { class: 'pi-muted', role: 'status' });
     panel.body.append(
-      h('div', { class: 'pi-row' }, h('label', { for: 'ri-ids' }, 'Ids sobre los objetos'), ids),
-      h('div', { class: 'pi-row' }, h('label', { for: 'ri-boxes' }, 'Recuadro en avatares'), boxes),
-      h('div', { class: 'pi-row' }, h('label', null, 'Altura de las etiquetas'), height),
+      h('div', { class: 'pi-row' }, h('label', { for: 'ri-ids' }, 'Id sobre cada objeto'), ids),
+      h('div', { class: 'pi-row' }, h('label', { for: 'ri-boxes' }, 'Recuadro en los avatares'), boxes),
+      h('div', { class: 'pi-row' }, h('label', { for: 'ri-height', style: 'flex:none' }, 'Altura de las etiquetas'), height),
       summary,
     );
 
@@ -39,7 +39,7 @@ export const roomInspector: ModuleDefinition = {
         if (o.kind === 'avatar') avatars++; else if (o.kind === 'object') furni++;
         if (ids.checked && o.kind !== 'room' && !labels.has(o.id)) {
           labels.set(o.id, ctx.room.overlay(o.id,
-            { html: `<span style="background:#000c;color:#fff;font:11px ui-monospace,Consolas,monospace;padding:1px 5px;border-radius:3px">${o.kind === 'avatar' ? '◉ ' : ''}${o.id}</span>` },
+            { html: `<span style="display:inline-flex;align-items:center;gap:4px;background:rgba(14,17,26,.88);color:#eef1f5;font:600 11px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:5px;border:1px solid rgba(255,255,255,.14)">${o.kind === 'avatar' ? '<i style="width:6px;height:6px;border-radius:50%;background:#94aaff"></i>' : ''}${o.id}</span>` },
             { anchor: [0.5, 0], pivot: [0.5, 1], offset: offset() }));
         }
         if (boxes.checked && o.kind === 'avatar' && !frames.has(o.id)) {
@@ -49,7 +49,8 @@ export const roomInspector: ModuleDefinition = {
         }
       }
       for (const m of [labels, frames]) for (const [id, ov] of m) if (!present.has(id)) { ov.destroy(); m.delete(id); }
-      summary.textContent = `${avatars} avatares · ${furni} furnis`;
+      const text = objects.length ? `${avatars} avatares · ${furni} furnis` : 'No estás en una sala.';
+      if (summary.textContent !== text) summary.textContent = text;
     });
     ctx.onCleanup(() => { reset(labels); reset(frames); });
   },

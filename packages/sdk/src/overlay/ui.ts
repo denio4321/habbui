@@ -16,6 +16,7 @@ export function h(tag: string, props?: Props | null, ...children: Child[]): HTML
     if (k === 'style') typeof v === 'string' ? (el.style.cssText = v) : Object.assign(el.style, v);
     else if (k === 'class' || k === 'className') el.className = v;
     else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'innerHTML' || k === 'textContent') (el as any)[k] = v;
     else if (k in el && typeof v !== 'string') (el as any)[k] = v;
     else el.setAttribute(k, v === true ? '' : String(v));
   }
@@ -28,41 +29,104 @@ export function h(tag: string, props?: Props | null, ...children: Child[]): HTML
   return el;
 }
 
+/** Iconos SVG de la interfaz (mismo trazo de 1.75 px, se tiñen con `color`). */
+export const ICONS = {
+  collapse: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></svg>',
+  expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></svg>',
+  close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.75h4M6.75 2.75v3.5L4.5 9h7L9.25 6.25v-3.5M8 9v4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>',
+  pinOn: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.75 2.75h2.5v3.5L11.5 9h-7l2.25-2.75z" fill="currentColor"/><path d="M6 2.75h4M8 9v4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></svg>',
+};
+
 export const UI_CSS = `
-.pi-panel { box-sizing: border-box; position: absolute; min-width: 180px; max-width: 90%; background: rgba(18,22,30,.92);
-  border: 1px solid rgba(255,255,255,.12); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.4);
-  backdrop-filter: blur(6px); overflow: hidden; user-select: none; }
-.pi-panel-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: grab;
-  background: rgba(255,255,255,.05); font-weight: 600; touch-action: none; }
+.pi-frame {
+  /* Tokens: un solo azul de marca y colores con significado fijo. */
+  --hb-bg: #12161e; --hb-bg-raised: #1a1f2b; --hb-line: rgba(255,255,255,.12); --hb-line-soft: rgba(255,255,255,.07);
+  --hb-text: #eef1f5; --hb-muted: #a3adc8; --hb-faint: #7d88a6;
+  --hb-accent: #5c70e6; --hb-accent-hover: #6f82f0; --hb-accent-soft: #94aaff; --hb-focus: #9db8ff;
+  --hb-in: #8fd3ff; --hb-out: #ffd38f; --hb-danger: #ff8a8a; --hb-ok: #7be0b0;
+  --hb-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --hb-ease-out: cubic-bezier(.16, 1, .3, 1); --hb-ease-in: cubic-bezier(.55, 0, .75, .2);
+  accent-color: var(--hb-accent); caret-color: var(--hb-accent-soft); color-scheme: dark;
+}
+.pi-frame ::selection { background: rgba(92,112,230,.55); color: #fff; }
+.pi-frame * { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; }
+.pi-frame *::-webkit-scrollbar { width: 8px; height: 8px; }
+.pi-frame *::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.pi-frame *::-webkit-scrollbar-track { background: transparent; }
+/* Sin backdrop-filter: encima de un canvas que se repinta cada fotograma cuesta GPU en cada fotograma. */
+.pi-panel { box-sizing: border-box; position: absolute; min-width: 180px; max-width: 90%; background: rgba(18,22,30,.97);
+  color: var(--hb-text); border: 1px solid var(--hb-line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.45);
+  overflow: hidden; user-select: none; }
+.pi-panel-head { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 10px; cursor: grab;
+  background: rgba(255,255,255,.04); border-bottom: 1px solid var(--hb-line-soft); font-weight: 600; font-size: 13px; touch-action: none; }
+.pi-panel.collapsed .pi-panel-head { border-bottom: 0; }
 .pi-panel-head:active { cursor: grabbing; }
 .pi-panel-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pi-panel-btn { all: unset; cursor: pointer; width: 18px; height: 18px; display: grid; place-items: center;
-  border-radius: 4px; opacity: .7; }
-.pi-panel-btn:hover { opacity: 1; background: rgba(255,255,255,.12); }
-.pi-panel-body { padding: 8px; user-select: text; display: grid; gap: 6px; align-content: start; }
-.pi-panel.collapsed .pi-panel-body, .pi-panel.collapsed .pi-panel-resize { display: none; }
+.pi-panel-btn { all: unset; cursor: pointer; width: 24px; height: 24px; display: grid; place-items: center;
+  border-radius: 6px; color: var(--hb-muted); }
+.pi-panel-btn svg { width: 14px; height: 14px; }
+.pi-panel-btn:hover { color: var(--hb-text); background: rgba(255,255,255,.1); }
+.pi-panel-btn.on { color: var(--hb-accent-soft); }
+.pi-panel-btn svg { transition: transform .2s var(--hb-ease-out); }
+.pi-panel-btn.on svg { transform: rotate(-20deg); }
+.pi-panel-body { padding: 10px; user-select: text; display: grid; gap: 8px; align-content: start; font-size: 13px; min-height: 0; overflow: hidden;
+  transition: padding .22s var(--hb-ease-out), opacity .18s var(--hb-ease-out); }
+.pi-panel-clip { display: grid; grid-template-rows: 1fr; min-height: 0; transition: grid-template-rows .24s var(--hb-ease-out); }
+.pi-panel.collapsed .pi-panel-clip { grid-template-rows: 0fr; transition-timing-function: var(--hb-ease-in); transition-duration: .16s; }
+.pi-panel.collapsed .pi-panel-body { padding-top: 0; padding-bottom: 0; opacity: 0; }
+/* Entrada, salida y ocultar todos (Alt+H / interruptor del menú): solo opacidad y transform. */
+@keyframes pi-panel-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes pi-toast-in { from { opacity: 0; transform: translateY(8px); } }
+.pi-panel { animation: pi-panel-in .22s var(--hb-ease-out); transform-origin: top left;
+  transition: opacity .16s var(--hb-ease-out), transform .2s var(--hb-ease-out), visibility 0s; }
+.pi-panel.pi-leaving { opacity: 0; transform: translateY(4px) scale(.985); transition-duration: .14s; transition-timing-function: var(--hb-ease-in); pointer-events: none; }
+.pi-frame.pi-hidden > .pi-panel, .pi-frame.pi-hidden > .pi-toasts { opacity: 0; visibility: hidden; transform: translateY(4px) scale(.985);
+  pointer-events: none; transition: opacity .14s var(--hb-ease-in), transform .14s var(--hb-ease-in), visibility 0s linear .14s; }
+/* Los fijados no se ocultan. */
+.pi-frame.pi-hidden > .pi-panel.pinned { opacity: 1; visibility: visible; transform: none; pointer-events: auto;
+  transition: opacity .16s var(--hb-ease-out), transform .2s var(--hb-ease-out), visibility 0s; }
+.pi-panel.pinned { border-color: rgba(148,170,255,.35); }
+.pi-muted { color: var(--hb-muted); font-size: 12px; }
+.pi-empty { color: var(--hb-muted); font-size: 12px; padding: 14px 4px; text-align: center; }
+.pi-mono { font-family: var(--hb-mono); font-variant-numeric: tabular-nums; }
+.pi-panel.collapsed .pi-panel-resize { display: none; }
 .pi-panel.sized { display: flex; flex-direction: column; }
-.pi-panel.sized .pi-panel-body { flex: 1; min-height: 0; overflow: auto; }
+.pi-panel.sized .pi-panel-clip { flex: 1; }
+.pi-panel.sized .pi-panel-body { overflow: auto; }
 .pi-panel.collapsed.sized { height: auto !important; }
 .pi-panel-resize { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize;
   touch-action: none; opacity: .45;
   background: linear-gradient(135deg, transparent 0 50%, rgba(255,255,255,.5) 50% 58%, transparent 58% 70%, rgba(255,255,255,.5) 70% 78%, transparent 78%); }
 .pi-panel-resize:hover { opacity: .9; }
-.pi-btn { all: unset; cursor: pointer; padding: 5px 10px; border-radius: 5px; background: #3b6cf6; color: #fff;
-  text-align: center; font-weight: 500; }
-.pi-btn:hover { background: #4f7cff; }
-.pi-btn:focus-visible, .pi-panel-btn:focus-visible { outline: 2px solid #9db8ff; outline-offset: 1px; }
+.pi-btn { all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 12px; border-radius: 7px; background: var(--hb-accent);
+  color: #fff; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; transition: background .12s; }
+.pi-btn:hover { background: var(--hb-accent-hover); }
+.pi-btn:active { transform: translateY(1px); }
+.pi-btn:disabled, .pi-btn[aria-disabled="true"] { opacity: .45; cursor: default; }
+.pi-btn-ghost { background: rgba(255,255,255,.08); color: var(--hb-text); }
+.pi-btn-ghost:hover { background: rgba(255,255,255,.14); }
+.pi-btn:focus-visible, .pi-panel-btn:focus-visible, .pi-input:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: 1px; }
 .pi-row { display: flex; align-items: center; gap: 8px; }
 .pi-row > label { flex: 1; }
-.pi-input { all: unset; box-sizing: border-box; padding: 4px 6px; border-radius: 4px;
-  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); min-width: 0; }
-.pi-tag { padding: 2px 6px; border-radius: 4px; background: rgba(18,22,30,.85); color: #fff;
+.pi-input { all: unset; box-sizing: border-box; padding: 6px 8px; border-radius: 7px; color: var(--hb-text); font-size: 13px;
+  background: rgba(255,255,255,.06); border: 1px solid var(--hb-line); min-width: 0; flex: 1; }
+.pi-input::placeholder { color: var(--hb-faint); }
+.pi-input:hover { border-color: rgba(255,255,255,.2); }
+.pi-check { display: inline-flex; align-items: center; gap: 5px; color: var(--hb-muted); font-size: 12px; cursor: pointer; }
+.pi-check:has(input:checked) { color: var(--hb-text); }
+.pi-check input { margin: 0; }
+.pi-tag { padding: 2px 6px; border-radius: 5px; background: rgba(18,22,30,.88); color: #fff;
   font-size: 12px; white-space: nowrap; border: 1px solid rgba(255,255,255,.15); }
-.pi-toasts { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: grid; gap: 6px;
+.pi-toasts { z-index: 2147483002; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: grid; gap: 6px;
   pointer-events: none !important; }
-.pi-toast { padding: 6px 12px; border-radius: 6px; background: rgba(18,22,30,.92); color: #fff;
-  border: 1px solid rgba(255,255,255,.12); transition: opacity .2s, transform .2s; }
+.pi-toast { padding: 7px 14px; border-radius: 8px; background: rgba(18,22,30,.97); color: var(--hb-text); font-size: 13px;
+  border: 1px solid var(--hb-line); box-shadow: 0 6px 20px rgba(0,0,0,.4); animation: pi-toast-in .22s var(--hb-ease-out);
+  transition: opacity .18s var(--hb-ease-in), transform .18s var(--hb-ease-in); }
 .pi-toast.out { opacity: 0; transform: translateY(6px); }
+@media (prefers-reduced-motion: reduce) {
+  .pi-frame *, .pi-frame *::before, .pi-frame *::after { animation: none !important; transition: none !important; }
+}
 `;
 
 export interface PanelOptions {
@@ -79,6 +143,9 @@ export interface PanelOptions {
   minHeight?: number;
   collapsible?: boolean;
   closable?: boolean;
+  /** Botón de chincheta: un panel fijado se sigue viendo aunque se oculten todos los demás. */
+  pinnable?: boolean;
+  pinned?: boolean;
   collapsed?: boolean;
   /** Recordar posición y plegado en localStorage con esta clave. */
   persist?: string;
@@ -93,6 +160,8 @@ export interface Panel {
   moveTo(x: number, y: number): void;
   /** Cambia el tamaño (alto opcional: sin él vuelve a ajustarse al contenido). */
   resize(width: number, height?: number): void;
+  /** Fija o suelta el panel (con pinnable). */
+  pin(v?: boolean): void;
   destroy(): void;
 }
 
@@ -101,13 +170,15 @@ export function createPanel(parent: HTMLElement, opts: PanelOptions = {}): Panel
   const titleEl = h('div', { class: 'pi-panel-title' }, opts.title ?? '');
   const head = h('div', { class: 'pi-panel-head' }, titleEl);
   const body = h('div', { class: 'pi-panel-body' });
-  const root = h('div', { class: 'pi-panel' }, head, body);
+  // El cuerpo va dentro de una rejilla cuya fila pasa de 1fr a 0fr: así el plegado anima la altura real.
+  const root = h('div', { class: 'pi-panel', role: 'region', 'aria-label': opts.title ?? 'Panel' }, head, h('div', { class: 'pi-panel-clip' }, body));
   const minW = opts.minWidth ?? 160, minH = opts.minHeight ?? 60;
 
-  const state: { x: number; y: number; w?: number; hgt?: number; collapsed: boolean } = {
+  const state: { x: number; y: number; w?: number; hgt?: number; collapsed: boolean; pinned: boolean } = {
     x: saved?.x ?? opts.x ?? 12, y: saved?.y ?? opts.y ?? 12,
     w: saved?.w ?? opts.width, hgt: saved?.hgt ?? opts.height,
     collapsed: saved?.collapsed ?? !!opts.collapsed,
+    pinned: saved?.pinned ?? !!opts.pinned,
   };
   const save = () => opts.persist && localStorage.setItem(`habbui:${opts.persist}`, JSON.stringify(state));
   const bounds = () => parent.getBoundingClientRect();
@@ -130,16 +201,42 @@ export function createPanel(parent: HTMLElement, opts: PanelOptions = {}): Panel
     root.style.height = state.hgt === undefined ? '' : state.hgt + 'px';
     root.classList.toggle('sized', state.hgt !== undefined);
   };
-  const collapse = (v = !state.collapsed) => { state.collapsed = v; root.classList.toggle('collapsed', v); save(); };
+  let onCollapse = () => {};
+  const collapse = (v = !state.collapsed) => { state.collapsed = v; root.classList.toggle('collapsed', v); onCollapse(); save(); };
 
+  let pin = (_v?: boolean) => {};
+  if (opts.pinnable) {
+    const pb = h('button', { class: 'pi-panel-btn', type: 'button', onclick: () => pin() });
+    pin = (v = !state.pinned) => {
+      state.pinned = v;
+      root.classList.toggle('pinned', v);
+      pb.classList.toggle('on', v);
+      pb.innerHTML = v ? ICONS.pinOn : ICONS.pin;
+      pb.title = v ? 'Soltar (se ocultará con los demás)' : 'Fijar (se queda visible aunque ocultes el resto)';
+      pb.setAttribute('aria-label', v ? 'Soltar panel' : 'Fijar panel');
+      pb.setAttribute('aria-pressed', String(v));
+      save();
+    };
+    pin(state.pinned);
+    head.append(pb);
+  }
   if (opts.collapsible !== false) {
-    head.append(h('button', { class: 'pi-panel-btn', title: 'Plegar', 'aria-label': 'Plegar', onclick: () => collapse() }, '–'));
+    const fold = h('button', { class: 'pi-panel-btn', type: 'button', onclick: () => collapse() });
+    const syncFold = () => {
+      fold.innerHTML = state.collapsed ? ICONS.expand : ICONS.collapse;
+      fold.title = state.collapsed ? 'Desplegar' : 'Plegar';
+      fold.setAttribute('aria-label', fold.title);
+      fold.setAttribute('aria-expanded', String(!state.collapsed));
+    };
+    onCollapse = syncFold;
+    syncFold();
+    head.append(fold);
   }
   if (opts.closable) {
     head.append(h('button', {
-      class: 'pi-panel-btn', title: 'Cerrar', 'aria-label': 'Cerrar',
+      class: 'pi-panel-btn', type: 'button', title: 'Cerrar', 'aria-label': 'Cerrar', innerHTML: ICONS.close,
       onclick: () => { panel.destroy(); opts.onClose?.(); },
-    }, '×'));
+    }));
   }
 
   if (opts.draggable !== false) {
@@ -168,6 +265,10 @@ export function createPanel(parent: HTMLElement, opts: PanelOptions = {}): Panel
 
   if (state.w !== undefined) resize(state.w, state.hgt);
   root.classList.toggle('collapsed', state.collapsed);
+  // El último panel que tocas (clic o arrastre) pasa por encima de los demás.
+  const toFront = () => { const n = (zTop.get(parent) ?? 10) + 1; zTop.set(parent, n); root.style.zIndex = String(n); };
+  root.addEventListener('pointerdown', toFront, true);
+  toFront();
   parent.append(root);
   moveTo(state.x, state.y);
 
@@ -185,8 +286,14 @@ export function createPanel(parent: HTMLElement, opts: PanelOptions = {}): Panel
   const panel: Panel = {
     root, body,
     title: (t) => { titleEl.textContent = t; },
-    collapse, moveTo, resize,
-    destroy: () => { win.removeEventListener('resize', refit); ro?.disconnect(); root.remove(); },
+    collapse, moveTo, resize, pin: (v?: boolean) => pin(v),
+    destroy: () => {
+      win.removeEventListener('resize', refit); ro?.disconnect();
+      // Salida corta y luego fuera del DOM (sin animación si el sistema pide reducir movimiento).
+      root.classList.add('pi-leaving');
+      const reduce = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) root.remove(); else setTimeout(() => root.remove(), 140);
+    },
   };
   return panel;
 }
@@ -200,6 +307,9 @@ export function createToaster(parent: HTMLElement) {
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 250); }, ms);
   };
 }
+
+/** Orden de apilado de paneles por contenedor. */
+const zTop = new WeakMap<HTMLElement, number>();
 
 /** Arrastre con captura de puntero: `move` en cada movimiento, `done` al soltar. */
 function dragWith(el: HTMLElement, start: PointerEvent, move: (e: PointerEvent) => void, done: () => void) {

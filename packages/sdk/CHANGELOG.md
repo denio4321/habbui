@@ -11,8 +11,12 @@
 - El registro de paquetes calcula `string`, `expression` y `structure` solo cuando se leen.
 - Nueva opción `interactive` en los overlays de sala. Por defecto son solo visuales (los clics pasan al juego y su
   texto no se selecciona), salvo los paneles.
-- `ModuleManager`: `setHidden()`, `toggleHidden()` y `hidden` para ocultar todos los paneles; pestaña en el borde
-  izquierdo y atajo Alt+H.
+- `ModuleManager`: menú con botón en el borde izquierdo y Alt+H; `setMenuOpen()`, `setHidden()` (ocultar paneles;
+  los fijados se quedan), `install()` / `uninstall()` / `installed()` / `evaluate()` para módulos en JS, `unregister()`.
+  `register()` con un id existente sustituye el módulo (recarga en caliente).
+- Paneles: chincheta (`pinnable`, `pin()`), el último tocado pasa al frente, plegado animado, iconos SVG, tokens de
+  color y movimiento (respeta `prefers-reduced-motion`), sin `backdrop-filter`.
+- `h()` asigna `innerHTML` y `textContent` como propiedades.
 
 ## 0.1.0
 

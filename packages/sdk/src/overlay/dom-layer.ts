@@ -56,7 +56,6 @@ const BASE_CSS = `
 .pi-frame > * { pointer-events: auto; }
 .pi-frame > .pi-anchor { position: absolute; left: 0; top: 0; will-change: transform; }
 .pi-passthrough, .pi-frame > .pi-passthrough { pointer-events: none; user-select: none; -webkit-user-select: none; }
-.pi-frame.pi-hidden > .pi-panel, .pi-frame.pi-hidden > .pi-toasts { display: none !important; }
 `;
 
 /** Eventos que no dejamos salir de la interfaz. Los de soltar/cancelar salen siempre. */

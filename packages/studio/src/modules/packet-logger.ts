@@ -12,47 +12,52 @@ export const packetLogger: ModuleDefinition = {
 
   setup(ctx) {
     const { h } = ctx.ui;
+    if (!styled.has(ctx.ui.raw.dom)) { ctx.ui.raw.dom.addCss(LOGGER_CSS); styled.add(ctx.ui.raw.dom); }
     const panel = ctx.ui.panel({ title: 'Packet logger', x: 332, y: 64, width: 540 });
-    const filter = h('input', { class: 'pi-input', placeholder: 'Filtrar por header o texto', value: ctx.storage.get('filter', '') });
-    const showIn = h('input', { type: 'checkbox', id: 'pl-in', checked: true });
-    const showOut = h('input', { type: 'checkbox', id: 'pl-out', checked: true });
-    const showRaw = h('input', { type: 'checkbox', id: 'pl-raw', checked: ctx.storage.get('raw', true) });
-    const pause = h('input', { type: 'checkbox', id: 'pl-pause' });
-    const copy = h('button', { class: 'pi-btn' }, 'Copiar');
-    const clear = h('button', { class: 'pi-btn' }, 'Limpiar');
-    const count = h('span', { style: 'opacity:.6;font-size:12px' });
-    const list = h('div', { style: 'font:11px/1.45 ui-monospace,Consolas,monospace;max-height:340px;overflow:auto;user-select:text' });
+    const filter = h('input', { class: 'pi-input', type: 'search', placeholder: 'Filtrar por header o texto', 'aria-label': 'Filtrar paquetes', value: ctx.storage.get('filter', '') });
+    const check = (label: string, checked: boolean) => {
+      const input = h('input', { type: 'checkbox', checked });
+      return { input, el: h('label', { class: 'pi-check' }, input, label) };
+    };
+    const showIn = check('Incoming', true), showOut = check('Outgoing', true);
+    const showRaw = check('Bytes', ctx.storage.get('raw', true)), pauseC = check('Pausa', false);
+    const pause = pauseC.input;
+    const copy = h('button', { class: 'pi-btn pi-btn-ghost', type: 'button' }, 'Copiar');
+    const clear = h('button', { class: 'pi-btn pi-btn-ghost', type: 'button' }, 'Limpiar');
+    const count = h('span', { class: 'pi-muted pi-mono', style: 'margin-left:auto' });
+    const list = h('div', { class: 'pl-list pi-mono', role: 'log', 'aria-live': 'off' });
+    const empty = h('div', { class: 'pi-empty' });
     panel.body.append(
       h('div', { class: 'pi-row' }, filter, copy, clear),
-      h('div', { class: 'pi-row', style: 'font-size:12px;gap:6px' },
-        showIn, h('label', { for: 'pl-in' }, 'Incoming'),
-        showOut, h('label', { for: 'pl-out' }, 'Outgoing'),
-        showRaw, h('label', { for: 'pl-raw' }, 'Bytes'),
-        pause, h('label', { for: 'pl-pause' }, 'Pausa'),
-        count),
-      list,
+      h('div', { class: 'pi-row', style: 'gap:12px' }, showIn.el, showOut.el, showRaw.el, pauseC.el, count),
+      list, empty,
     );
 
     const entries: PacketLogEntry[] = [];
     const visible = (e: PacketLogEntry) => {
-      if (e.direction === 0 ? !showIn.checked : !showOut.checked) return false;
+      if (e.direction === 0 ? !showIn.input.checked : !showOut.input.checked) return false;
       const f = filter.value.trim();
       return !f || String(e.headerId) === f || e.expression.includes(f);
     };
-    const row = (e: PacketLogEntry) => {
-      const color = e.blocked ? '#ff8a8a' : e.direction === 0 ? '#8fd3ff' : '#ffd38f';
-      const el = h('div', { style: `color:${color};padding:3px 0;border-bottom:1px solid #ffffff12;white-space:pre-wrap;word-break:break-all` });
-      if (showRaw.checked) el.append(h('div', null, formatLogLine(e)));
-      el.append(h('div', { style: 'opacity:.85', title: e.exact ? 'Estructura leída por el cliente' : 'Estructura supuesta' }, `${e.exact ? '' : '~ '}${e.expression}`));
+    const row = (e: PacketLogEntry, fresh = false) => {
+      const kind = e.blocked ? 'blocked' : e.direction === 0 ? 'in' : 'out';
+      const el = h('div', { class: `pl-row ${kind}${fresh ? ' fresh' : ''}` });
+      if (showRaw.input.checked) el.append(h('div', null, formatLogLine(e)));
+      el.append(h('div', { class: 'pl-exp', title: e.exact ? 'Estructura leída por el cliente' : 'Estructura supuesta' }, `${e.exact ? '' : '~ '}${e.expression}`));
       return el;
     };
-    const render = () => {
-      list.replaceChildren(...entries.filter(visible).slice(-200).reverse().map(row));
-      count.textContent = `${entries.length} paquetes`;
+    const updateEmpty = () => {
+      const has = list.childElementCount > 0;
+      empty.hidden = has;
+      if (!has) empty.textContent = entries.length ? 'Ningún paquete coincide con el filtro.' : 'Esperando paquetes…';
     };
-    filter.addEventListener('input', () => { ctx.storage.set('filter', filter.value); render(); });
-    showRaw.addEventListener('change', () => { ctx.storage.set('raw', showRaw.checked); render(); });
-    for (const el of [showIn, showOut]) el.addEventListener('change', render);
+    const render = () => {
+      list.replaceChildren(...entries.filter(visible).slice(-200).reverse().map((e) => row(e)));
+      count.textContent = `${entries.length} paquetes`;
+      updateEmpty();
+    };    filter.addEventListener('input', () => { ctx.storage.set('filter', filter.value); render(); });
+    showRaw.input.addEventListener('change', () => { ctx.storage.set('raw', showRaw.input.checked); render(); });
+    for (const c of [showIn, showOut]) c.input.addEventListener('change', render);
     clear.onclick = () => { entries.length = 0; render(); };
     copy.onclick = () => navigator.clipboard
       .writeText(entries.filter(visible).map((e) => `${formatLogLine(e)}\n${e.expression}`).join('\n\n'))
@@ -73,9 +78,10 @@ export const packetLogger: ModuleDefinition = {
       pending = [];
       if (!fresh.length) return;
       const frag = document.createDocumentFragment();
-      for (let i = fresh.length - 1; i >= 0; i--) frag.append(row(fresh[i]));
+      for (let i = fresh.length - 1; i >= 0; i--) frag.append(row(fresh[i], true));
       list.prepend(frag);
       while (list.childElementCount > 200) list.lastChild!.remove();
+      updateEmpty();
     };
     ctx.ext.onPacketLog((e) => {
       entries.push(e);
@@ -89,3 +95,15 @@ export const packetLogger: ModuleDefinition = {
     render();
   },
 };
+
+const styled = new WeakSet<object>();
+
+const LOGGER_CSS = `
+.pl-list { max-height: 340px; overflow: auto; font-size: 11px; line-height: 1.5; user-select: text; margin: 0 -4px; padding: 0 4px; }
+.pl-list:empty { display: none; }
+.pl-row { padding: 4px 0; border-bottom: 1px solid var(--hb-line-soft); white-space: pre-wrap; word-break: break-all; }
+.pl-row.in { color: var(--hb-in); } .pl-row.out { color: var(--hb-out); } .pl-row.blocked { color: var(--hb-danger); }
+.pl-exp { opacity: .82; }
+@keyframes pl-in { from { opacity: 0; transform: translateY(-3px); } }
+.pl-row.fresh { animation: pl-in .18s var(--hb-ease-out); }
+`;

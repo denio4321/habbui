@@ -16,8 +16,10 @@ recarga el juego.
 
 ## Módulos integrados
 
-Se activan y desactivan desde el panel **Habbui Studio**; el estado se guarda entre sesiones. Para ocultar todos los
-paneles de golpe: la pestaña con el icono en el borde izquierdo o **Alt+H**. Los overlays de la sala siguen visibles.
+El **botón con el icono** del borde izquierdo (o **Alt+H**) abre el menú de Studio: un interruptor por módulo, otro
+para mostrar u ocultar todos los paneles y la sección **Instalar módulo** (archivo `.js`, código pegado o URL). Cada
+panel de módulo tiene **chincheta** (sigue visible aunque ocultes el resto) y **✕** (apaga el módulo). El estado se
+guarda entre sesiones; los overlays de la sala siguen visibles al ocultar los paneles.
 
 | Módulo | |
 | --- | --- |
