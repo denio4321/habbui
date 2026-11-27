@@ -1,22 +1,24 @@
 # Habbui
 
-SDK y herramientas para crear extensiones del **cliente HTML5 de Habbo** (el cliente "classic-js" que se pinta con
-Pixi v8), directamente en el navegador. Sin G-Earth, sin proxys y sin dependencias.
+[English](README.en.md) · Español · [habbui.deniolabs.dev](https://habbui.deniolabs.dev)
+
+SDK y herramientas para crear extensiones del **cliente HTML5 de Habbo** (el cliente "classic-js", que se pinta con
+Pixi v8). Corre dentro del propio cliente, así que no hace falta G-Earth ni un proxy. No tiene dependencias.
 
 | Paquete | Qué es |
 | --- | --- |
 | [`habbui`](packages/sdk) | El SDK, publicable en npm. Interfaz sobre Pixi v8, paquetes con la API de G-Node, conexión con el cliente y overlays sobre la sala. Se usa tal cual, sin módulos. |
 | [`habbui-studio`](packages/studio) | Extensión de Chrome al estilo G-Earth: gestor de módulos, packet logger, inyector de paquetes e inspector de sala. Construida con el SDK. |
 
-## Qué puedes hacer
+## Qué hace
 
-- **Leer los paquetes descifrados** en los dos sentidos, en formato G-Earth (`{h:2103}{i:42}`), con la estructura
-  exacta que lee el cliente.
-- **Interceptar, bloquear, modificar e inyectar** paquetes con la misma API que G-Node (`Extension`, `HPacket`,
-  `HMessage`…). Portar una extensión de G-Node es cambiar el `import`.
-- **Detectar los objetos que se pintan en la sala** (furnis, avatares) y **dibujar encima**: gráficos de Pixi,
-  imágenes, HTML o paneles, pegados al objeto y siguiendo la cámara.
-- **Poner interfaz encima de cualquier app Pixi v8**, no solo Habbo.
+- Lee los paquetes descifrados en los dos sentidos y los muestra en formato G-Earth (`{h:2103}{i:42}`), con la
+  estructura que lee el propio cliente.
+- Intercepta, bloquea, modifica e inyecta paquetes con la API de G-Node (`Extension`, `HPacket`, `HMessage`…). Para
+  portar una extensión de G-Node normalmente basta con cambiar el `import`.
+- Lista los furnis y avatares que se están pintando en la sala y permite dibujar encima: gráficos de Pixi, imágenes,
+  HTML o paneles que siguen al objeto y a la cámara.
+- Pone interfaz encima de cualquier app Pixi v8, no solo de Habbo.
 
 ```js
 import { Extension, HDirection, HabboRoom } from 'habbui';
@@ -64,8 +66,7 @@ Versión 0.1. Probado contra la build `114_classic-js` en Habbo.fi, donde se pil
 
 ## Apoyar el proyecto
 
-Habbui es gratuito y lo seguirá siendo. Si te resulta útil, puedes invitar a un café en
-[ko-fi.com/denio4321](https://ko-fi.com/denio4321).
+Habbui es gratis. Si te sirve y quieres apoyarlo: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).
 
 ## Aviso
 
