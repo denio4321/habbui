@@ -27,6 +27,8 @@ writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ...manifest,
   name: `${manifest.name} (dev)`,
   background: { service_worker: 'background.js' },
+  // storage: el service worker apunta qué build cargó y si hay que recargar el juego tras recargarse.
+  permissions: [...(manifest.permissions ?? []), 'storage'],
   host_permissions: [`http://localhost:${PORT}/*`, ...habbo],
   content_scripts: [
     ...manifest.content_scripts,
@@ -56,6 +58,7 @@ await ctx.rebuild();
 
 // ---------- servidor: /content.js y WebSocket /ws ----------
 const sockets = new Set();
+const buildId = () => createHash('sha1').update(readFileSync(`${OUT}/content.js`)).digest('hex');
 const frame = (text) => {
   const data = Buffer.from(text);
   const head = data.length < 126 ? Buffer.from([0x81, data.length])
@@ -81,7 +84,8 @@ server.on('upgrade', (req, socket) => {
   socket.on('data', () => {}); // ignoramos lo que mande el cliente (solo latidos)
   socket.on('close', () => sockets.delete(socket));
   socket.on('error', () => sockets.delete(socket));
-  socket.write(frame(JSON.stringify({ kind: 'hello' })));
+  // La extensión compara esta build con la que cargó y se recarga si no coinciden.
+  socket.write(frame(JSON.stringify({ kind: 'hello', build: buildId() })));
 });
 server.listen(PORT, '127.0.0.1');
 // Latido: mantiene vivo el service worker de la extensión (MV3 lo duerme si no hay actividad).
