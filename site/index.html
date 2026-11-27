@@ -58,6 +58,23 @@
     .demo video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18;
       box-shadow: 0 28px 70px -32px rgba(0, 0, 0, .75); }
     .demo figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; }
+    /* El vídeo es la portada; "Pruébalo en vivo" carga la sala de verdad en el mismo sitio. */
+    .stage { position: relative; }
+    .try { all: unset; position: absolute; left: 18px; bottom: 18px; display: inline-flex; align-items: center; gap: 10px; cursor: pointer;
+      padding: 10px 16px 10px 14px; border-radius: 10px; font-weight: 600; font-size: 15px; color: #0b1020; background: var(--brand);
+      box-shadow: 0 10px 30px -10px rgba(0,0,0,.7); transition: background-color .2s cubic-bezier(.16,1,.3,1), transform .2s cubic-bezier(.16,1,.3,1); }
+    .try:hover { background: var(--brand2); transform: translateY(-1px); }
+    .try:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    .try-dot { width: 0; height: 0; border-left: 9px solid currentColor; border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+    .try[aria-busy="true"] { pointer-events: none; }
+    .try[aria-busy="true"] .try-dot { border: 2px solid currentColor; border-right-color: transparent; width: 10px; height: 10px; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    /* La sala en vivo se sale de la columna (hasta 1200 px) para caber a 2x con el logger al lado. */
+    .live { position: absolute; top: 0; left: 50%; width: min(1200px, calc(100vw - 48px)); transform: translateX(-50%); opacity: 0;
+      transition: opacity .5s cubic-bezier(.16,1,.3,1); }
+    .stage.is-live .live { position: relative; opacity: 1; }
+    .stage.is-live video, .stage.is-live .try { display: none; }
+    @media (prefers-reduced-motion: reduce) { .try, .live { transition: none; } .try[aria-busy="true"] .try-dot { animation: none; } }
     /* El único momento animado de la página: la sala se revela al cargar el primer fotograma. */
     .demo video { transition: opacity .7s cubic-bezier(.16,1,.3,1), transform .9s cubic-bezier(.16,1,.3,1), filter .7s cubic-bezier(.16,1,.3,1); }
     .js .demo video:not(.ready) { opacity: 0; transform: translateY(10px) scale(.985); filter: blur(6px); }
@@ -158,7 +175,7 @@
       <nav>
         <a href="https://github.com/denio4321/habbui">GitHub</a>
         <a href="https://www.npmjs.com/package/habbui">npm</a>
-        <a href="playground/" data-i18n="nav.demo">Demo</a>
+        <a href="demo/" data-i18n="nav.demo">Demo</a>
         <div class="lang" role="group" aria-label="Idioma / Language">
           <button type="button" data-lang="es">ES</button>
           <button type="button" data-lang="en">EN</button>
@@ -182,10 +199,13 @@
 
     <div class="wrap demo">
       <figure>
+        <div class="stage" id="stage">
         <video id="demo" autoplay muted loop playsinline preload="metadata" poster="media/hero.jpg" width="1280" height="720" aria-describedby="demo-cap">
           <source src="media/hero.webm" type="video/webm">
           <source src="media/hero.mp4" type="video/mp4">
         </video>
+        <button class="try" id="try" type="button"><span class="try-dot" aria-hidden="true"></span><span data-i18n="demo.try"></span></button>
+        </div>
         <figcaption id="demo-cap" data-i18n="demo.caption"></figcaption>
       </figure>
     </div>
@@ -307,6 +327,9 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui es un SDK que corre dentro del cliente. Lee y modifica los paquetes antes del cifrado, sabe qué se está pintando en la sala y te deja poner interfaz encima. La API de paquetes es la de G-Node.',
         'hero.github': 'Código en GitHub',
         'demo.caption': 'Habbui Studio en una sala: id de cada objeto, recuadro en el avatar y los paquetes de cada paso en el packet logger.',
+        'demo.try': 'Pruébalo en vivo',
+        'demo.liveCaption': 'Haz clic en el suelo y .Denio irá andando; cada paso sale en el packet logger.',
+        'demo.error': 'No se pudo cargar la sala. Prueba en la página de la demo.',
         'parts.title': 'Qué incluye',
         'parts.sub': 'Puedes importar el paquete entero o solo la parte que uses. Sirve en una extensión de Chrome, en un userscript o inyectado en el cliente de escritorio.',
         'parts.packets.t': 'Paquetes',
@@ -341,6 +364,9 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui is an SDK that runs inside the client. It reads and edits packets before encryption, knows what is being drawn in the room and lets you put UI on top. The packet API is the G-Node one.',
         'hero.github': 'Source on GitHub',
         'demo.caption': 'Habbui Studio in a room: the id of every object, a box around the avatar and the packets of each step in the packet logger.',
+        'demo.try': 'Try it live',
+        'demo.liveCaption': 'Click the floor and .Denio walks there; every step shows up in the packet logger.',
+        'demo.error': 'The room could not load. Try the demo page.',
         'parts.title': 'What is in it',
         'parts.sub': 'Import the whole package or only the part you need. It works in a Chrome extension, a userscript or injected into the desktop client.',
         'parts.packets.t': 'Packets',
@@ -375,6 +401,9 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui é um SDK que roda dentro do cliente. Ele lê e altera os pacotes antes da criptografia, sabe o que está sendo desenhado no quarto e deixa você colocar interface por cima. A API de pacotes é a do G-Node.',
         'hero.github': 'Código no GitHub',
         'demo.caption': 'Habbui Studio numa sala: o id de cada objeto, um contorno no avatar e os pacotes de cada passo no packet logger.',
+        'demo.try': 'Experimente ao vivo',
+        'demo.liveCaption': 'Clique no chão e o .Denio anda até lá; cada passo aparece no packet logger.',
+        'demo.error': 'Não foi possível carregar a sala. Tente na página da demo.',
         'parts.title': 'O que vem incluído',
         'parts.sub': 'Importe o pacote inteiro ou só a parte que você usa. Funciona numa extensão do Chrome, num userscript ou injetado no cliente de desktop.',
         'parts.packets.t': 'Pacotes',
@@ -450,6 +479,33 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         li.addEventListener('blur', () => set(null));
       }
       for (const sw of document.querySelectorAll('.sm-switch')) sw.addEventListener('change', () => sw.closest('.sm-mod').classList.toggle('on', sw.checked));
+    }
+    {
+      // "Pruébalo en vivo": la sala de verdad (site/demo) en el sitio del vídeo, solo si se pide.
+      const btn = document.getElementById('try'), stage = document.getElementById('stage'), cap = document.getElementById('demo-cap');
+      const lang = () => (document.documentElement.lang || 'es').slice(0, 2);
+      const text = (k) => (T[lang()] || T.es)[k];
+      btn.addEventListener('click', async () => {
+        btn.setAttribute('aria-busy', 'true');
+        const box = document.createElement('div');
+        box.className = 'live';
+        stage.append(box);
+        try {
+          const { mountRoom } = await import('./demo/demo.js');
+          const video = document.getElementById('demo');
+          const room = mountRoom(box, { logger: true, lazy: false, frame: true, lang: lang() });
+          await room.ready;
+          stage.classList.add('is-live');
+          cap.dataset.i18n = 'demo.liveCaption';
+          cap.textContent = text('demo.liveCaption');
+          video.pause();
+        } catch (e) {
+          console.error('[habbui] demo', e);
+          box.remove();
+          btn.removeAttribute('aria-busy');
+          cap.textContent = text('demo.error');
+        }
+      });
     }
     {
       const v = document.getElementById('demo');

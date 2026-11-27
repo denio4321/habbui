@@ -13,7 +13,9 @@
     "typecheck": "npm run typecheck --workspaces",
     "playground": "npm run playground -w habbui",
     "dev": "npm run dev -w habbui-studio",
-    "site": "node scripts/site.mjs"
+    "site": "node scripts/site.mjs",
+    "demo": "node scripts/demo/build.mjs",
+    "demo:freeze": "node scripts/demo/freeze.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
