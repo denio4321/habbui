@@ -20,6 +20,21 @@ if (isClientFrame()) {
   const G = globalThis as any;
   // El SDK queda disponible para scripts de usuario (consola, userscripts) como window.Habbui.
   G.Habbui = { ...Habbui, modules };
+  // Descargas a través del service worker de Studio (solo la tabla de nombres de Sulek): el SDK lo usa solo.
+  if (!G.__habbuiFetch) {
+    let seq = 0;
+    G.__habbuiFetch = (url: string) => new Promise<string>((resolve, reject) => {
+      const id = `${Date.now()}-${++seq}`;
+      const done = (ev: MessageEvent) => {
+        if (ev.source !== window || ev.data?.type !== 'habbui:fetch:done' || ev.data.id !== id) return;
+        window.removeEventListener('message', done);
+        ev.data.ok ? resolve(ev.data.text) : reject(new Error(ev.data.error ?? 'fetch'));
+      };
+      window.addEventListener('message', done);
+      window.postMessage({ type: 'habbui:fetch', id, url }, location.origin);
+      setTimeout(() => { window.removeEventListener('message', done); reject(new Error('timeout')); }, 15000);
+    });
+  }
   // Si ya había módulos con el mismo id (recarga en caliente), register() los sustituye.
   for (const m of [packetLogger, packetInjector, roomInspector]) modules.register(m);
   modules.start({ packetNames, title: 'Habbui Studio' }).catch((e) => console.error('[habbui studio]', e));

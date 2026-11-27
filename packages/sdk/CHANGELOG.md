@@ -22,6 +22,9 @@
 - New `layer` option (`'room'` | `'dom'`). HTML overlays now sit under Habbui's panels.
 - Module menu: search, filters (all, enabled, installed), an enabled count and "turn all off". Installing code shows a
   clear warning and needs an explicit confirmation.
+- Packet names from Sulek by client version, like G-Earth (`remotePacketInfo`, `loadSulekPacketInfo()`,
+  `Extension.packetName()`), cached in `localStorage`. Studio fetches them from its service worker (Sulek has no CORS)
+  and the packet logger shows the name and filters by it.
 - `h()` assigns `innerHTML` and `textContent` as properties.
 
 ## 0.1.0

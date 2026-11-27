@@ -21,6 +21,8 @@ await build({
 });
 
 copyFileSync('manifest.json', 'dist/manifest.json');
+// Service worker (descarga la tabla de Sulek) y su puente con la página.
+for (const f of ['sw.js', 'fetch-bridge.js']) copyFileSync(`src/${f}`, `dist/${f}`);
 if (!existsSync('icons/128.png')) (await import('./icons.mjs')).generateIcons();
 cpSync('icons', 'dist/icons', { recursive: true });
 

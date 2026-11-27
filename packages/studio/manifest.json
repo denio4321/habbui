@@ -22,10 +22,36 @@
         "https://www.habbo.it/*",
         "https://www.habbo.nl/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "world": "MAIN",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://www.habbo.com/*",
+        "https://www.habbo.com.br/*",
+        "https://www.habbo.com.tr/*",
+        "https://www.habbo.de/*",
+        "https://www.habbo.es/*",
+        "https://www.habbo.fi/*",
+        "https://www.habbo.fr/*",
+        "https://www.habbo.it/*",
+        "https://www.habbo.nl/*"
+      ],
+      "js": [
+        "fetch-bridge.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
     }
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "host_permissions": [
+    "https://api.sulek.dev/*"
   ]
 }

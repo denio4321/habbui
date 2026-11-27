@@ -14,7 +14,7 @@ export const packetLogger: ModuleDefinition = {
     const { h } = ctx.ui;
     if (!styled.has(ctx.ui.raw.dom)) { ctx.ui.raw.dom.addCss(LOGGER_CSS); styled.add(ctx.ui.raw.dom); }
     const panel = ctx.ui.panel({ title: 'Packet logger', x: 332, y: 64, width: 540 });
-    const filter = h('input', { class: 'pi-input', type: 'search', placeholder: 'Filtrar por header o texto', 'aria-label': 'Filtrar paquetes', value: ctx.storage.get('filter', '') });
+    const filter = h('input', { class: 'pi-input', type: 'search', placeholder: 'Filtrar por header, nombre o texto', 'aria-label': 'Filtrar paquetes', value: ctx.storage.get('filter', '') });
     const check = (label: string, checked: boolean) => {
       const input = h('input', { type: 'checkbox', checked });
       return { input, el: h('label', { class: 'pi-check' }, input, label) };
@@ -37,11 +37,16 @@ export const packetLogger: ModuleDefinition = {
     const visible = (e: PacketLogEntry) => {
       if (e.direction === 0 ? !showIn.input.checked : !showOut.input.checked) return false;
       const f = filter.value.trim();
-      return !f || String(e.headerId) === f || e.expression.includes(f);
+      if (!f) return true;
+      const name = ctx.ext.packetName(e.direction, e.headerId);
+      return String(e.headerId) === f || e.expression.includes(f) || (!!name && name.toLowerCase().includes(f.toLowerCase()));
     };
     const row = (e: PacketLogEntry, fresh = false) => {
       const kind = e.blocked ? 'blocked' : e.direction === 0 ? 'in' : 'out';
       const el = h('div', { class: `pl-row ${kind}${fresh ? ' fresh' : ''}` });
+      // Nombre de packetNames o de Sulek (por la versión del cliente, como G-Earth), si se conoce.
+      const name = ctx.ext.packetName(e.direction, e.headerId);
+      if (name) el.append(h('div', { class: 'pl-name' }, name));
       if (showRaw.input.checked) el.append(h('div', null, formatLogLine(e)));
       el.append(h('div', { class: 'pl-exp', title: e.exact ? 'Estructura leída por el cliente' : 'Estructura supuesta' }, `${e.exact ? '' : '~ '}${e.expression}`));
       return el;
@@ -102,6 +107,7 @@ const LOGGER_CSS = `
 .pl-list { max-height: 340px; overflow: auto; font-size: 11px; line-height: 1.5; user-select: text; margin: 0 -4px; padding: 0 4px; }
 .pl-list:empty { display: none; }
 .pl-row { padding: 4px 0; border-bottom: 1px solid var(--hb-line-soft); white-space: pre-wrap; word-break: break-all; }
+.pl-name { font: 600 11px var(--hb-mono); color: var(--hb-muted); }
 .pl-row.in { color: var(--hb-in); } .pl-row.out { color: var(--hb-out); } .pl-row.blocked { color: var(--hb-danger); }
 .pl-exp { opacity: .82; }
 @keyframes pl-in { from { opacity: 0; transform: translateY(-3px); } }

@@ -29,7 +29,7 @@ writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   background: { service_worker: 'background.js' },
   // storage: el service worker apunta qué build cargó y si hay que recargar el juego tras recargarse.
   permissions: [...(manifest.permissions ?? []), 'storage'],
-  host_permissions: [`http://localhost:${PORT}/*`, ...habbo],
+  host_permissions: [`http://localhost:${PORT}/*`, ...habbo, ...(manifest.host_permissions ?? [])],
   content_scripts: [
     ...manifest.content_scripts,
     // Mundo aislado: recibe el código del service worker y se lo pasa a la página.
@@ -37,6 +37,7 @@ writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ],
 }, null, 2));
 cpSync('dev', OUT, { recursive: true });
+for (const f of ['sw.js', 'fetch-bridge.js']) cpSync(`src/${f}`, `${OUT}/${f}`);
 if (!existsSync('icons/128.png')) (await import('./icons.mjs')).generateIcons();
 cpSync('icons', `${OUT}/icons`, { recursive: true });
 

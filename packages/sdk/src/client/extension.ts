@@ -10,6 +10,7 @@ import { HDirection } from '../protocol/hdirection';
 import { HMessage } from '../protocol/hmessage';
 import { HPacket } from '../protocol/hpacket';
 import { PacketInfoManager, type PacketInfoJSON } from '../protocol/packetinfo';
+import { loadSulekPacketInfo, type TextFetch } from './remote-names';
 import { HabboClientBridge } from './bridge';
 
 export interface ExtensionInfo { name: string; description: string; version: string; author: string }
@@ -18,6 +19,11 @@ export interface ExtensionOptions {
   window?: Window;
   /** Nombres de paquetes ('Users', 'Chat'…) para interceptByNameOrHash. */
   packetNames?: PacketInfoJSON[] | PacketInfoManager;
+  /**
+   * Nombres de Sulek por la versión del cliente, como G-Earth. Por defecto true. Pasa una función para descargar
+   * tú el JSON (Sulek no tiene CORS; Habbui Studio lo hace desde su service worker). Los de `packetNames` mandan.
+   */
+  remotePacketInfo?: boolean | TextFetch;
 }
 
 type Listener = (msg: HMessage) => void;
@@ -28,6 +34,7 @@ export class Extension extends Emitter {
   #opts: ExtensionOptions;
   #bridge?: HabboClientBridge;
   #names?: PacketInfoManager;
+  #remote?: PacketInfoManager;
   #listeners: [Map<Key, Listener[]>, Map<Key, Listener[]>] = [new Map(), new Map()];
 
   constructor(extensionInfo: ExtensionInfo, opts: ExtensionOptions | string[] = {}) {
@@ -54,8 +61,27 @@ export class Extension extends Emitter {
     const i = b.info;
     this.emit('connect', i.host, i.port, i.hotelVersion, i.clientIdentifier, i.client);
     this.emit('start');
+    this.#loadRemote(i.hotelVersion);
     b.onConnectionChange(() => { this.emit('end'); this.emit('connect', i.host, i.port, i.hotelVersion, i.clientIdentifier, i.client); this.emit('start'); });
     this.writeToConsole(`Extension "${this.extensionInfo.name}" successfully initialized`, 'green');
+  }
+
+  async #loadRemote(version: string) {
+    const r = this.#opts.remotePacketInfo ?? true;
+    if (!r || !version) return;
+    const entries = await loadSulekPacketInfo(version, typeof r === 'function' ? { fetch: r } : {});
+    if (this.#disposed || !entries.length) return;
+    this.#remote = PacketInfoManager.fromJSON(entries, 'Sulek');
+    this.emit('packetinfo', entries.length);
+  }
+
+  /** Nombre del paquete (de `packetNames` o de Sulek), o null si no se conoce. */
+  packetName(d: HDirection, headerId: number): string | null {
+    for (const pim of [this.#names, this.#remote]) {
+      const n = pim?.getPacketInfoFromHeaderId(d, headerId)?.name;
+      if (n) return n;
+    }
+    return null;
   }
 
   #modify(msg: HMessage) {
@@ -66,7 +92,7 @@ export class Extension extends Emitter {
     const add = (k: Key) => { const l = map.get(k); if (l) for (let i = l.length - 1; i >= 0; i--) out.push(l[i]); };
     add(-1);
     add(id);
-    for (const pim of [this.#names, this.#bridge?.packetInfo]) {
+    for (const pim of [this.#names, this.#remote, this.#bridge?.packetInfo]) {
       if (!pim) continue;
       for (const p of pim.getAllPacketInfoFromHeaderId(d, id)) { if (p.name) add(p.name); if (p.hash) add(p.hash); }
     }
@@ -90,6 +116,7 @@ export class Extension extends Emitter {
 
   #resolve(d: HDirection, name: string) {
     return this.#names?.getPacketInfoFromName(d, name) ?? this.#names?.getPacketInfoFromHash(d, name)
+      ?? this.#remote?.getPacketInfoFromName(d, name)
       ?? this.#bridge?.packetInfo.getPacketInfoFromHash(d, name) ?? null;
   }
   #complete(p: HPacket, d: HDirection): HPacket | null {

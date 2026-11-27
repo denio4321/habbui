@@ -3,6 +3,8 @@ export { HabboClientBridge, findClientWindow } from './bridge';
 export type { ClientInfo, PacketHandler, PacketLogEntry, PacketLogListener } from './bridge';
 export { Extension } from './extension';
 export type { ExtensionInfo, ExtensionOptions } from './extension';
+export { loadSulekPacketInfo, parseSulek, SULEK_API_URL } from './remote-names';
+export type { TextFetch, RemoteNamesOptions } from './remote-names';
 export { HabboRoom } from './room';
 export type {
   RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, LabelContent, OverlayOptions, Placement, Overlay, DrawContext, Box,

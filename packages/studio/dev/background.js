@@ -3,6 +3,9 @@
 // Chrome duerme el service worker y guarda en memoria los content scripts al cargar la extensión. Para que nunca se
 // quede una versión vieja: al conectar, el servidor dice qué build tiene; si no es la que cargó la extensión, se
 // recarga sola (y el juego con ella). La página del juego despierta al service worker cada vez que se abre.
+// El service worker normal de Studio (tabla de Sulek) también funciona en desarrollo.
+importScripts('sw.js');
+
 const DEV = 'localhost:5199';
 
 const habboTabs = async () => {
