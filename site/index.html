@@ -64,6 +64,11 @@
     .log p:nth-of-type(3) { animation-delay: 1.15s; } .log p:nth-of-type(4) { animation-delay: 1.45s; }
     @media (prefers-reduced-motion: reduce) { .log p { animation: none; } }
 
+    .demo { padding-bottom: 72px; }
+    .demo figure { margin: 0; }
+    .demo video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18; }
+    .demo figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; }
+
     section { padding: 64px 0; border-top: 1px solid var(--line); }
     h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; }
     .sub { color: var(--muted); margin: 0 0 32px; max-width: 44em; }
@@ -134,6 +139,16 @@
         <p class="out">Outgoing[2103] -&gt; [0][0][0][6][8]7[0][0][0][1]<span class="exp">{h:2103}{i:1}</span></p>
         <p class="in">Incoming[636] &lt;- [0][0][0][6][2]|[0][0][0][1]<span class="exp">{h:636}{i:1}</span></p>
       </div>
+    </div>
+
+    <div class="wrap demo">
+      <figure>
+        <video id="demo" autoplay muted loop playsinline preload="metadata" poster="media/hero.jpg" width="1280" height="720" aria-describedby="demo-cap">
+          <source src="media/hero.webm" type="video/webm">
+          <source src="media/hero.mp4" type="video/mp4">
+        </video>
+        <figcaption id="demo-cap" data-i18n="demo.caption"></figcaption>
+      </figure>
     </div>
 
     <section>
@@ -210,6 +225,7 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui es un SDK que corre dentro del cliente. Lee y modifica los paquetes antes del cifrado, sabe qué se está pintando en la sala y te deja poner interfaz encima. La API de paquetes es la de G-Node.',
         'hero.github': 'Código en GitHub',
         'hero.logCaption': 'Packet logger de Habbui Studio, build 114_classic-js',
+        'demo.caption': 'Habbui Studio en una sala: id de cada objeto, recuadro en el avatar y los paquetes de cada paso en el packet logger.',
         'parts.title': 'Qué incluye',
         'parts.sub': 'Puedes importar el paquete entero o solo la parte que uses. Sirve en una extensión de Chrome, en un userscript o inyectado en el cliente de escritorio.',
         'parts.packets.t': 'Paquetes',
@@ -240,6 +256,7 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui is an SDK that runs inside the client. It reads and edits packets before encryption, knows what is being drawn in the room and lets you put UI on top. The packet API is the G-Node one.',
         'hero.github': 'Source on GitHub',
         'hero.logCaption': 'Habbui Studio packet logger, build 114_classic-js',
+        'demo.caption': 'Habbui Studio in a room: the id of every object, a box around the avatar and the packets of each step in the packet logger.',
         'parts.title': 'What is in it',
         'parts.sub': 'Import the whole package or only the part you need. It works in a Chrome extension, a userscript or injected into the desktop client.',
         'parts.packets.t': 'Packets',
@@ -270,6 +287,7 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'hero.lead': 'Habbui é um SDK que roda dentro do cliente. Ele lê e altera os pacotes antes da criptografia, sabe o que está sendo desenhado no quarto e deixa você colocar interface por cima. A API de pacotes é a do G-Node.',
         'hero.github': 'Código no GitHub',
         'hero.logCaption': 'Packet logger do Habbui Studio, build 114_classic-js',
+        'demo.caption': 'Habbui Studio numa sala: o id de cada objeto, um contorno no avatar e os pacotes de cada passo no packet logger.',
         'parts.title': 'O que vem incluído',
         'parts.sub': 'Importe o pacote inteiro ou só a parte que você usa. Funciona numa extensão do Chrome, num userscript ou injetado no cliente de desktop.',
         'parts.packets.t': 'Pacotes',
@@ -323,6 +341,9 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       copy.textContent = T[current].copied;
       setTimeout(() => (copy.textContent = 'npm install habbui'), 1500);
     }));
+  </script>
+  <script>
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const v = document.getElementById('demo'); v.removeAttribute('autoplay'); v.pause(); }
   </script>
 </body>
 </html>
