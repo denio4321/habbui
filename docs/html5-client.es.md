@@ -1,5 +1,7 @@
 # El cliente HTML5 por dentro
 
+[English](html5-client.md) · Español · [Português](html5-client.pt.md)
+
 Notas sobre cómo está hecho el cliente "classic-js" de Habbo y cómo se engancha Habbui. Medido sobre las builds
 `113_classic-js` (Electron) y `114_classic-js` (web), noviembre de 2026.
 

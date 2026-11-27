@@ -1,31 +1,31 @@
-// Plantilla: una extensión propia con el SDK de Habbui (sin módulos ni Studio).
-// Copia aquí dist/habbui.iife.js del paquete `habbui` (ver README de esta carpeta).
+// Template: your own extension using the Habbui SDK (no modules, no Studio).
+// Copy dist/habbui.iife.js from the `habbui` package here (see the README in this folder).
 (async () => {
-  // La web de Habbo carga el cliente en un iframe /client/...: solo actuamos ahí.
+  // The Habbo site loads the client in a /client/... iframe: only act there.
   if (!location.pathname.startsWith('/client/')) return;
   const { Extension, HDirection, HabboRoom, inject, h } = Habbui;
 
-  // 1) Paquetes, con la API de G-Node.
-  const ext = new Extension({ name: 'mi-extension', description: 'Plantilla', version: '0.1.0', author: 'yo' });
+  // 1) Packets, with the G-Node API.
+  const ext = new Extension({ name: 'my-extension', description: 'Template', version: '0.1.0', author: 'you' });
   ext.interceptByHeaderId(HDirection.TOCLIENT, 636, (msg) => {
-    console.log('latencia: respuesta', msg.getPacket().readInteger());
+    console.log('latency: response', msg.getPacket().readInteger());
   });
   await ext.run();
 
-  // 2) Interfaz encima del juego.
+  // 2) UI on top of the game.
   const ui = await inject();
-  const panel = ui.panel({ title: 'Mi extensión', x: 16, y: 16, width: 240 });
-  const info = h('div', null, 'Conectado');
+  const panel = ui.panel({ title: 'My extension', x: 16, y: 16, width: 240 });
+  const info = h('div', null, 'Connected');
   panel.body.append(info);
 
-  // 3) Overlays sobre los objetos de la sala.
+  // 3) Overlays on room objects.
   const room = await HabboRoom.attach();
   const tagged = new Map();
   room.onFrame((objects) => {
-    info.textContent = `${objects.filter((o) => o.kind === 'avatar').length} avatares en la sala`;
+    info.textContent = `${objects.filter((o) => o.kind === 'avatar').length} avatars in the room`;
     for (const o of objects) {
       if (o.kind !== 'avatar' || tagged.has(o.id)) continue;
-      tagged.set(o.id, room.overlay(o.id, { html: '<b style="color:#fff;text-shadow:0 1px 2px #000">★</b>' },
+      tagged.set(o.id, room.overlay(o.id, { label: '★', color: 0xffd23f },
         { anchor: [0.5, 0], pivot: [0.5, 1], offset: { x: 0, y: -2 } }));
     }
   });

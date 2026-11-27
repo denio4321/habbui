@@ -68,12 +68,29 @@ export type OverlayContent =
   | { draw: (ctx: DrawContext) => void }
   | { image: string | HTMLImageElement | HTMLCanvasElement; width?: number; height?: number; mode?: 'pixi' | 'dom' }
   | { html: string | HTMLElement }
+  | LabelContent
   | { panel: PanelOptions; body?: Node | string };
+
+/**
+ * Etiqueta de texto pintada con Pixi dentro de la sala: queda por debajo de las ventanas del juego y de las
+ * interfaces de Habbui, como un objeto más. Para HTML libre usa { html } (capa DOM, encima del canvas).
+ */
+export interface LabelContent {
+  label: string;
+  /** Color del texto. Por defecto 0xeef1f5. */
+  color?: number;
+  /** Fondo. Por defecto 0x0e111a; null para ninguno. */
+  background?: number | null;
+  /** Punto de color delante del texto. */
+  dot?: number;
+  /** Tamaño de letra en px de sala. Por defecto 11. */
+  size?: number;
+}
 
 export interface Placement {
   /** Punto de la caja del objetivo donde se coloca: [0..1, 0..1]. Por defecto [0, 0] (arriba a la izquierda). */
   anchor?: Vec2;
-  /** Punto del contenido que cae en `anchor`: [0..1, 0..1]. Por defecto [0, 0]. Solo DOM e imagen. */
+  /** Punto del contenido que cae en `anchor`: [0..1, 0..1]. Por defecto [0, 0]. DOM, imagen y etiqueta. */
   pivot?: Vec2;
   /** Desplazamiento extra en px (de sala para Pixi, CSS para DOM). */
   offset?: { x: number; y: number };
@@ -82,6 +99,16 @@ export interface Placement {
 }
 
 export interface OverlayOptions extends Placement {
+  /**
+   * Dónde se pinta.
+   * - 'room' (por defecto en etiquetas, imágenes y dibujos): dentro de la sala con Pixi. Queda por debajo de las
+   *   ventanas de Habbo y de las interfaces de Habbui, como un objeto más. Con `interactive: true` recibe eventos de
+   *   Pixi (`overlay.container.on('pointertap', …)`).
+   * - 'dom' (por defecto en HTML y paneles; el único posible para ellos): capa HTML encima del canvas. Queda por
+   *   debajo de los paneles de Habbui pero por encima de las ventanas de Habbo. Con `interactive: true` recibe ratón y
+   *   se puede seleccionar su texto.
+   */
+  layer?: 'room' | 'dom';
   /** Pixi: cuándo llamar a draw(). 'once' (y al cambiar el tamaño del objetivo) o 'frame'. */
   redraw?: 'once' | 'frame';
   /** Ocultar si el objetivo no está en la sala o está oculto. Por defecto true. */
@@ -105,6 +132,8 @@ export interface Overlay {
   /** Pasa a seguir otro objetivo. */
   follow(target: OverlayTarget): this;
   redraw(): void;
+  /** Cambia el texto de una etiqueta ({ label }). */
+  setLabel(text: string): void;
   destroy(): void;
 }
 
@@ -331,7 +360,7 @@ export class HabboRoom {
 
   /** @internal Capa DOM (se crea al primer overlay DOM). */
   _domLayer(): DomLayer {
-    return (this.#dom ??= new DomLayer(this.target, { css: UI_CSS }));
+    return (this.#dom ??= new DomLayer(this.target, { css: UI_CSS, zIndex: 2147482000 }));
   }
 
   /** @internal */
@@ -383,9 +412,12 @@ class OverlayImpl implements Overlay {
       this.#draw = typeof content === 'function' ? content : content.draw;
       this.container = this.#newContainer();
       this.#ctx = { container: this.container, width: 0, height: 0, classes: t.classes(true) as Any, target: null as Any };
-    } else if ('image' in content && content.mode !== 'dom') {
+    } else if ('image' in content && content.mode !== 'dom' && opts.layer !== 'dom') {
       this.container = this.#newContainer();
       this.#loadImage(content);
+    } else if ('label' in content && opts.layer !== 'dom') {
+      this.container = this.#newContainer();
+      this.#buildLabel(content);
     } else {
       const dom = room._domLayer();
       let el: HTMLElement;
@@ -399,6 +431,18 @@ class OverlayImpl implements Overlay {
         (el as HTMLImageElement).src = typeof src === 'string' ? src : (src as HTMLCanvasElement).toDataURL?.() ?? (src as HTMLImageElement).src;
         if (content.width) el.style.width = content.width + 'px';
         if (content.height) el.style.height = content.height + 'px';
+      } else if ('label' in content) {
+        el = document.createElement('span');
+        const bg = content.background === null ? 'transparent' : hex(content.background ?? 0x0e111a, 0.88);
+        el.style.cssText = `display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${bg};color:${hex(content.color ?? 0xeef1f5)};`
+          + `font:600 ${content.size ?? 11}px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:5px;`
+          + (content.background === null ? '' : 'border:1px solid rgba(255,255,255,.14);');
+        if (content.dot !== undefined) {
+          const i = document.createElement('i');
+          i.style.cssText = `width:6px;height:6px;border-radius:50%;background:${hex(content.dot)}`;
+          el.append(i);
+        }
+        el.append(content.label);
       } else {
         const html = content.html;
         if (typeof html === 'string') { el = document.createElement('div'); el.innerHTML = html; } else el = html;
@@ -442,6 +486,38 @@ class OverlayImpl implements Overlay {
     sp.width = w; sp.height = h;
     this.#imgSize = [w, h];
     (this.container as Any).addChild(sp);
+  }
+
+  #buildLabel(content: LabelContent) {
+    const classes: Any = this.room.target.classes(true);
+    const Text = classes.text, Graphics = classes.graphics;
+    if (!Text || !Graphics) { console.warn('[habbui] No encuentro Text/Graphics del cliente para la etiqueta.'); return; }
+    const size = content.size ?? 11;
+    const text: Any = new Text({
+      text: content.label,
+      style: { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: size, fontWeight: '600', fill: content.color ?? 0xeef1f5 },
+      resolution: 2,
+    });
+    const padX = Math.round(size * 0.55), padY = Math.round(size * 0.12) + 1;
+    const dot = content.dot !== undefined ? Math.round(size * 0.55) : 0;
+    const gap = dot ? Math.round(size * 0.35) : 0;
+    const w = Math.ceil(text.width) + padX * 2 + dot + gap, h = Math.ceil(text.height) + padY * 2;
+    const c: Any = this.container;
+    if (content.background !== null) {
+      c.addChild(new Graphics().roundRect(0, 0, w, h, Math.min(5, h / 2)).fill({ color: content.background ?? 0x0e111a, alpha: 0.88 })
+        .stroke({ width: 1, color: 0xffffff, alpha: 0.14 }));
+    }
+    if (dot) c.addChild(new Graphics().circle(padX + dot / 2, h / 2, dot / 2).fill(content.dot));
+    text.position.set(padX + dot + gap, padY);
+    c.addChild(text);
+    this.#imgSize = [w, h];
+  }
+
+  /** Cambia el texto de una etiqueta ({ label }). En la sala no recalcula el fondo: para otro ancho, crea otra. */
+  setLabel(text: string) {
+    if (this.element) { const n = this.element.lastChild; if (n && n.nodeType === 3 && n.nodeValue !== text) n.nodeValue = text; return; }
+    const t: Any = (this.container as Any)?.children?.find((k: Any) => typeof k.text === 'string');
+    if (t && t.text !== text) t.text = text;
   }
 
   set(p: Placement): this {
@@ -532,4 +608,10 @@ function union(boxes: Box[]): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const b of boxes) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height); }
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** 0xRRGGBB → CSS. */
+function hex(c: number, alpha = 1): string {
+  const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+  return alpha === 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
 }

@@ -1,78 +1,83 @@
 # Habbui
 
-[English](README.en.md) · Español · [habbui.deniolabs.dev](https://habbui.deniolabs.dev)
+English · [Español](README.es.md) · [Português](README.pt.md) · [habbui.deniolabs.dev](https://habbui.deniolabs.dev)
 
-SDK y herramientas para crear extensiones del **cliente HTML5 de Habbo** (el cliente "classic-js", que se pinta con
-Pixi v8). Corre dentro del propio cliente, así que no hace falta G-Earth ni un proxy. No tiene dependencias.
+SDK and tools for building extensions for the **Habbo HTML5 client** (the "classic-js" client, rendered with Pixi v8).
+It runs inside the client itself, so you don't need G-Earth or a proxy. It has no dependencies.
 
-| Paquete | Qué es |
+| Package | What it is |
 | --- | --- |
-| [`habbui`](packages/sdk) | El SDK, publicable en npm. Interfaz sobre Pixi v8, paquetes con la API de G-Node, conexión con el cliente y overlays sobre la sala. Se usa tal cual, sin módulos. |
-| [`habbui-studio`](packages/studio) | Extensión de Chrome al estilo G-Earth: gestor de módulos, packet logger, inyector de paquetes e inspector de sala. Construida con el SDK. |
+| [`habbui`](packages/sdk) | The SDK, published on npm. UI on top of Pixi v8, packets with the G-Node API, the client connection and room overlays. Usable on its own, without modules. |
+| [`habbui-studio`](packages/studio) | A Chrome extension in the spirit of G-Earth: module manager, packet logger, packet injector and room inspector. Built with the SDK. |
 
-## Qué hace
+## What it does
 
-- Lee los paquetes descifrados en los dos sentidos y los muestra en formato G-Earth (`{h:2103}{i:42}`), con la
-  estructura que lee el propio cliente.
-- Intercepta, bloquea, modifica e inyecta paquetes con la API de G-Node (`Extension`, `HPacket`, `HMessage`…). Para
-  portar una extensión de G-Node normalmente basta con cambiar el `import`.
-- Lista los furnis y avatares que se están pintando en la sala y permite dibujar encima: gráficos de Pixi, imágenes,
-  HTML o paneles que siguen al objeto y a la cámara.
-- Pone interfaz encima de cualquier app Pixi v8, no solo de Habbo.
+- Reads decrypted packets in both directions and shows them in G-Earth format (`{h:2103}{i:42}`), with the structure
+  the client itself reads.
+- Intercepts, blocks, edits and injects packets with the G-Node API (`Extension`, `HPacket`, `HMessage`…). Porting a
+  G-Node extension is usually just a matter of changing the `import`.
+- Lists the furni and avatars being drawn in the room and lets you draw on top of them: Pixi graphics, images, HTML or
+  panels that follow the object and the camera.
+- Puts UI on top of any Pixi v8 app, not only Habbo.
 
 ```js
 import { Extension, HDirection, HabboRoom } from 'habbui';
 
-const ext = new Extension({ name: 'hola', description: '', version: '1.0.0', author: 'yo' });
+const ext = new Extension({ name: 'hello', description: '', version: '1.0.0', author: 'me' });
 ext.interceptAll(HDirection.TOCLIENT, (msg) => console.log(msg.getPacket().toString()));
 await ext.run();
 
 const room = await HabboRoom.attach();
-room.overlay(room.objects()[0].id, { html: '<b>¡Hola!</b>' }, { anchor: [0.5, 0], pivot: [0.5, 1] });
+room.overlay(room.objects()[0].id, { html: '<b>Hi!</b>' }, { anchor: [0.5, 0], pivot: [0.5, 1] });
 ```
 
-## Estructura
+To package your own code as a Chrome extension, see [docs/extensions.md](docs/extensions.md) and the template in
+[`examples/extension-template`](examples/extension-template).
+
+## Layout
 
 ```
 packages/
-  sdk/          habbui — el SDK (src/overlay, src/protocol, src/client, src/modules.ts), tests y playground
-  studio/       habbui-studio — la extensión de Chrome y sus módulos integrados
+  sdk/          habbui: the SDK (src/overlay, src/protocol, src/client, src/modules.ts), tests and playground
+  studio/       habbui-studio: the Chrome extension and its built-in modules
 examples/
-  extension-template/   extensión propia mínima usando el SDK sin módulos
+  extension-template/   minimal extension using the SDK directly
 docs/
-  cliente-html5.md      cómo funciona el cliente por dentro y cómo se engancha Habbui
-  modulos.md            cómo escribir módulos para Habbui Studio
+  extensions.md         creating extensions
+  modules.md            writing Studio modules
+  html5-client.md       how the client works inside
+site/                   habbui.deniolabs.dev
 ```
 
-## Desarrollo
+## Development
 
 ```bash
 npm install
 npm run build        # SDK + Studio
-npm test             # tests del protocolo
-npm run playground   # app Pixi de prueba con overlays en http://localhost:5181/playground/
+npm test             # protocol tests
+npm run playground   # Pixi test app with overlays at http://localhost:5181/playground/
 ```
 
-Para probar Studio: `chrome://extensions` → Modo de desarrollador → Cargar descomprimida → `packages/studio/dist`.
+To try Studio: `chrome://extensions` → Developer mode → Load unpacked → `packages/studio/dist`.
 
-## Estado
+## Status
 
-Versión 0.1. Probado contra la build `114_classic-js` en Habbo.fi, donde se pilota el cliente HTML5.
+Version 0.1, tested against build `114_classic-js` on Habbo.fi, where the HTML5 client is being piloted.
 
-- Los nombres internos del cliente están ofuscados y **cambian en cada versión**. Habbui no depende de ellos: localiza
-  las piezas por nombres públicos y por la forma de su código. Ver [docs/cliente-html5.md](docs/cliente-html5.md).
-- Los **headers** de los paquetes también cambian con cada versión, y el cliente no trae sus nombres. Interceptar por
-  header funciona siempre; para interceptar por nombre (`'Users'`, `'Chat'`…) hay que darle una tabla de nombres.
+- The client's internal names are obfuscated and **change with every build**. Habbui doesn't rely on them: it finds
+  what it needs through public names and the shape of the code. See [docs/html5-client.md](docs/html5-client.md).
+- Packet **headers** also change with every build, and the client doesn't ship their names. Intercepting by header
+  always works; intercepting by name (`'Users'`, `'Chat'`…) needs a name table.
 
-## Apoyar el proyecto
+## Support
 
-Habbui es gratis. Si te sirve y quieres apoyarlo: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).
+Habbui is free. If it's useful to you and you want to support it: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).
 
-## Aviso
+## Disclaimer
 
-Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo prohíben las herramientas
-de terceros que modifican el cliente; usarlo es responsabilidad tuya.
+Independent project, not affiliated with Sulake or Habbo. Habbo's terms of use don't allow tools that modify the
+client: use it at your own risk.
 
-## Licencia
+## License
 
 [MIT](LICENSE)

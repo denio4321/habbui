@@ -5,5 +5,5 @@ export { Extension } from './extension';
 export type { ExtensionInfo, ExtensionOptions } from './extension';
 export { HabboRoom } from './room';
 export type {
-  RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, OverlayOptions, Placement, Overlay, DrawContext, Box,
+  RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, LabelContent, OverlayOptions, Placement, Overlay, DrawContext, Box,
 } from './room';

@@ -341,6 +341,23 @@ export class ModuleManager extends Emitter {
 
     // Menú.
     const list = h('div', { class: 'pi-menu-list' });
+    // Buscador y filtros: con muchos módulos, encontrar uno sin recorrer la lista.
+    let query = '', filter: 'all' | 'on' | 'installed' = 'all';
+    const search = h('input', {
+      class: 'pi-input pi-menu-search', type: 'search', placeholder: 'Buscar módulos', 'aria-label': 'Buscar módulos',
+      oninput: () => { query = search.value.trim().toLowerCase(); render(); },
+    }) as HTMLInputElement;
+    search.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; query = ''; render(); }
+    });
+    const chip = (id: typeof filter, text: string) => h('button', {
+      class: 'pi-chip', type: 'button', 'data-f': id, 'aria-pressed': String(filter === id),
+      onclick: () => { filter = id; render(); },
+    }, text);
+    const chips = [chip('all', 'Todos'), chip('on', 'Activos'), chip('installed', 'Instalados')];
+    const count = h('span', { class: 'pi-menu-count', role: 'status' });
+    const allOff = h('button', { class: 'pi-mod-remove', type: 'button', onclick: () => { for (const m of this.list()) if (m.enabled) this.disable(m.definition.id); } }, 'Apagar todos');
+    const tools = h('div', { class: 'pi-menu-tools' }, search, h('div', { class: 'pi-menu-filters' }, ...chips, count, allOff));
     const panelsSwitch = h('input', { type: 'checkbox', class: 'pi-switch', id: 'pi-panels', checked: true, onchange: () => this.setHidden(!panelsSwitch.checked) });
     const install = this.#installSection();
     const menu = h('div', { class: 'pi-menu', role: 'dialog', 'aria-label': this.#opts.title ?? 'Habbui' },
@@ -349,6 +366,7 @@ export class ModuleManager extends Emitter {
         h('b', null, this.#opts.title ?? 'Habbui'),
         h('span', { class: 'pi-menu-kbd' }, 'Alt+H'),
         h('button', { class: 'pi-panel-btn', type: 'button', title: 'Cerrar (Esc)', 'aria-label': 'Cerrar', innerHTML: ICONS.close, onclick: () => this.setMenuOpen(false) })),
+      tools,
       list,
       h('div', { class: 'pi-menu-row' }, h('label', { for: 'pi-panels' }, 'Mostrar los paneles', h('span', { class: 'pi-mod-meta', style: 'display:block' }, 'Los fijados se ven siempre')), panelsSwitch),
       install,
@@ -357,7 +375,25 @@ export class ModuleManager extends Emitter {
     frame.append(launcher, menu);
 
     const render = () => {
-      list.replaceChildren(...this.list().map((s, i) => {
+      const all = this.list();
+      const on = all.filter((m) => m.enabled).length;
+      const shown = all.filter((m) => {
+        const d = m.definition;
+        if (filter === 'on' && !m.enabled) return false;
+        if (filter === 'installed' && !this.#installedIds.has(d.id)) return false;
+        if (!query) return true;
+        return [d.name, d.id, d.description, d.author].some((v) => v && String(v).toLowerCase().includes(query));
+      });
+      for (const c of chips) c.setAttribute('aria-pressed', String(c.dataset.f === filter));
+      count.textContent = `${on} de ${all.length} activos`;
+      allOff.hidden = on === 0;
+      // Con pocos módulos el buscador sobra.
+      tools.classList.toggle('few', all.length < 6 && !query && filter === 'all');
+      if (!shown.length) {
+        list.replaceChildren(h('div', { class: 'pi-empty' }, query ? `Ningún módulo coincide con «${search.value.trim()}».` : filter === 'on' ? 'No hay módulos activos.' : 'No hay módulos instalados.'));
+        return;
+      }
+      list.replaceChildren(...shown.map((s, i) => {
         const d = s.definition;
         const sw = h('input', { type: 'checkbox', class: 'pi-switch', id: `mod-${d.id}`, checked: s.enabled, 'aria-label': d.name, onchange: () => this.toggle(d.id) });
         const meta = [d.version && `v${d.version}`, d.author, this.#installedIds.has(d.id) && 'instalado'].filter(Boolean).join(' · ');
@@ -400,16 +436,18 @@ export class ModuleManager extends Emitter {
     const ask = (source: string, origin: string) => {
       status.textContent = '';
       const preview = source.split('\n').slice(0, 8).join('\n');
-      review.replaceChildren(
-        h('div', { class: 'pi-install-warn' }, 'Este código se ejecuta dentro del juego con acceso a tu cuenta: puede leer y enviar paquetes. Instálalo solo si confías en quien lo hizo.'),
-        h('div', { class: 'pi-mod-meta' }, `${origin} · ${(source.length / 1024).toFixed(1)} KB`),
-        h('pre', { class: 'pi-install-code' }, preview + (source.split('\n').length > 8 ? '\n…' : '')),
-        h('div', { class: 'pi-row' },
-          h('button', { class: 'pi-btn', onclick: async () => {
+      const lines = source.split('\n').length;
+      const agree = h('input', { type: 'checkbox', class: 'pi-check', id: 'pi-install-agree', onchange: () => { go.disabled = !agree.checked; } }) as HTMLInputElement;
+      const go = h('button', { class: 'pi-btn pi-btn-danger', disabled: true, onclick: async () => {
             review.replaceChildren();
             try { const d = await this.install(source, origin); status.textContent = `Instalado: ${d.name}`; paste.value = ''; url.value = ''; }
             catch (e) { status.textContent = `No se pudo instalar: ${e instanceof Error ? e.message : e}`; }
-          } }, 'Instalar'),
+          } }, 'Instalar y ejecutar') as HTMLButtonElement;
+      review.replaceChildren(
+        h('div', { class: 'pi-mod-meta' }, `${origin} · ${(source.length / 1024).toFixed(1)} KB · ${lines} líneas`),
+        h('pre', { class: 'pi-install-code' }, preview + (lines > 8 ? '\n…' : '')),
+        h('label', { class: 'pi-install-agree', for: 'pi-install-agree' }, agree, 'He leído el código o confío en quien lo hizo, y entiendo que puede usar mi cuenta.'),
+        h('div', { class: 'pi-row' }, go,
           h('button', { class: 'pi-btn pi-btn-ghost', onclick: () => { review.replaceChildren(); } }, 'Cancelar')),
       );
     };
@@ -423,6 +461,9 @@ export class ModuleManager extends Emitter {
     return h('details', { class: 'pi-install' },
       h('summary', null, 'Instalar módulo'),
       h('div', { class: 'pi-install-body' },
+        h('div', { class: 'pi-install-warn', role: 'note' },
+          h('b', null, 'Cuidado: el código de un módulo es peligroso si no sabes de dónde viene.'),
+          h('span', null, 'Se ejecuta dentro del juego con tu sesión abierta: puede leer tus mensajes privados, hablar, comerciar o gastar créditos en tu nombre y mandar tus datos a otra web. Nadie revisa estos módulos. Si alguien te pide que pegues código aquí, no lo hagas.')),
         h('div', { class: 'pi-row' },
           h('button', { class: 'pi-btn', onclick: () => file.click() }, 'Desde archivo .js'),
           file),
@@ -482,7 +523,9 @@ const MENU_CSS = `
 .pi-menu-head b { flex: 1; font-size: 14px; letter-spacing: -.01em; }
 .pi-menu-logo svg { width: 18px; height: 18px; display: block; }
 .pi-menu-kbd { font: 11px var(--hb-mono); color: var(--hb-faint); border: 1px solid var(--hb-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
-.pi-menu-list { overflow: auto; padding: 6px; display: grid; gap: 2px; }
+.pi-menu-list { overflow: auto; padding: 6px; display: grid; gap: 2px; align-content: start; flex: 1 1 auto; min-height: 64px; }
+.pi-menu > :not(.pi-menu-list) { flex: none; }
+.pi-install[open] { max-height: 55%; overflow: auto; }
 
 .pi-mod { display: flex; gap: 12px; align-items: flex-start; padding: 9px 10px; border-radius: 9px;
   transition: background .14s var(--hb-ease-out), opacity .22s var(--hb-ease-out), transform .26s var(--hb-ease-out); }
@@ -524,7 +567,25 @@ const MENU_CSS = `
 .pi-install summary:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: -2px; border-radius: 8px; }
 .pi-install-body { display: grid; gap: 8px; padding: 0 14px 14px; animation: pi-panel-in .22s var(--hb-ease-out); }
 .pi-install-body .pi-input { width: 100%; font: 12px var(--hb-mono); }
-.pi-install-warn { font-size: 12px; color: var(--hb-out); line-height: 1.4; }
+.pi-install-warn { display: grid; gap: 4px; font-size: 12px; line-height: 1.45; color: var(--hb-text); padding: 9px 11px; border-radius: 9px;
+  background: rgba(255,138,138,.09); border: 1px solid rgba(255,138,138,.32); }
+.pi-install-warn b { color: var(--hb-danger); font-weight: 600; }
+.pi-install-agree { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--hb-muted); line-height: 1.4; cursor: pointer; }
+.pi-install-agree .pi-check { margin-top: 1px; flex: none; }
+.pi-btn.pi-btn-danger { background: #c9474f; }
+.pi-btn.pi-btn-danger:hover:not(:disabled) { background: #d9545c; }
+.pi-btn:disabled { opacity: .45; cursor: not-allowed; }
+.pi-menu-tools { display: grid; gap: 8px; padding: 10px 14px 4px; }
+.pi-menu-tools.few .pi-menu-search, .pi-menu-tools.few .pi-chip { display: none; }
+.pi-menu-search { width: 100%; box-sizing: border-box; }
+.pi-menu-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pi-chip { all: unset; cursor: pointer; font-size: 11px; padding: 3px 9px; border-radius: 999px; color: var(--hb-muted);
+  border: 1px solid var(--hb-line); transition: color .14s, background-color .14s, border-color .14s; }
+.pi-chip:hover { color: var(--hb-text); }
+.pi-chip[aria-pressed="true"] { color: var(--hb-text); background: rgba(92,112,230,.2); border-color: rgba(148,170,255,.4); }
+.pi-chip:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: 1px; }
+.pi-menu-count { margin-left: auto; font-size: 11px; color: var(--hb-faint); font-variant-numeric: tabular-nums; }
+.pi-menu-tools.few .pi-menu-count { margin-left: 0; }
 .pi-install-code { margin: 0; max-height: 140px; overflow: auto; font: 11px/1.5 var(--hb-mono); background: rgba(0,0,0,.35); color: var(--hb-text);
   padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--hb-line-soft); }
 .pi-install-review { display: grid; gap: 8px; animation: pi-panel-in .2s var(--hb-ease-out); }

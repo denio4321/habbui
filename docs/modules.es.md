@@ -1,11 +1,13 @@
 # Escribir módulos
 
+[English](modules.md) · Español · [Português](modules.pt.md)
+
 Un módulo es una unidad que el usuario activa y desactiva en Habbui Studio. Todo lo que crea a través de su contexto
 (interceptores, paneles, overlays, bucles por fotograma) **se deshace solo al desactivarlo**: no hay que escribir la
 limpieza a mano.
 
 Si solo quieres una extensión propia, no necesitas módulos: usa el SDK directamente (ver
-`examples/extension-template`).
+`examples/extension-template` y [Crear extensiones](extensions.es.md)).
 
 ```ts
 import { HDirection } from 'habbui';
@@ -51,6 +53,12 @@ export const latencia: ModuleDefinition = {
 Si `setup` lanza un error, el módulo queda desactivado y el error aparece en el panel de Studio.
 
 ## Instalar un módulo en Studio sin compilar nada
+
+> [!WARNING]
+> **El código de un módulo es peligroso si no sabes de dónde viene.** Se ejecuta dentro del juego con tu sesión
+> abierta: puede leer tus mensajes privados, hablar, comerciar o gastar créditos en tu nombre y mandar tus datos a otra
+> web. Nadie revisa los módulos. Instala solo código que hayas leído o de alguien de confianza, y nunca pegues código
+> porque alguien te lo pida en el juego. Studio enseña este aviso y pide confirmación antes de instalar.
 
 Un módulo puede ser un único fichero `.js` que llame a `Habbui.modules.register(...)`:
 

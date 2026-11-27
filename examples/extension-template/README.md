@@ -1,13 +1,15 @@
-# Plantilla de extensión con Habbui
+# Extension template with Habbui
 
-Extensión de Chrome mínima que usa el SDK directamente: paquetes, un panel y overlays sobre la sala.
+English · [Español](README.es.md) · [Português](README.pt.md)
 
-1. Copia el SDK en esta carpeta:
-   - desde npm: `node_modules/habbui/dist/habbui.iife.js`
-   - desde este repo: `packages/sdk/dist/habbui.iife.js` (después de `npm run build`)
-2. Cambia `matches` en `manifest.json` por el hotel que quieras.
-3. En Chrome: `chrome://extensions` → Modo de desarrollador → Cargar descomprimida → esta carpeta.
-4. Entra en el hotel con "Play in browser".
+A minimal Chrome extension that uses the SDK directly: packets, a panel and room overlays.
 
-`content.js` se ejecuta en el mundo `MAIN` de la página (donde vive el cliente) y en todos los frames,
-porque el cliente HTML5 se carga dentro de un iframe `/client/...`.
+1. Copy the SDK into this folder:
+   - from npm: `node_modules/habbui/dist/habbui.iife.js`
+   - from this repo: `packages/sdk/dist/habbui.iife.js` (after `npm run build`)
+2. Change `matches` in `manifest.json` to the hotel you want.
+3. In Chrome: `chrome://extensions` → Developer mode → Load unpacked → this folder.
+4. Enter the hotel with "Play in browser".
+
+`content.js` runs in the page's `MAIN` world (where the client lives) and in all frames, because the HTML5 client is
+loaded inside a `/client/...` iframe.

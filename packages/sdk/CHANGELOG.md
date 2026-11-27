@@ -2,30 +2,36 @@
 
 ## 0.1.1
 
-- `HEntityUpdate` lee el entero que el cliente HTML5 envía entre la orientación y el estado (comprobado con un
-  `UserUpdate` real de la build 114). En 0.1.0 fallaba al parsear.
-- Rendimiento: `HabboRoom` calcula la escena una vez por fotograma, busca objetos por id sin recorrer la sala y solo
-  calcula las cajas que se leen. En una sala de 348 objetos, localizarlos todos pasa de 190 ms a 1,4 ms por fotograma.
-- Rendimiento: los overlays y anclajes solo escriben en el DOM o en Pixi cuando cambian; la escala y el zoom se
-  calculan una vez por fotograma; el puente copia cada paquete entrante una sola vez.
-- El registro de paquetes calcula `string`, `expression` y `structure` solo cuando se leen.
-- Nueva opción `interactive` en los overlays de sala. Por defecto son solo visuales (los clics pasan al juego y su
-  texto no se selecciona), salvo los paneles.
-- `ModuleManager`: menú con botón en el borde izquierdo y Alt+H; `setMenuOpen()`, `setHidden()` (ocultar paneles;
-  los fijados se quedan), `install()` / `uninstall()` / `installed()` / `evaluate()` para módulos en JS, `unregister()`.
-  `register()` con un id existente sustituye el módulo (recarga en caliente).
-- Paneles: chincheta (`pinnable`, `pin()`), el último tocado pasa al frente, plegado animado, iconos SVG, tokens de
-  color y movimiento (respeta `prefers-reduced-motion`), sin `backdrop-filter`.
-- `h()` asigna `innerHTML` y `textContent` como propiedades.
+- `HEntityUpdate` reads the integer the HTML5 client sends between the orientation and the status (checked against a
+  real `UserUpdate` from build 114). In 0.1.0 it failed to parse.
+- Performance: `HabboRoom` computes the scene once per frame, looks objects up by id without walking the room, and
+  only computes the boxes that are read. In a room with 348 objects, locating all of them goes from 190 ms to 1.4 ms
+  per frame.
+- Performance: overlays and anchors only write to the DOM or to Pixi when something changes; scale and zoom are
+  computed once per frame; the bridge copies each incoming packet only once.
+- The packet log computes `string`, `expression` and `structure` only when they are read.
+- New `interactive` option on room overlays. By default they are visual only (clicks go through to the game and their
+  text can't be selected), except for panels.
+- `ModuleManager`: menu with a button on the left edge and Alt+H; `setMenuOpen()`, `setHidden()` (hide panels; pinned
+  ones stay), `install()` / `uninstall()` / `installed()` / `evaluate()` for JS modules, `unregister()`.
+  `register()` with an existing id replaces the module (hot reload).
+- Panels: pin (`pinnable`, `pin()`), the last one touched comes to the front, animated collapse, SVG icons, color and
+  motion tokens (respects `prefers-reduced-motion`), no `backdrop-filter`.
+- New `{ label }` overlay content: a text label drawn with Pixi inside the room, so it stays under Habbo's windows and
+  Habbui's panels. `overlay.setLabel()` changes its text.
+- New `layer` option (`'room'` | `'dom'`). HTML overlays now sit under Habbui's panels.
+- Module menu: search, filters (all, enabled, installed), an enabled count and "turn all off". Installing code shows a
+  clear warning and needs an explicit confirmation.
+- `h()` assigns `innerHTML` and `textContent` as properties.
 
 ## 0.1.0
 
-Primera versión.
+First release.
 
-- habbui/overlay: interfaz sobre cualquier app Pixi v8 (capa DOM en Shadow DOM, capa Pixi, paneles, etiquetas ancladas).
-- habbui/protocol: HPacket, HMessage, HDirection, PacketInfoManager, HEntity, HEntityUpdate con la API de
-  G-Node; expresiones y formato de texto de G-Earth.
-- habbui/client: conexión con el cliente HTML5 de Habbo (interceptar, bloquear, modificar, inyectar), Extension
-  compatible con G-Node, registro de paquetes con estructura exacta, HabboRoom con overlays sobre objetos de sala.
-- habbui/modules: módulos que se activan y desactivan con limpieza automática.
-- Corregido respecto a gnode-api: HEntity.appendToPacket perdía el último entero de los habbos.
+- habbui/overlay: UI on top of any Pixi v8 app (DOM layer in a Shadow DOM, Pixi layer, panels, anchored labels).
+- habbui/protocol: HPacket, HMessage, HDirection, PacketInfoManager, HEntity, HEntityUpdate with the G-Node API;
+  G-Earth expressions and text format.
+- habbui/client: connection to the Habbo HTML5 client (intercept, block, modify, inject), G-Node-compatible
+  Extension, packet log with exact structure, HabboRoom with overlays on room objects.
+- habbui/modules: modules that can be turned on and off with automatic cleanup.
+- Fixed relative to gnode-api: HEntity.appendToPacket dropped the last integer of habbos.

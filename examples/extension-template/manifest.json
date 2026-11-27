@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Mi extensión para Habbo",
+  "name": "My Habbo extension",
   "version": "0.1.0",
-  "description": "Plantilla mínima con el SDK de Habbui, sin módulos ni Studio.",
+  "description": "Minimal template using the Habbui SDK, without modules or Studio.",
   "content_scripts": [
     {
       "matches": ["https://www.habbo.fi/*"],

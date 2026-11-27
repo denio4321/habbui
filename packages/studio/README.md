@@ -1,54 +1,58 @@
 # Habbui Studio
 
-Extensión de Chrome al estilo G-Earth para el cliente HTML5 de Habbo, construida con el SDK [`habbui`](../sdk).
-No necesita G-Earth ni proxy: trabaja dentro del propio cliente.
+English · [Español](README.es.md) · [Português](README.pt.md)
 
-## Instalar
+A G-Earth-style Chrome extension for the Habbo HTML5 client, built with the [`habbui`](../sdk) SDK. It needs neither
+G-Earth nor a proxy: it works inside the client itself.
+
+Note: the Studio UI is in Spanish. Where you need to find a control, the literal label is given in parentheses.
+
+## Install
 
 ```bash
 npm install
 npm run build
 ```
 
-En Chrome: `chrome://extensions` → **Modo de desarrollador** → **Cargar descomprimida** → `packages/studio/dist`.
-Entra en el hotel con **Play in browser**. Tras cambiar el código: `npm run build`, ↻ en la tarjeta de la extensión y
-recarga el juego.
+In Chrome: `chrome://extensions` → **Developer mode** ("Modo de desarrollador") → **Load unpacked** ("Cargar
+descomprimida") → `packages/studio/dist`. Enter the hotel with **Play in browser**. After changing the code, run
+`npm run build`, press ↻ on the extension card and reload the game.
 
-## Módulos integrados
+## Built-in modules
 
-El **botón con el icono** del borde izquierdo (o **Alt+H**) abre el menú de Studio: un interruptor por módulo, otro
-para mostrar u ocultar todos los paneles y la sección **Instalar módulo** (archivo `.js`, código pegado o URL). Cada
-panel de módulo tiene **chincheta** (sigue visible aunque ocultes el resto) y **✕** (apaga el módulo). El estado se
-guarda entre sesiones; los overlays de la sala siguen visibles al ocultar los paneles.
+The **icon button** on the left edge (or **Alt+H**) opens the Studio menu: one switch per module, another one to show
+or hide all panels, and the **Install module** ("Instalar módulo") section (`.js` file, pasted code or URL). Each
+module panel has a **pin** (it stays visible even if you hide the rest) and a **✕** (turns the module off). The state
+is saved between sessions; room overlays stay visible when you hide the panels.
 
-| Módulo | |
+| Module | |
 | --- | --- |
-| **Packet logger** | Paquetes descifrados en los dos sentidos, con bytes y expresión G-Earth exacta. Filtro, pausa, copiar. |
-| **Packet injector** | Envía expresiones G-Earth (`{h:2103}{i:1}`, `{out:Nombre}{s:"x"}` o bytes) al servidor o al cliente. Con historial. |
-| **Room inspector** | Id sobre cada objeto pintado en la sala y recuadro en los avatares. |
+| **Packet logger** | Decrypted packets in both directions, with bytes and the exact G-Earth expression. Filter, pause, copy. |
+| **Packet injector** | Sends G-Earth expressions (`{h:2103}{i:1}`, `{out:Name}{s:"x"}` or bytes) to the server or the client. With history. |
+| **Room inspector** | Id on every object drawn in the room and a box around avatars. |
 
-El SDK queda disponible en la consola del frame del cliente como `window.Habbui`.
+The SDK is available in the console of the client frame as `window.Habbui`.
 
-## Desarrollar con recarga automática
+## Developing with auto-reload
 
 ```bash
 npm run dev
 ```
 
-Carga **una sola vez** la extensión de desarrollo: `chrome://extensions` → Cargar descomprimida →
-`packages/studio/dist-dev` (quita la versión normal mientras la uses). A partir de ahí, al guardar:
+Load the development extension **once**: `chrome://extensions` → Load unpacked → `packages/studio/dist-dev` (remove
+the normal version while you use it). From then on, when you save:
 
-- **Un módulo de Studio** (`src/`): se sustituye en caliente. No se recarga el juego; sigues en la sala.
-- **El SDK** (`packages/sdk/src/`): se recargan solas la extensión y la pestaña del juego.
+- **A Studio module** (`src/`): replaced in place. The game isn't reloaded; you stay in the room.
+- **The SDK** (`packages/sdk/src/`): the extension and the game tab reload on their own.
 
-La extensión de desarrollo tiene además un service worker que escucha a `localhost:5199`. La versión normal no
-incluye nada de esto.
+The development extension also has a service worker that listens on `localhost:5199`. The normal version doesn't
+include any of this.
 
-## Añadir un módulo
+## Adding a module
 
-Crea `src/modules/mi-modulo.ts` (ver [docs/modulos.md](../../docs/modulos.md)), regístralo en `src/content.ts` y
-vuelve a compilar.
+Create `src/modules/my-module.ts` (see [docs/modules.md](../../docs/modules.md)), register it in `src/content.ts` and
+rebuild.
 
-## Nombres de paquetes
+## Packet names
 
-`src/packet-names.ts` tiene los headers identificados de la build actual. Cambian con cada versión del cliente.
+`src/packet-names.ts` holds the headers identified for the current build. They change with every client version.

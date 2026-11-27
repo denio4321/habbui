@@ -38,8 +38,9 @@ export const roomInspector: ModuleDefinition = {
       for (const o of objects) {
         if (o.kind === 'avatar') avatars++; else if (o.kind === 'object') furni++;
         if (ids.checked && o.kind !== 'room' && !labels.has(o.id)) {
+          // Etiqueta de Pixi dentro de la sala: queda por debajo de las ventanas de Habbo y de los paneles.
           labels.set(o.id, ctx.room.overlay(o.id,
-            { html: `<span style="display:inline-flex;align-items:center;gap:4px;background:rgba(14,17,26,.88);color:#eef1f5;font:600 11px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:5px;border:1px solid rgba(255,255,255,.14)">${o.kind === 'avatar' ? '<i style="width:6px;height:6px;border-radius:50%;background:#94aaff"></i>' : ''}${o.id}</span>` },
+            { label: o.id, dot: o.kind === 'avatar' ? 0x94aaff : undefined },
             { anchor: [0.5, 0], pivot: [0.5, 1], offset: offset() }));
         }
         if (boxes.checked && o.kind === 'avatar' && !frames.has(o.id)) {

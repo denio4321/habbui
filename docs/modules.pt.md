@@ -1,0 +1,105 @@
+# Escrever módulos
+
+[English](modules.md) · [Español](modules.es.md) · Português
+
+Um módulo é uma unidade que o usuário ativa e desativa no Habbui Studio. Tudo o que ele cria através do seu contexto
+(interceptadores, painéis, overlays, loops por quadro) **é desfeito automaticamente ao desativá-lo**: você não precisa
+escrever a limpeza à mão.
+
+Se você só quer uma extensão própria, não precisa de módulos: use o SDK diretamente (veja
+`examples/extension-template` e [Criar extensões](extensions.pt.md)).
+
+```ts
+import { HDirection } from 'habbui';
+import type { ModuleDefinition } from 'habbui/modules';
+
+export const latencia: ModuleDefinition = {
+  id: 'latencia',                 // estável: usado para lembrar se está ativo
+  name: 'Latência',
+  description: 'Mostra o ping com o servidor.',
+  version: '1.0.0',
+  author: 'eu',
+  enabledByDefault: false,
+
+  setup(ctx) {
+    const label = ctx.ui.h('div', null, '…');
+    ctx.ui.panel({ title: 'Latência', width: 160 }).body.append(label);
+
+    const sent = new Map<number, number>();
+    ctx.ext.interceptByHeaderId(HDirection.TOSERVER, 2103, (m) => { sent.set(m.getPacket().readInteger(), performance.now()); });
+    ctx.ext.interceptByHeaderId(HDirection.TOCLIENT, 636, (m) => {
+      const t = sent.get(m.getPacket().readInteger());
+      if (t) label.textContent = `${Math.round(performance.now() - t)} ms`;
+    });
+
+    // Se precisar limpar algo próprio:
+    const timer = setInterval(() => {}, 1000);
+    ctx.onCleanup(() => clearInterval(timer));   // ou `return () => clearInterval(timer)`
+  },
+};
+```
+
+## O contexto
+
+| | |
+| --- | --- |
+| `ctx.ext` | Uma `Extension` já conectada (API do G-Node), com a tabela de nomes do Studio. |
+| `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. `ctx.room.raw` é o `HabboRoom` completo. |
+| `ctx.ui` | `panel()` (lembra a posição por módulo), `toast()`, `h()`. `ctx.ui.raw` é a injeção completa. |
+| `ctx.storage` | `get(chave, padrão)` / `set(chave, valor)`, guardado por módulo. |
+| `ctx.log(...)` | Console com o nome do módulo. |
+| `ctx.onCleanup(fn)` | Chamado ao desativar. |
+
+Se `setup` lançar um erro, o módulo fica desativado e o erro aparece no painel do Studio.
+
+## Instalar um módulo no Studio sem compilar nada
+
+> [!WARNING]
+> **O código de um módulo é perigoso se você não sabe de onde ele vem.** Ele roda dentro do jogo com a sua sessão
+> aberta: pode ler suas mensagens privadas, falar, negociar ou gastar créditos em seu nome e enviar seus dados para
+> outro site. Ninguém revisa os módulos. Instale só código que você leu ou de alguém em quem confia, e nunca cole código
+> porque alguém pediu no jogo. O Studio mostra este aviso e pede confirmação antes de instalar.
+
+Um módulo pode ser um único arquivo `.js` que chame `Habbui.modules.register(...)`:
+
+```js
+// latencia.js
+Habbui.modules.register({
+  id: 'latencia',
+  name: 'Latência',
+  description: 'Mostra o ping com o servidor.',
+  version: '1.0.0',
+  setup(ctx) {
+    const label = ctx.ui.h('div', null, '…');
+    ctx.ui.panel({ title: 'Latência', width: 160 }).body.append(label);
+    // …
+  },
+});
+```
+
+No menu do Studio (botão na borda esquerda ou Alt+H) → **Instalar módulo** (a interface do Studio está em espanhol,
+e o rótulo é o mesmo): a partir de um arquivo `.js`, colando o código ou a partir de uma URL `https://`. Antes de executá-lo, o
+Studio mostra de onde ele vem, o tamanho e as primeiras linhas, e pede confirmação: o código roda dentro do jogo com
+acesso à conta. Os módulos instalados são salvos e carregados automaticamente; cada um tem seu interruptor e um botão
+**Remover** ("Quitar").
+
+`module.exports = { id, name, setup }` também funciona.
+
+## Painéis de módulo
+
+Os painéis criados com `ctx.ui.panel()` vêm com:
+
+- **Alfinete**: um painel fixado continua visível mesmo quando os demais são ocultados pelo menu.
+- **✕**: desliga o módulo inteiro (o mesmo que o seu interruptor no menu).
+- O último painel que você toca passa para a frente dos demais. Eles podem ser arrastados, recolhidos e
+  redimensionados, e lembram posição, tamanho, estado recolhido e se estão fixados.
+
+## Registrar
+
+No Studio, adicione o módulo à lista em `packages/studio/src/content.ts`. Fora do Studio:
+
+```ts
+import { modules } from 'habbui/modules';
+modules.register(latencia);
+await modules.start({ title: 'Meus módulos' });   // abre o gerenciador e inicia os ativos
+```
