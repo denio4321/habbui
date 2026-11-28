@@ -1,0 +1,16 @@
+name: Feature or module idea
+description: Suggest an SDK feature, a Studio improvement or a new module.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What should it do, and why is it useful?
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Details
+      description: Packets involved, mock-ups, links to similar G-Earth extensions…

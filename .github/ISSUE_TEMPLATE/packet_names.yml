@@ -1,0 +1,20 @@
+name: Packet names
+description: Share packet headers you confirmed live for a client build.
+labels: [packets]
+body:
+  - type: input
+    id: build
+    attributes:
+      label: Client build
+      placeholder: 114_classic-js-a1a5852f502f
+    validations:
+      required: true
+  - type: textarea
+    id: packets
+    attributes:
+      label: Packets
+      description: One per line - direction, header, name, structure, and the action that produced it.
+      placeholder: "in 515 UserUpdate (walking)\nout 2385 Chat Sii (saying something)"
+      render: text
+    validations:
+      required: true

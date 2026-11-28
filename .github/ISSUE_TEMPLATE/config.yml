@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security issue
+    url: https://github.com/denio4321/habbui/security/advisories/new
+    about: Report vulnerabilities privately, not as a public issue.
+  - name: Guide for writing extensions and modules
+    url: https://github.com/denio4321/habbui/blob/main/docs/extensions.md
+    about: Start here before asking how to build something.

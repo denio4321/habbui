@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in the SDK, Studio or a module doesn't work.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw. Screenshots or a short clip help a lot.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options: [SDK (habbui npm package), Habbui Studio, An official module, Website, Other]
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Client build
+      description: Shown in the client script URL, e.g. 114_classic-js-a1a5852f502f.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: habbui / Studio / module versions, browser.
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output
+      description: Errors from the client frame's console, if any. Remove anything personal (names, tokens).
+      render: text
