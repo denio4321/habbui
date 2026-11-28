@@ -19,6 +19,7 @@ import { register } from '../overlay/registry';
 import { DomLayer } from '../overlay/dom-layer';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
 import { findClientWindow } from './bridge';
+import { mergeTransform, offsetPx, scaleAround, globalToLocalDelta, isIdentity, FrameUndo, type ObjectTransform, type ObjectTransformHandle } from './transform';
 
 type Any = any;
 type Vec2 = [number, number];
@@ -163,12 +164,14 @@ export class HabboRoom {
   #off: () => void;
   #frame = 0;
   #cache: Snapshot | null = null;
+  #transforms = new Map<string, { id: string; t: ObjectTransform }>();
+  #undo = new FrameUndo();
 
   private constructor(win: Any, target: PixiTarget) {
     this.win = win;
     this.target = target;
     // Se registra antes que cualquier onFrame: cada fotograma empieza con la caché invalidada.
-    this.#off = target.beforeRender(() => { this.#frame++; this.#tick(); });
+    this.#off = target.beforeRender(() => { this.#frame++; this.#applyTransforms(); this.#tick(); });
   }
 
   /** Espera al cliente y devuelve el acceso a la sala. */
@@ -303,6 +306,76 @@ export class HabboRoom {
     return this.target.beforeRender(() => cb(this.objects(), this));
   }
 
+  // ---------- transformaciones visuales (solo en tu cliente) ----------
+
+  /**
+   * Mueve, escala, aclara u oculta un objeto de sala SOLO en tu pantalla. No envía nada al servidor.
+   *   const h = room.transformObject(42, { tiles: { x: 1 }, alpha: 0.5 });
+   *   h.set({ dy: -10 }); h.clear();
+   * Se aplica en cada fotograma a las piezas que tenga el objeto en ese momento (el cliente reutiliza los nodos de Pixi,
+   * así que no se guarda ninguno). Se aplica al principio de `beforeRender`, después de que el cliente actualice las
+   * piezas y antes de calcular cajas de overlays y de ejecutar los `onFrame`: los overlays siguen al objeto movido.
+   * Con el mismo id, la última llamada sustituye a la anterior.
+   */
+  transformObject(id: string | number, t: ObjectTransform = {}): ObjectTransformHandle {
+    const key = String(id);
+    const entry = { id: key, t: mergeTransform({}, t) };
+    this.#transforms.set(key, entry);
+    const live = () => this.#transforms.get(key) === entry;
+    const handle: ObjectTransformHandle = {
+      set: (p) => { if (live()) entry.t = mergeTransform(entry.t, p); return handle; },
+      get: () => mergeTransform({}, entry.t),
+      clear: () => { if (live()) { this.#transforms.delete(key); this.#undo.undo(); } },
+    };
+    return handle;
+  }
+
+  /** Objetos con transformación activa. */
+  transformedObjects(): { id: string; transform: ObjectTransform }[] {
+    return [...this.#transforms.values()].map((e) => ({ id: e.id, transform: mergeTransform({}, e.t) }));
+  }
+
+  /** Quita todas las transformaciones. */
+  clearTransforms(): void { this.#transforms.clear(); this.#undo.undo(); }
+
+  /** Una vez por fotograma, antes que los overlays. */
+  #applyTransforms() {
+    this.#undo.undo();   // escala, alpha y renderable no los reescribe el cliente: se parte siempre del valor base
+    if (this.#transforms.size) {
+      const layer = this._pixiLayer() as Any;
+      let zoom = 1;
+      if (layer) { const a = layer.toGlobal({ x: 0, y: 0 }), z = layer.toGlobal({ x: 1, y: 0 }); zoom = Math.hypot(z.x - a.x, z.y - a.y) || 1; }
+      for (const { id, t } of this.#transforms.values()) {
+        if (isIdentity(t)) continue;
+        const obj = this.object(id);
+        if (!obj) continue;
+        const off = offsetPx(t, zoom);
+        const s = t.scale ?? 1;
+        // Centro de la base en coordenadas globales (cajas antes de mover nada).
+        let anchor: { x: number; y: number } | null = null;
+        if (s !== 1) { const b = obj.bounds; anchor = { x: b.x + b.width / 2, y: b.y + b.height }; }
+        for (const sp of obj.sprites) {
+          const px: Any = sp.pixi;
+          if (!px || px.destroyed) continue;
+          const parent: Any = px.parent;
+          let x = px.x, y = px.y;
+          if (anchor && parent) {
+            const a = parent.toLocal(anchor);
+            ({ x, y } = scaleAround({ x, y }, a, s));
+            this.#undo.scale(px, s);
+          }
+          if (off.x || off.y) {
+            const d = parent?.worldTransform ? globalToLocalDelta(parent.worldTransform, off.x, off.y) : off;
+            x += d.x; y += d.y;
+          }
+          px.x = x; px.y = y;
+          if (t.alpha !== undefined && t.alpha !== 1) this.#undo.alpha(px, t.alpha);
+          if (t.hidden) this.#undo.hide(px);
+        }
+      }
+    }
+  }
+
   // ---------- overlays ----------
 
   /**
@@ -379,6 +452,7 @@ export class HabboRoom {
 
   dispose() {
     this.#off();
+    this.clearTransforms();
     for (const o of [...this.#overlays]) o.destroy();
     this.#dom?.destroy();
     delete this.win.__habbuiRoom;

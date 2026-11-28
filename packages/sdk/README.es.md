@@ -143,6 +143,22 @@ HTML y los paneles van en una capa DOM encima de todo.
 `identifier` es el id del objeto en el motor de sala del cliente. Todavía no está resuelto qué furni o qué habbo es
 cada uno (tipo, id del servidor, nombre).
 
+### Mover objetos
+
+Mueve, aclara, oculta o escala un objeto de sala **solo en tu pantalla** (no se envía nada al servidor):
+
+```js
+const h = room.transformObject(id, { tiles: { x: 1 }, alpha: 0.5 });  // dx/dy en px con zoom 1, tiles: delta isométrico
+h.set({ dy: -10, scale: 1.2, hidden: false });   // mezcla
+h.get(); h.clear();                              // clear: el objeto vuelve a su sitio en el fotograma siguiente
+room.transformedObjects(); room.clearTransforms();
+```
+
+`dx = (x − y)·32`, `dy = (x + y)·16 − z·32` con zoom 1; el desplazamiento se multiplica por el zoom actual de la sala. Se
+aplica en cada fotograma a las piezas que tenga el objeto en ese momento (el cliente reutiliza los nodos de Pixi), al
+principio del fotograma y antes de que los overlays midan su objetivo, así que los overlays siguen al objeto movido. En
+módulos, `ctx.room.transformObject` se limpia al desactivar. El módulo "Mover objetos" (Alt + arrastrar) lo usa.
+
 ---
 
 ## Interfaz sobre cualquier app Pixi v8 (`habbui/overlay`)

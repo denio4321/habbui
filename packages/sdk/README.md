@@ -145,6 +145,22 @@ DOM layer on top of everything.
 `identifier` is the object's id in the client's room engine. Which furni or which habbo each one is (type, server id,
 name) is not resolved yet.
 
+### Move objects
+
+Move, fade, hide or scale a room object **only on your screen** (nothing is sent to the server):
+
+```js
+const h = room.transformObject(id, { tiles: { x: 1 }, alpha: 0.5 });  // dx/dy in px at zoom 1, tiles: isometric delta
+h.set({ dy: -10, scale: 1.2, hidden: false });   // merge
+h.get(); h.clear();                              // clear: the object snaps back on the next frame
+room.transformedObjects(); room.clearTransforms();
+```
+
+`dx = (x − y)·32`, `dy = (x + y)·16 − z·32` at zoom 1; offsets are multiplied by the current room zoom. It is applied every
+frame to the object's current pieces (the client recycles Pixi nodes), at the start of the frame, before overlays measure
+their targets, so overlays follow the moved object. In modules, `ctx.room.transformObject` is cleared on disable.
+The "Mover objetos" module (Alt + drag) uses it.
+
 ---
 
 ## UI on any Pixi v8 app (`habbui/overlay`)

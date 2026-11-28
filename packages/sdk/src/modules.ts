@@ -15,6 +15,7 @@
 import { Emitter } from './protocol/emitter';
 import { Extension } from './client/extension';
 import { HabboRoom, type Overlay, type OverlayContent, type OverlayOptions, type OverlayTarget, type DrawContext, type RoomObjectView } from './client/room';
+import type { ObjectTransform, ObjectTransformHandle } from './client/transform';
 import type { PacketInfoJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
 import { h, ICONS, type Panel, type PanelOptions } from './overlay/ui';
@@ -56,6 +57,8 @@ export interface ScopedRoom {
   renderOnObject(id: string | number, draw: (ctx: DrawContext) => void, opts?: OverlayOptions): Overlay;
   renderOnSprite(sprite: OverlayTarget, draw: (ctx: DrawContext) => void, opts?: OverlayOptions): Overlay;
   onFrame(cb: (objects: RoomObjectView[]) => void): Cleanup;
+  /** Transformación visual local de un objeto; se quita sola al desactivar el módulo. */
+  transformObject(id: string | number, t?: ObjectTransform): ObjectTransformHandle;
 }
 
 export interface ScopedUI {
@@ -263,6 +266,7 @@ export class ModuleManager extends Emitter {
         renderOnObject: (oid, d, o) => { const ov = room.renderOnObject(oid, d, o); return track(ov, () => ov.destroy()); },
         renderOnSprite: (s, d, o) => { const ov = room.renderOnSprite(s, d, o); return track(ov, () => ov.destroy()); },
         onFrame: (cb) => { const off = room.onFrame((objs) => cb(objs)); track(off, off); return off; },
+        transformObject: (oid, t) => { const th = room.transformObject(oid, t); return track(th, () => th.clear()); },
       },
       ui: {
         raw: ui,

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `HabboRoom.transformObject(id, { dx, dy, tiles, alpha, hidden, scale })` (+ `transformedObjects()`, `clearTransforms()`,
+  `ctx.room.transformObject` in modules): client-side visual move/fade/hide/scale of room objects, applied each frame
+  before overlays. New installable module `mover` (Alt + drag).
 - Studio menu: fixed header and a single scroll area, so the install review and its buttons are never clipped.
 - Install flow: three entry buttons (file, URL, paste), drag-and-drop of a `.js` file onto the menu, a review that
   replaces the form in place (name, id and version read with a regex, never evaluated before consent), toasts for

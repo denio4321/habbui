@@ -9,3 +9,5 @@ export { HabboRoom } from './room';
 export type {
   RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, LabelContent, OverlayOptions, Placement, Overlay, DrawContext, Box,
 } from './room';
+export { tilesToPx, offsetPx, mergeTransform, scaleAround, globalToLocalDelta, isIdentity, FrameUndo } from './transform';
+export type { ObjectTransform, ObjectTransformHandle, TileDelta } from './transform';
