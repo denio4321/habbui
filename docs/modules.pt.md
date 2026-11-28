@@ -83,6 +83,13 @@ Studio mostra de onde ele vem, o tamanho e as primeiras linhas, e pede confirma�
 acesso à conta. Os módulos instalados são salvos e carregados automaticamente; cada um tem seu interruptor e um botão
 **Remover** ("Quitar").
 
+Entradas mais rápidas: solte um `.js` em qualquer lugar do menu para ir direto à revisão, ou use os três botões
+(arquivo, URL, colar). Atualizar um módulo já instalado a partir da mesma origem é um clique, sem caixa de seleção. Os
+módulos instalados por URL são verificados ao abrir o menu (no máximo a cada 10 minutos) e mostram uma pílula
+**Actualizar**. Em um instalado a partir de arquivo, **Vigilar archivo** (Chromium, File System Access API) o recarrega
+toda vez que você salva: o ciclo de desenvolvimento. Depois de recarregar a página, use **Reanudar vigilancia** para
+conceder o acesso de novo. A lista **Módulos oficiales**, no fim, instala do catálogo oficial com um só botão.
+
 `module.exports = { id, name, setup }` também funciona.
 
 ## Painéis de módulo

@@ -82,6 +82,13 @@ código o desde una URL `https://`. Antes de ejecutarlo, Studio enseña de dónd
 líneas, y pide confirmación: el código corre dentro del juego con acceso a la cuenta. Los módulos instalados se
 guardan y se cargan solos; cada uno tiene su interruptor y un botón **Quitar**.
 
+Entradas más rápidas: suelta un `.js` en cualquier parte del menú para ir directo a la revisión, o usa los tres botones
+(archivo, URL, pegar). Actualizar un módulo ya instalado desde el mismo origen es un clic, sin casilla. Los módulos
+instalados por URL se comprueban al abrir el menú (como mucho cada 10 minutos) y muestran una píldora **Actualizar**.
+En uno instalado desde archivo, **Vigilar archivo** (Chromium, File System Access API) lo recarga cada vez que guardas:
+el bucle de desarrollo. Tras recargar la página, pulsa **Reanudar vigilancia** para volver a dar acceso. La lista
+**Módulos oficiales**, al final, instala del catálogo oficial con un solo botón.
+
 `module.exports = { id, name, setup }` también vale.
 
 ## Paneles de módulo

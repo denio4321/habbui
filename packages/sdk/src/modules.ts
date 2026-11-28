@@ -79,10 +79,29 @@ export interface ManagerOptions {
   panel?: boolean;
   /** Título del panel. */
   title?: string;
+  /** Índice del catálogo oficial. Por defecto https://habbui.deniolabs.dev/modules/index.json */
+  catalogUrl?: string;
 }
+
+/** Entrada del catálogo oficial de módulos. */
+export interface CatalogModule {
+  id: string;
+  name: string;
+  description?: string;
+  version?: string;
+  author?: string;
+  url: string;
+}
+
+/** Cómo llegó un módulo instalado: de ello depende cómo se actualiza. */
+export type InstallKind = 'url' | 'file' | 'paste' | 'catalog';
+
+export interface InstallMeta { kind?: InstallKind; url?: string }
 
 const STORE = 'habbui:modules';
 const INSTALLED = 'habbui:installed';
+const CATALOG_URL = 'https://habbui.deniolabs.dev/modules/index.json';
+const UPDATE_EVERY = 10 * 60 * 1000;
 
 /** Módulo instalado por el usuario: su código queda guardado y se carga al abrir el juego. */
 export interface InstalledModule {
@@ -93,7 +112,63 @@ export interface InstalledModule {
   origin: string;
   source: string;
   installedAt: number;
+  /** Cómo se instaló. Los registros antiguos no lo tienen: se deduce de `origin`. */
+  kind?: InstallKind;
+  /** URL de origen (kind 'url' o 'catalog'), para buscar actualizaciones. */
+  url?: string;
+  /** Huella SHA-256 del código guardado. */
+  hash?: string;
 }
+
+/** Huella del código (SHA-256 en hexadecimal; si no hay WebCrypto, una huella simple). */
+async function hashText(text: string): Promise<string> {
+  try {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    let a = 5381, b = 52711;
+    for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = (a * 33) ^ c; b = (b * 31 + c) | 0; }
+    return `x${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}${text.length}`;
+  }
+}
+
+/** Datos para mostrar antes de ejecutar nada: se leen con regex, sin evaluar el código. */
+export function peekModule(source: string): { id?: string; name?: string; version?: string } {
+  const pick = (k: string) => source.match(new RegExp('(?<![\\w$.])' + k + '\\s*:\\s*([\'"`])((?:(?!\\1).)+)\\1'))?.[2];
+  return { id: pick('id'), name: pick('name'), version: pick('version') };
+}
+
+function kindOf(rec: InstalledModule): InstallKind {
+  if (rec.kind) return rec.kind;
+  if (/^https:\/\//.test(rec.origin)) return 'url';
+  if (rec.origin.startsWith('archivo ')) return 'file';
+  return 'paste';
+}
+const recUrl = (rec: InstalledModule) => rec.url ?? (/^https:\/\//.test(rec.origin) ? rec.origin : undefined);
+
+// ---------- IndexedDB: manejadores de archivo vigilados (no caben en localStorage) ----------
+function idb<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open('habbui', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('handles');
+      open.onerror = () => resolve(undefined);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('handles', mode);
+        const req = run(tx.objectStore('handles'));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(undefined);
+        tx.oncomplete = () => open.result.close();
+      };
+    } catch { resolve(undefined); }
+  });
+}
+const handleGet = (id: string) => idb<any>('readonly', (s) => s.get(id));
+const handlePut = (id: string, h: unknown) => idb('readwrite', (s) => s.put(h, id));
+const handleDel = (id: string) => idb('readwrite', (s) => s.delete(id));
+export const canWatchFiles = (): boolean => typeof (globalThis as any).showOpenFilePicker === 'function';
+
+interface Watcher { handle: any; last: number; state: 'on' | 'paused' }
 
 export class ModuleManager extends Emitter {
   #modules = new Map<string, { definition: ModuleDefinition; enabled: boolean; running: boolean; error: string | null; cleanups: Cleanup[] }>();
@@ -259,15 +334,29 @@ export class ModuleManager extends Emitter {
     return { ...def, name: def.name || def.id };
   }
 
-  /** Instala (o actualiza) un módulo desde su código. Queda guardado y activado. */
-  async install(source: string, origin = 'pegado'): Promise<ModuleDefinition> {
-    const def = this.evaluate(source);
-    const list = this.#readInstalled().filter((m) => m.id !== def.id);
-    list.push({ id: def.id, name: def.name, version: def.version, origin, source, installedAt: Date.now() });
-    this.#writeInstalled(list);
-    this.#installedIds.add(def.id);
-    this.register(def);
+  /**
+   * Instala (o actualiza) un módulo desde su código. Queda guardado y activado.
+   * `meta` (opcional) dice cómo llegó (`kind`, `url`) para poder buscar actualizaciones; sin él se deduce de `origin`.
+   */
+  async install(source: string, origin = 'pegado', meta: InstallMeta = {}): Promise<ModuleDefinition> {
+    const def = await this.#store(source, origin, meta);
     await this.enable(def.id);
+    return def;
+  }
+
+  /** Evalúa, guarda el registro y registra el módulo (si ya existía, recarga en caliente y conserva si estaba activo). */
+  async #store(source: string, origin: string, meta: InstallMeta = {}): Promise<ModuleDefinition> {
+    const def = this.evaluate(source);
+    const prev = this.#readInstalled().find((m) => m.id === def.id);
+    const isUrl = /^https:\/\//.test(origin);
+    const kind: InstallKind = meta.kind ?? (isUrl ? 'url' : origin.startsWith('archivo ') ? 'file' : 'paste');
+    const url = meta.url ?? (kind === 'url' || kind === 'catalog' ? (isUrl ? origin : prev?.url) : undefined);
+    const rec: InstalledModule = { id: def.id, name: def.name, version: def.version, origin, source, installedAt: Date.now(), kind, hash: await hashText(source) };
+    if (url) rec.url = url;
+    this.#writeInstalled([...this.#readInstalled().filter((m) => m.id !== def.id), rec]);
+    this.#installedIds.add(def.id);
+    this.#updates.delete(def.id);
+    this.register(def);
     return def;
   }
 
@@ -275,6 +364,9 @@ export class ModuleManager extends Emitter {
   uninstall(id: string): void {
     this.#writeInstalled(this.#readInstalled().filter((m) => m.id !== id));
     this.#installedIds.delete(id);
+    this.#updates.delete(id);
+    this.#watchers.delete(id); this.#watchErr.delete(id);
+    void handleDel(id);
     this.unregister(id);
   }
 
@@ -300,12 +392,168 @@ export class ModuleManager extends Emitter {
         this.register({ id: rec.id, name: rec.name, version: rec.version, description: `No se pudo cargar (${rec.origin}).`, setup() { throw new Error(msg); } });
       }
     }
+    void this.#restoreWatchers();
+  }
+
+  #toast(msg: string) { this.#ui?.toast(msg); }
+
+  // ---------- actualizaciones de módulos instalados por URL ----------
+
+  #updates = new Map<string, { source: string; hash: string; version?: string }>();
+  #lastCheck = 0;
+
+  /** ¿Tiene este módulo una versión nueva disponible en su URL? */
+  hasUpdate(id: string): boolean { return this.#updates.has(id); }
+
+  /**
+   * Busca versiones nuevas de los módulos instalados desde una URL (compara la huella del código, sin caché).
+   * Limitado a una vez cada 10 minutos salvo `force`.
+   */
+  async checkUpdates(force = false): Promise<void> {
+    if (!force && Date.now() - this.#lastCheck < UPDATE_EVERY) return;
+    this.#lastCheck = Date.now();
+    let changed = false;
+    await Promise.all(this.#readInstalled().map(async (rec) => {
+      const k = kindOf(rec), url = recUrl(rec);
+      if (!url || (k !== 'url' && k !== 'catalog')) return;
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) return;
+        const source = await r.text();
+        const hash = await hashText(source);
+        if (hash !== (rec.hash ?? await hashText(rec.source))) {
+          this.#updates.set(rec.id, { source, hash, version: peekModule(source).version }); changed = true;
+        } else if (this.#updates.delete(rec.id)) changed = true;
+      } catch { /* sin conexión: se reintenta más tarde */ }
+    }));
+    if (changed) this.emit('change');
+  }
+
+  /** Aplica la actualización pendiente de un módulo (la que encontró `checkUpdates`). */
+  async applyUpdate(id: string): Promise<ModuleDefinition | undefined> {
+    const up = this.#updates.get(id), rec = this.#readInstalled().find((m) => m.id === id);
+    if (!up || !rec) return;
+    const def = await this.#store(up.source, rec.origin, { kind: kindOf(rec), url: recUrl(rec) });
+    this.#toast(`${def.name} actualizado`);
+    return def;
+  }
+
+  // ---------- catálogo oficial ----------
+
+  #catalog?: CatalogModule[];
+  #catalogP?: Promise<CatalogModule[]>;
+
+  /** Catálogo oficial de módulos. Se descarga una vez por sesión (`force` lo vuelve a pedir). Lanza si no hay conexión. */
+  catalog(force = false): Promise<CatalogModule[]> {
+    if (force) { this.#catalog = undefined; this.#catalogP = undefined; }
+    if (this.#catalog) return Promise.resolve(this.#catalog);
+    return this.#catalogP ??= (async () => {
+      try {
+        const base = this.#opts.catalogUrl ?? CATALOG_URL;
+        const r = await fetch(base, { cache: 'no-cache' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        const list: CatalogModule[] = (Array.isArray(data?.modules) ? data.modules : [])
+          .filter((m: any) => m && typeof m.id === 'string' && typeof m.url === 'string')
+          .map((m: any) => ({ ...m, url: new URL(m.url, base).href, name: m.name || m.id }));
+        return (this.#catalog = list);
+      } catch (e) { this.#catalogP = undefined; throw e; }
+    })();
+  }
+
+  /** Prefijo de las URL que cuentan como fuente oficial (la carpeta del índice del catálogo). */
+  get officialBase(): string { return new URL('.', this.#opts.catalogUrl ?? CATALOG_URL).href; }
+
+  // ---------- vigilar un archivo (bucle de desarrollo) ----------
+
+  #watchers = new Map<string, Watcher>();
+  #watchErr = new Map<string, string>();
+  #pollTimer = 0;
+
+  /** Estado de la vigilancia de un módulo: 'on', 'paused' (falta permiso tras recargar la página) o undefined. */
+  watchState(id: string): 'on' | 'paused' | undefined { return this.#watchers.get(id)?.state; }
+  watchError(id: string): string | undefined { return this.#watchErr.get(id); }
+
+  /** Pide un archivo y recarga el módulo `id` cada vez que se guarda. Hay que llamarlo desde un gesto del usuario. */
+  async watchFile(id: string): Promise<void> {
+    const pick = (globalThis as any).showOpenFilePicker;
+    if (typeof pick !== 'function') throw new Error('Este navegador no permite vigilar archivos.');
+    const [handle] = await pick({ multiple: false, types: [{ description: 'Módulo JavaScript', accept: { 'text/javascript': ['.js', '.mjs'] } }] });
+    await handlePut(id, handle);
+    this.#watchErr.delete(id);
+    this.#watchers.set(id, { handle, last: 0, state: 'on' });
+    this.#startPolling();
+    this.emit('change');
+    await this.#poll();
+    this.#toast('Vigilando el archivo: guarda y se recarga');
+  }
+
+  /** Tras recargar la página hay que volver a conceder permiso al archivo (requiere un gesto del usuario). */
+  async resumeWatch(id: string): Promise<void> {
+    const w = this.#watchers.get(id);
+    if (!w) return;
+    if ((await w.handle.requestPermission?.({ mode: 'read' })) !== 'granted') { this.#toast('Sin permiso para leer el archivo'); return; }
+    w.state = 'on'; w.last = 0;
+    this.emit('change');
+    await this.#poll();
+  }
+
+  unwatchFile(id: string): void {
+    this.#watchers.delete(id); this.#watchErr.delete(id);
+    void handleDel(id);
+    this.emit('change');
+  }
+
+  async #restoreWatchers() {
+    if (!canWatchFiles()) return;
+    for (const rec of this.#readInstalled()) {
+      if (kindOf(rec) !== 'file') continue;
+      const handle = await handleGet(rec.id);
+      if (!handle) continue;
+      const granted = (await handle.queryPermission?.({ mode: 'read' })) === 'granted';
+      this.#watchers.set(rec.id, { handle, last: 0, state: granted ? 'on' : 'paused' });
+    }
+    if (this.#watchers.size) { this.#startPolling(); this.emit('change'); }
+  }
+
+  #startPolling() {
+    if (this.#pollTimer) return;
+    this.#pollTimer = window.setInterval(() => { if (document.visibilityState === 'visible') void this.#poll(); }, 1000);
+  }
+
+  #polling = false;
+  async #poll() {
+    if (this.#polling) return;
+    this.#polling = true;
+    try {
+      for (const [id, w] of this.#watchers) {
+        if (w.state !== 'on') continue;
+        try {
+          const file = await w.handle.getFile();
+          if (file.lastModified === w.last) continue;
+          w.last = file.lastModified;
+          const source = await file.text();
+          const rec = this.#readInstalled().find((m) => m.id === id);
+          if (rec && rec.hash === await hashText(source)) continue; // mismo código: nada que recargar
+          const want = peekModule(source).id;
+          if (want && want !== id) throw new Error(`el archivo define «${want}», no «${id}»`);
+          const def = await this.#store(source, rec?.origin ?? `archivo ${file.name}`, { kind: 'file' });
+          if (def.id !== id) throw new Error(`el archivo define «${def.id}», no «${id}»`);
+          if (this.#watchErr.delete(id)) this.emit('change');
+          this.#toast(`${def.name} recargado`);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (this.#watchErr.get(id) !== msg) { this.#watchErr.set(id, msg); this.#toast(`No se pudo recargar: ${msg}`); this.emit('change'); }
+        }
+      }
+    } finally { this.#polling = false; }
   }
 
   // ---------- menú ----------
 
   #menuOpen = false;
   #hidden = false;
+  #onOpen?: () => void;
 
   /** ¿Están ocultos los paneles de los módulos? (los overlays de la sala siguen visibles). */
   get hidden(): boolean { return this.#hidden; }
@@ -319,13 +567,25 @@ export class ModuleManager extends Emitter {
   }
   toggleHidden(): void { this.setHidden(!this.#hidden); }
 
-  /** Abre o cierra el menú de Studio. */
+  /** Abre o cierra el menú de Studio. Al abrirlo busca actualizaciones y carga el catálogo (con límite de frecuencia). */
   setMenuOpen(v: boolean): void {
     this.#menuOpen = v;
     this.#ui?.dom.frame.classList.toggle('pi-menu-open', v);
     localStorage.setItem('habbui:menu', v ? '1' : '0');
+    if (v) this.#onOpen?.();
   }
   toggleMenu(): void { this.setMenuOpen(!this.#menuOpen); }
+
+  /**
+   * Monta solo el menú sobre una interfaz ya creada, sin conectar con el cliente (no arranca módulos).
+   * Sirve para probar el menú fuera del juego; `start()` hace esto y mucho más.
+   */
+  mountMenu(ui: Pick<Injection, 'dom' | 'toast'>, opts: ManagerOptions = {}): void {
+    this.#opts = opts;
+    this.#ui = ui as Injection;
+    this.#loadInstalled();
+    this.#showPanel();
+  }
 
   #showPanel() {
     const ui = this.#ui!;
@@ -339,10 +599,10 @@ export class ModuleManager extends Emitter {
     });
     launcher.innerHTML = ICON;
 
-    // Menú.
+    // Menú: cabecera fija y UN solo contenedor con scroll para todo lo demás.
     const list = h('div', { class: 'pi-menu-list' });
-    // Buscador y filtros: con muchos módulos, encontrar uno sin recorrer la lista.
     let query = '', filter: 'all' | 'on' | 'installed' = 'all';
+    let flashId: string | null = null;
     const search = h('input', {
       class: 'pi-input pi-menu-search', type: 'search', placeholder: 'Buscar módulos', 'aria-label': 'Buscar módulos',
       oninput: () => { query = search.value.trim().toLowerCase(); render(); },
@@ -359,19 +619,43 @@ export class ModuleManager extends Emitter {
     const allOff = h('button', { class: 'pi-mod-remove', type: 'button', onclick: () => { for (const m of this.list()) if (m.enabled) this.disable(m.definition.id); } }, 'Apagar todos');
     const tools = h('div', { class: 'pi-menu-tools' }, search, h('div', { class: 'pi-menu-filters' }, ...chips, count, allOff));
     const panelsSwitch = h('input', { type: 'checkbox', class: 'pi-switch', id: 'pi-panels', checked: true, onchange: () => this.setHidden(!panelsSwitch.checked) });
-    const install = this.#installSection();
+
+    const scroller = h('div', { class: 'pi-menu-scroll' });
+    const drop = h('div', { class: 'pi-drop-hint', 'aria-hidden': 'true' }, 'Suelta el archivo .js para revisarlo');
+    const install = this.#installSection(scroller, () => { flashId = null; }, (id) => { flashId = id; render(); });
+    const catalog = this.#catalogSection(install.review);
+    scroller.append(
+      tools,
+      list,
+      h('div', { class: 'pi-menu-row' }, h('label', { for: 'pi-panels' }, 'Mostrar los paneles', h('span', { class: 'pi-mod-meta', style: 'display:block' }, 'Los fijados se ven siempre')), panelsSwitch),
+      install.el,
+      catalog.el,
+    );
     const menu = h('div', { class: 'pi-menu', role: 'dialog', 'aria-label': this.#opts.title ?? 'Habbui' },
       h('div', { class: 'pi-menu-head' },
         h('span', { class: 'pi-menu-logo', innerHTML: ICON }),
         h('b', null, this.#opts.title ?? 'Habbui'),
         h('span', { class: 'pi-menu-kbd' }, 'Alt+H'),
         h('button', { class: 'pi-panel-btn', type: 'button', title: 'Cerrar (Esc)', 'aria-label': 'Cerrar', innerHTML: ICONS.close, onclick: () => this.setMenuOpen(false) })),
-      tools,
-      list,
-      h('div', { class: 'pi-menu-row' }, h('label', { for: 'pi-panels' }, 'Mostrar los paneles', h('span', { class: 'pi-mod-meta', style: 'display:block' }, 'Los fijados se ven siempre')), panelsSwitch),
-      install,
+      scroller,
+      drop,
     );
     menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.setMenuOpen(false); });
+
+    // Arrastrar un .js sobre el menú: resalta y va directo a la revisión.
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    let depth = 0;
+    menu.addEventListener('dragenter', (e) => { if (hasFiles(e)) { e.preventDefault(); depth++; menu.classList.add('pi-drop'); } });
+    menu.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } });
+    menu.addEventListener('dragleave', (e) => { if (hasFiles(e) && --depth <= 0) { depth = 0; menu.classList.remove('pi-drop'); } });
+    menu.addEventListener('drop', async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); depth = 0; menu.classList.remove('pi-drop');
+      const f = e.dataTransfer?.files?.[0];
+      if (!f) return;
+      if (!/\.m?js$/i.test(f.name)) { install.fail('Solo se pueden revisar archivos .js'); return; }
+      install.review(await f.text(), `archivo ${f.name}`, { kind: 'file' });
+    });
     frame.append(launcher, menu);
 
     const render = () => {
@@ -387,31 +671,57 @@ export class ModuleManager extends Emitter {
       for (const c of chips) c.setAttribute('aria-pressed', String(c.dataset.f === filter));
       count.textContent = `${on} de ${all.length} activos`;
       allOff.hidden = on === 0;
-      // Con pocos módulos el buscador sobra.
       tools.classList.toggle('few', all.length < 6 && !query && filter === 'all');
+      catalog.refresh();
       if (!shown.length) {
         list.replaceChildren(h('div', { class: 'pi-empty' }, query ? `Ningún módulo coincide con «${search.value.trim()}».` : filter === 'on' ? 'No hay módulos activos.' : 'No hay módulos instalados.'));
         return;
       }
+      const recs = new Map(this.#readInstalled().map((r) => [r.id, r]));
+      let flashEl: HTMLElement | null = null;
       list.replaceChildren(...shown.map((s, i) => {
-        const d = s.definition;
+        const d = s.definition, rec = recs.get(d.id);
         const sw = h('input', { type: 'checkbox', class: 'pi-switch', id: `mod-${d.id}`, checked: s.enabled, 'aria-label': d.name, onchange: () => this.toggle(d.id) });
         const meta = [d.version && `v${d.version}`, d.author, this.#installedIds.has(d.id) && 'instalado'].filter(Boolean).join(' · ');
-        return h('div', { class: 'pi-mod' + (s.enabled ? ' on' : ''), style: `--i:${Math.min(i, 8)}` },
+        const sub: HTMLElement[] = [];
+        const up = this.#updates.get(d.id);
+        if (up) sub.push(h('button', { class: 'pi-pill', type: 'button', title: 'Hay una versión nueva en su URL', onclick: (e: Event) => this.#guard(e.currentTarget as HTMLElement, () => this.applyUpdate(d.id)) },
+          up.version ? `Actualizar a v${up.version}` : 'Actualizar'));
+        if (rec && kindOf(rec) === 'file' && canWatchFiles()) {
+          const ws = this.watchState(d.id);
+          if (ws === 'on') sub.push(h('button', { class: 'pi-pill pi-pill-live', type: 'button', title: 'Dejar de vigilar el archivo', onclick: () => this.unwatchFile(d.id) }, 'Vigilando · parar'));
+          else if (ws === 'paused') sub.push(h('button', { class: 'pi-pill', type: 'button', onclick: (e: Event) => this.#guard(e.currentTarget as HTMLElement, () => this.resumeWatch(d.id)) }, 'Reanudar vigilancia'));
+          else sub.push(h('button', { class: 'pi-pill pi-pill-ghost', type: 'button', title: 'Recarga el módulo cada vez que guardes el archivo', onclick: (e: Event) => this.#guard(e.currentTarget as HTMLElement, () => this.watchFile(d.id)) }, 'Vigilar archivo'));
+        }
+        const werr = this.watchError(d.id);
+        const row = h('div', { class: 'pi-mod' + (s.enabled ? ' on' : ''), 'data-id': d.id, style: `--i:${Math.min(i, 8)}` },
           h('label', { for: `mod-${d.id}`, class: 'pi-mod-text' },
             h('span', { class: 'pi-mod-name' }, d.name),
             meta ? h('span', { class: 'pi-mod-meta' }, meta) : null,
             d.description ? h('span', { class: 'pi-mod-desc' }, d.description) : null,
-            s.error ? h('span', { class: 'pi-mod-err' }, `Error: ${s.error}`) : null),
+            s.error ? h('span', { class: 'pi-mod-err' }, `Error: ${s.error}`) : null,
+            werr ? h('span', { class: 'pi-mod-err' }, `Recarga: ${werr}`) : null),
           h('div', { class: 'pi-mod-actions' },
             sw,
             this.#installedIds.has(d.id)
               ? uninstallButton(d.name, () => this.uninstall(d.id))
-              : null));
+              : null),
+          sub.length ? h('div', { class: 'pi-mod-sub' }, ...sub) : null);
+        if (d.id === flashId) flashEl = row;
+        return row;
       }));
+      if (flashEl) {
+        const row = flashEl as HTMLElement;
+        flashId = null;
+        row.classList.add('pi-flash');
+        window.setTimeout(() => row.classList.remove('pi-flash'), 1600);
+        const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        row.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+      }
     };
     this.on('change', render);
     render();
+    this.#onOpen = () => { void this.checkUpdates(); catalog.load(); };
 
     // Alt+H en fase de captura para que el juego no lo reciba.
     const win = frame.ownerDocument.defaultView ?? window;
@@ -423,65 +733,185 @@ export class ModuleManager extends Emitter {
     panelsSwitch.checked = !hidden;
     this.setHidden(hidden);
     this.setMenuOpen(localStorage.getItem('habbui:menu') !== '0'); // abierto la primera vez
+    void this.checkUpdates(true);
   }
 
-  /** Sección "Instalar módulo": archivo .js, pegar código o URL, con confirmación antes de ejecutar. */
-  #installSection(): HTMLElement {
-    const status = h('div', { class: 'pi-install-status', role: 'status' });
-    const review = h('div', { class: 'pi-install-review' });
-    const file = h('input', { type: 'file', accept: '.js,.mjs,text/javascript', style: 'display:none' });
-    const paste = h('textarea', { class: 'pi-input', rows: 5, spellcheck: false, placeholder: 'Habbui.modules.register({ id: …, name: …, setup(ctx) { … } })' });
-    const url = h('input', { class: 'pi-input', type: 'url', placeholder: 'https://…/mi-modulo.js' });
+  /** Ejecuta una acción de un botón: lo desactiva mientras tanto y, si falla, avisa con un toast. */
+  async #guard(btn: HTMLElement, run: () => Promise<unknown>) {
+    (btn as HTMLButtonElement).disabled = true;
+    try { await run(); }
+    catch (e) {
+      if ((e as any)?.name === 'AbortError') return; // el usuario cerró el selector de archivos
+      this.#toast(`Error: ${e instanceof Error ? e.message : e}`);
+    }
+    finally { (btn as HTMLButtonElement).disabled = false; }
+  }
 
-    const ask = (source: string, origin: string) => {
-      status.textContent = '';
-      const preview = source.split('\n').slice(0, 8).join('\n');
+  /** Catálogo oficial: lista con Instalar / Actualizar / Instalado. Se descarga al abrir el menú, una vez por sesión. */
+  #catalogSection(review: (source: string, origin: string, meta: InstallMeta) => void) {
+    const body = h('div', { class: 'pi-cat-list' });
+    const catErr = h('div', { class: 'pi-install-err', role: 'alert' });
+    const el = h('section', { class: 'pi-cat' }, h('div', { class: 'pi-sec-title' }, 'Módulos oficiales'), body, catErr);
+    let state: 'idle' | 'loading' | 'ok' | 'error' = 'idle', error = '', items: CatalogModule[] = [];
+    const draw = () => {
+      if (state === 'loading' || state === 'idle') { body.replaceChildren(h('div', { class: 'pi-empty' }, 'Cargando el catálogo…')); return; }
+      if (state === 'error') {
+        body.replaceChildren(h('div', { class: 'pi-cat-err' }, h('span', null, `No se pudo cargar el catálogo (${error}).`),
+          h('button', { class: 'pi-pill', type: 'button', onclick: () => load(true) }, 'Reintentar')));
+        return;
+      }
+      if (!items.length) { body.replaceChildren(h('div', { class: 'pi-empty' }, 'El catálogo está vacío.')); return; }
+      const recs = new Map(this.#readInstalled().map((r) => [r.id, r]));
+      body.replaceChildren(...items.map((m) => {
+        const cur = recs.get(m.id);
+        const label = !cur ? 'Instalar' : cur.version !== m.version ? 'Actualizar' : 'Instalado';
+        const btn = h('button', { class: 'pi-btn' + (label === 'Instalar' ? '' : ' pi-btn-ghost'), type: 'button', disabled: label === 'Instalado' }, label) as HTMLButtonElement;
+        btn.addEventListener('click', async () => {
+          btn.disabled = true; btn.textContent = 'Descargando…';
+          try {
+            const r = await fetch(m.url, { cache: 'no-store' });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            review(await r.text(), m.url, { kind: 'catalog', url: m.url });
+          catErr.textContent = '';
+          } catch (e) { catErr.textContent = `No se pudo descargar ${m.name}: ${e instanceof Error ? e.message : e}`; this.#toast(catErr.textContent); }
+          btn.disabled = false; btn.textContent = label;
+        });
+        return h('div', { class: 'pi-cat-row' },
+          h('div', { class: 'pi-mod-text' },
+            h('span', { class: 'pi-mod-name' }, m.name),
+            h('span', { class: 'pi-mod-meta' }, [m.version && `v${m.version}`, m.author, cur && cur.version !== m.version && `instalada v${cur.version ?? '?'}`].filter(Boolean).join(' · ')),
+            m.description ? h('span', { class: 'pi-mod-desc' }, m.description) : null),
+          btn);
+      }));
+    };
+    const load = (force = false) => {
+      if (state === 'loading' || (state === 'ok' && !force)) return;
+      state = 'loading'; draw();
+      this.catalog(force).then((l) => { items = l; state = 'ok'; draw(); },
+        (e) => { error = e instanceof Error ? e.message : String(e); state = 'error'; draw(); });
+    };
+    draw();
+    return { el, load: () => load(), refresh: () => { if (state === 'ok') draw(); } };
+  }
+
+  /**
+   * Sección "Instalar módulo": tres entradas (archivo, URL, pegar) y una revisión que sustituye al formulario.
+   * Devuelve el elemento, `review(source, origin, meta)` para entrar directo a la revisión (arrastrar, catálogo)
+   * y `fail(msg)` para mostrar un error en el sitio.
+   */
+  #installSection(scroller: HTMLElement, onReset: () => void, onDone: (id: string) => void) {
+    const err = h('div', { class: 'pi-install-err', role: 'alert' });
+    const file = h('input', { type: 'file', accept: '.js,.mjs,text/javascript', style: 'display:none' }) as HTMLInputElement;
+    const paste = h('textarea', { class: 'pi-input', rows: 5, spellcheck: false, placeholder: 'Habbui.modules.register({ id: …, name: …, setup(ctx) { … } })', 'aria-label': 'Código del módulo' }) as HTMLTextAreaElement;
+    const url = h('input', { class: 'pi-input', type: 'url', placeholder: 'https://…/mi-modulo.js', 'aria-label': 'URL del módulo' }) as HTMLInputElement;
+    const form = h('div', { class: 'pi-install-form' });
+    const reviewBox = h('div', { class: 'pi-install-review' });
+    const choices = h('div', { class: 'pi-install-choices', role: 'group', 'aria-label': 'Instalar módulo' });
+    const root = h('section', { class: 'pi-install' }, h('div', { class: 'pi-sec-title' }, 'Instalar módulo'), choices, form, err, reviewBox, file);
+    let mode: 'url' | 'paste' | null = null;
+
+    const fail = (msg: string) => { err.textContent = msg; this.#toast(msg); reveal(root); };
+    const reset = () => {
+      mode = null; err.textContent = ''; reviewBox.replaceChildren(); paste.value = ''; url.value = '';
+      root.classList.remove('reviewing'); drawChoices(); form.replaceChildren(); onReset();
+    };
+    const reveal = (el: HTMLElement) => {
+      // Dentro del único contenedor con scroll: se ve entero con los botones; si no cabe, empieza arriba.
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const run = (smooth: boolean) => {
+        const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
+        // Lo primero que se ve son los botones de abajo; si no cabe todo, nunca se pasa del principio.
+        const bar = el.querySelector('.pi-install-review .pi-row')?.getBoundingClientRect() ?? r;
+        const d = bar.bottom > s.bottom - 14 ? bar.bottom - s.bottom + 14 : 0;
+        if (d) scroller.scrollTo({ top: scroller.scrollTop + d, behavior: smooth && !reduce ? 'smooth' : 'auto' });
+      };
+      // Una pasada suave y otra al terminar la animación, por si el tamaño cambió o el scroll suave se quedó corto.
+      requestAnimationFrame(() => run(true)); window.setTimeout(() => run(false), 650);
+    };
+    const drawChoices = () => {
+      const b = (id: 'file' | 'url' | 'paste', text: string) => h('button', {
+        class: 'pi-btn pi-btn-ghost', type: 'button', 'aria-pressed': String(mode === id),
+        onclick: () => { err.textContent = ''; if (id === 'file') { file.click(); return; } mode = id; drawChoices(); drawForm(); },
+      }, text);
+      choices.replaceChildren(b('file', 'Archivo .js'), b('url', 'Desde URL'), b('paste', 'Pegar código'));
+    };
+    const drawForm = () => {
+      if (mode === 'url') {
+        form.replaceChildren(h('div', { class: 'pi-row' }, url, h('button', { class: 'pi-btn', type: 'button', onclick: fetchUrl }, 'Revisar')));
+        url.focus();
+      } else if (mode === 'paste') {
+        form.replaceChildren(paste, h('div', { class: 'pi-row' },
+          h('button', { class: 'pi-btn', type: 'button', onclick: () => { if (paste.value.trim()) review(paste.value, 'código pegado', { kind: 'paste' }); else err.textContent = 'Pega el código del módulo primero.'; } }, 'Revisar código')));
+        paste.focus();
+      } else form.replaceChildren();
+    };
+    const fetchUrl = async () => {
+      const u = url.value.trim();
+      if (!/^https:\/\//.test(u)) { err.textContent = 'La URL tiene que empezar por https://'; return; }
+      err.textContent = 'Descargando…';
+      try {
+        const r = await fetch(u, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        review(await r.text(), u, { kind: 'url', url: u });
+      } catch (e) { fail(`No se pudo descargar: ${e instanceof Error ? e.message : e}`); }
+    };
+    url.addEventListener('keydown', (e) => { if (e.key === 'Enter') void fetchUrl(); });
+
+    const review = (source: string, origin: string, meta: InstallMeta = {}) => {
+      err.textContent = '';
+      const info = peekModule(source);
+      const existing = info.id ? this.#readInstalled().find((m) => m.id === info.id) : undefined;
+      const official = origin.startsWith(this.officialBase);
+      const sameOrigin = !!existing && existing.origin === origin;
+      const updating = !!existing && (sameOrigin || official);
+      const needsConsent = !official && !updating;
       const lines = source.split('\n').length;
-      const agree = h('input', { type: 'checkbox', class: 'pi-check', id: 'pi-install-agree', onchange: () => { go.disabled = !agree.checked; } }) as HTMLInputElement;
-      const go = h('button', { class: 'pi-btn pi-btn-danger', disabled: true, onclick: async () => {
-            review.replaceChildren();
-            try { const d = await this.install(source, origin); status.textContent = `Instalado: ${d.name}`; paste.value = ''; url.value = ''; }
-            catch (e) { status.textContent = `No se pudo instalar: ${e instanceof Error ? e.message : e}`; }
-          } }, 'Instalar y ejecutar') as HTMLButtonElement;
-      review.replaceChildren(
-        h('div', { class: 'pi-mod-meta' }, `${origin} · ${(source.length / 1024).toFixed(1)} KB · ${lines} líneas`),
+      const preview = source.split('\n').slice(0, 8).join('\n');
+      const go = h('button', { class: 'pi-btn' + (needsConsent ? ' pi-btn-danger' : ''), type: 'button', disabled: needsConsent }, updating ? 'Actualizar' : needsConsent ? 'Instalar y ejecutar' : 'Instalar') as HTMLButtonElement;
+      const agree = needsConsent ? h('input', { type: 'checkbox', class: 'pi-check', id: 'pi-install-agree', onchange: () => { go.disabled = !agree!.checked; } }) as HTMLInputElement : null;
+      go.addEventListener('click', async () => {
+        go.disabled = true; go.textContent = updating ? 'Actualizando…' : 'Instalando…';
+        try {
+          const def = await this.install(source, origin, meta);
+          this.#toast(`${def.name} ${updating ? 'actualizado' : 'instalado y activado'}`);
+          reset();
+          onDone(def.id);
+        } catch (e) {
+          const msg = `No se pudo instalar: ${e instanceof Error ? e.message : e}`;
+          err.textContent = msg; this.#toast(msg); reveal(root);
+          go.disabled = needsConsent && !agree?.checked; go.textContent = updating ? 'Actualizar' : needsConsent ? 'Instalar y ejecutar' : 'Instalar';
+        }
+      });
+      const title = info.name ?? info.id ?? 'Módulo sin nombre reconocible';
+      const ver = existing?.version && info.version && existing.version !== info.version ? `v${existing.version} → v${info.version}` : info.version ? `v${info.version}` : '';
+      const nodes: Array<HTMLElement | null> = [
+        h('div', { class: 'pi-rev-head' },
+          h('b', { class: 'pi-rev-name' }, title),
+          h('span', { class: 'pi-mod-meta' }, [info.id && `id: ${info.id}`, ver, updating && 'ya instalado'].filter(Boolean).join(' · '))),
+        h('div', { class: 'pi-mod-meta' }, `${official ? 'Fuente oficial: ' + new URL(origin).host : origin} · ${(source.length / 1024).toFixed(1)} KB · ${lines} líneas`),
         h('pre', { class: 'pi-install-code' }, preview + (lines > 8 ? '\n…' : '')),
-        h('label', { class: 'pi-install-agree', for: 'pi-install-agree' }, agree, 'He leído el código o confío en quien lo hizo, y entiendo que puede usar mi cuenta.'),
-        h('div', { class: 'pi-row' }, go,
-          h('button', { class: 'pi-btn pi-btn-ghost', onclick: () => { review.replaceChildren(); } }, 'Cancelar')),
-      );
+        needsConsent
+          ? h('div', { class: 'pi-install-warn', role: 'note' },
+            h('b', null, 'Cuidado: el código de un módulo es peligroso si no sabes de dónde viene.'),
+            h('span', null, 'Se ejecuta dentro del juego con tu sesión abierta: puede leer tus mensajes privados, hablar, comerciar o gastar créditos en tu nombre y mandar tus datos a otra web. Nadie revisa estos módulos. Si alguien te pide que pegues código aquí, no lo hagas.'))
+          : h('div', { class: 'pi-install-note' }, official ? 'Fuente oficial de Habbui. Aun así, el módulo se ejecuta dentro del juego con tu sesión.' : 'Mismo origen que la versión instalada. Se ejecuta dentro del juego con tu sesión.'),
+        agree ? h('label', { class: 'pi-install-agree', for: 'pi-install-agree' }, agree, 'He leído el código o confío en quien lo hizo, y entiendo que puede usar mi cuenta.') : null,
+        h('div', { class: 'pi-row' }, go, h('button', { class: 'pi-btn pi-btn-ghost', type: 'button', onclick: reset }, 'Cancelar')),
+      ];
+      reviewBox.replaceChildren(...nodes.filter((n): n is HTMLElement => !!n));
+      root.classList.add('reviewing');
+      form.replaceChildren();
+      reveal(root);
     };
 
     file.addEventListener('change', async () => {
       const f = file.files?.[0];
-      if (f) ask(await f.text(), `archivo ${f.name}`);
       file.value = '';
+      if (f) review(await f.text(), `archivo ${f.name}`, { kind: 'file' });
     });
 
-    return h('details', { class: 'pi-install' },
-      h('summary', null, 'Instalar módulo'),
-      h('div', { class: 'pi-install-body' },
-        h('div', { class: 'pi-install-warn', role: 'note' },
-          h('b', null, 'Cuidado: el código de un módulo es peligroso si no sabes de dónde viene.'),
-          h('span', null, 'Se ejecuta dentro del juego con tu sesión abierta: puede leer tus mensajes privados, hablar, comerciar o gastar créditos en tu nombre y mandar tus datos a otra web. Nadie revisa estos módulos. Si alguien te pide que pegues código aquí, no lo hagas.')),
-        h('div', { class: 'pi-row' },
-          h('button', { class: 'pi-btn', onclick: () => file.click() }, 'Desde archivo .js'),
-          file),
-        paste,
-        h('button', { class: 'pi-btn pi-btn-ghost', onclick: () => { if (paste.value.trim()) ask(paste.value, 'código pegado'); } }, 'Revisar código pegado'),
-        h('div', { class: 'pi-row' }, url,
-          h('button', { class: 'pi-btn pi-btn-ghost', onclick: async () => {
-            const u = url.value.trim();
-            if (!/^https:\/\//.test(u)) { status.textContent = 'La URL tiene que empezar por https://'; return; }
-            status.textContent = 'Descargando…';
-            try {
-              const r = await fetch(u, { cache: 'no-store' });
-              if (!r.ok) throw new Error(`HTTP ${r.status}`);
-              ask(await r.text(), u);
-            } catch (e) { status.textContent = `No se pudo descargar: ${e instanceof Error ? e.message : e}`; }
-          } }, 'Revisar')),
-        review,
-        status));
+    drawChoices();
+    return { el: root, review, fail, reviewEl: reviewBox };
   }
 }
 
@@ -523,13 +953,31 @@ const MENU_CSS = `
 .pi-menu-head b { flex: 1; font-size: 14px; letter-spacing: -.01em; }
 .pi-menu-logo svg { width: 18px; height: 18px; display: block; }
 .pi-menu-kbd { font: 11px var(--hb-mono); color: var(--hb-faint); border: 1px solid var(--hb-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
-.pi-menu-list { overflow: auto; padding: 6px; display: grid; gap: 2px; align-content: start; flex: 1 1 auto; min-height: 64px; }
-.pi-menu > :not(.pi-menu-list) { flex: none; }
-.pi-install[open] { max-height: 55%; overflow: auto; }
+/* Un solo scroll: la cabecera queda fija y todo lo demás (lista, ajustes, instalar, catálogo) se desplaza junto. */
+.pi-menu-head { flex: none; }
+.pi-menu-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scroll-padding: 8px; }
+.pi-menu-list { padding: 6px; display: grid; gap: 2px; align-content: start; }
+.pi-menu.pi-drop { border-color: var(--hb-accent); box-shadow: 0 16px 48px rgba(0,0,0,.55), 0 0 0 2px rgba(148,170,255,.45); }
+.pi-drop-hint { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; text-align: center; padding: 20px; font-weight: 600;
+  background: rgba(32,38,70,.88); border: 2px dashed var(--hb-accent); border-radius: 14px; pointer-events: none;
+  opacity: 0; visibility: hidden; transition: opacity .14s var(--hb-ease-out), visibility 0s linear .14s; }
+.pi-menu.pi-drop .pi-drop-hint { opacity: 1; visibility: visible; transition: opacity .14s var(--hb-ease-out), visibility 0s; }
 
 .pi-mod { display: flex; gap: 12px; align-items: flex-start; padding: 9px 10px; border-radius: 9px;
   transition: background .14s var(--hb-ease-out), opacity .22s var(--hb-ease-out), transform .26s var(--hb-ease-out); }
+.pi-mod { flex-wrap: wrap; }
 .pi-mod:hover { background: rgba(255,255,255,.045); }
+.pi-mod.pi-flash { animation: pi-flash 1.5s var(--hb-ease-out); }
+@keyframes pi-flash { from { background: rgba(148,170,255,.34); } to { background: rgba(148,170,255,0); } }
+.pi-mod-sub { flex: 1 0 100%; display: flex; gap: 6px; flex-wrap: wrap; }
+.pi-pill { all: unset; cursor: pointer; font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px; color: #0f1320; background: var(--hb-accent);
+  transition: filter .14s var(--hb-ease-out), transform .14s var(--hb-ease-out); }
+.pi-pill:hover { filter: brightness(1.12); }
+.pi-pill:active { transform: scale(.96); }
+.pi-pill:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: 2px; }
+.pi-pill[disabled] { opacity: .5; cursor: progress; }
+.pi-pill-ghost { color: var(--hb-muted); background: transparent; border: 1px solid var(--hb-line); font-weight: 500; }
+.pi-pill-live { color: #bdf7cf; background: rgba(70,200,120,.16); border: 1px solid rgba(70,200,120,.4); font-weight: 500; }
 /* Escalonado muy corto al abrir el menú. */
 .pi-frame:not(.pi-menu-open) .pi-mod { opacity: 0; transform: translateX(-6px); transition-duration: 0s; }
 .pi-frame.pi-menu-open .pi-mod { transition-delay: calc(var(--i, 0) * 28ms + 40ms); }
@@ -558,15 +1006,29 @@ const MENU_CSS = `
 
 .pi-menu-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--hb-line-soft); }
 .pi-menu-row label { flex: 1; color: var(--hb-muted); cursor: pointer; }
-.pi-install { border-top: 1px solid var(--hb-line-soft); }
-.pi-install summary { cursor: pointer; padding: 11px 14px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
-.pi-install summary::-webkit-details-marker { display: none; }
-.pi-install summary::before { content: ""; width: 6px; height: 6px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor;
-  transform: rotate(-45deg); transition: transform .2s var(--hb-ease-out); opacity: .7; }
-.pi-install[open] summary::before { transform: rotate(45deg); }
-.pi-install summary:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: -2px; border-radius: 8px; }
-.pi-install-body { display: grid; gap: 8px; padding: 0 14px 14px; animation: pi-panel-in .22s var(--hb-ease-out); }
-.pi-install-body .pi-input { width: 100%; font: 12px var(--hb-mono); }
+.pi-install, .pi-cat { border-top: 1px solid var(--hb-line-soft); display: grid; gap: 8px; padding: 12px 14px 14px; }
+.pi-sec-title { font-weight: 600; }
+.pi-install-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pi-install-choices .pi-btn { padding-inline: 4px; white-space: nowrap; }
+.pi-install-choices .pi-btn[aria-pressed="true"] { background: rgba(92,112,230,.28); border-color: rgba(148,170,255,.5); }
+.pi-install.reviewing .pi-install-choices, .pi-install.reviewing .pi-install-form, .pi-install.reviewing > .pi-sec-title { display: none; }
+.pi-install-form { display: grid; gap: 8px; animation: pi-panel-in .2s var(--hb-ease-out); }
+.pi-install-form:empty { display: none; }
+.pi-install .pi-input { width: 100%; box-sizing: border-box; font: 12px var(--hb-mono); }
+.pi-install-err { font-size: 12px; color: var(--hb-danger); line-height: 1.4; }
+.pi-install-err:empty { display: none; }
+.pi-install-note { font-size: 12px; color: var(--hb-muted); line-height: 1.4; padding: 7px 10px; border-radius: 9px; background: rgba(148,170,255,.08); border: 1px solid rgba(148,170,255,.25); }
+.pi-rev-head { display: grid; gap: 1px; }
+.pi-rev-name { font-size: 14px; }
+.pi-cat-list { display: grid; gap: 2px; }
+.pi-cat-row { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; }
+.pi-cat-row .pi-btn { flex: none; }
+.pi-cat-err { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; color: var(--hb-muted); }
+.pi-cat .pi-empty { padding: 4px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .pi-mod.pi-flash { animation: none; background: rgba(148,170,255,.2); }
+  .pi-install-form, .pi-install-review { animation: none; }
+}
 .pi-install-warn { display: grid; gap: 4px; font-size: 12px; line-height: 1.45; color: var(--hb-text); padding: 9px 11px; border-radius: 9px;
   background: rgba(255,138,138,.09); border: 1px solid rgba(255,138,138,.32); }
 .pi-install-warn b { color: var(--hb-danger); font-weight: 600; }
@@ -586,12 +1048,10 @@ const MENU_CSS = `
 .pi-chip:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: 1px; }
 .pi-menu-count { margin-left: auto; font-size: 11px; color: var(--hb-faint); font-variant-numeric: tabular-nums; }
 .pi-menu-tools.few .pi-menu-count { margin-left: 0; }
-.pi-install-code { margin: 0; max-height: 140px; overflow: auto; font: 11px/1.5 var(--hb-mono); background: rgba(0,0,0,.35); color: var(--hb-text);
+.pi-install-code { margin: 0; overflow: hidden; max-height: 84px; font: 11px/1.5 var(--hb-mono); background: rgba(0,0,0,.35); color: var(--hb-text);
   padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--hb-line-soft); }
 .pi-install-review { display: grid; gap: 8px; animation: pi-panel-in .2s var(--hb-ease-out); }
 .pi-install-review:empty { display: none; }
-.pi-install-status { font-size: 12px; color: var(--hb-muted); }
-.pi-install-status:empty { display: none; }
 `;
 
 const G = globalThis as any;

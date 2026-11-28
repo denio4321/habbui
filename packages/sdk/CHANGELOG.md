@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Studio menu: fixed header and a single scroll area, so the install review and its buttons are never clipped.
+- Install flow: three entry buttons (file, URL, paste), drag-and-drop of a `.js` file onto the menu, a review that
+  replaces the form in place (name, id and version read with a regex, never evaluated before consent), toasts for
+  success and errors, and a highlight on the new row. Updating a module from the same origin, or installing from the
+  official catalog, needs no checkbox.
+- Updates: installed records now carry `kind` (`url` | `file` | `paste` | `catalog`), `url` and `hash` (old records still
+  load). `checkUpdates()` / `applyUpdate()` / `hasUpdate()` compare the source of URL installs (`cache: 'no-store'`,
+  at most every 10 minutes); the row shows an "Actualizar" pill.
+- File watching: `watchFile()` / `resumeWatch()` / `unwatchFile()` keep a `FileSystemFileHandle` in IndexedDB and
+  hot-reload the module when the file is saved.
+- Official catalog: `catalog()` loads `https://habbui.deniolabs.dev/modules/index.json` (option `catalogUrl`).
+- `install(source, origin, meta?)` takes an optional third argument; new `mountMenu()` renders the menu without the
+  game (used by `playground/menu`).
+
 ## 0.1.1
 
 - `HEntityUpdate` reads the integer the HTML5 client sends between the orientation and the status (checked against a

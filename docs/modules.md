@@ -82,6 +82,13 @@ file, by pasting the code, or from an `https://` URL. Before running it, Studio 
 and its first lines, and asks for confirmation: the code runs inside the game with access to the account. Installed
 modules are saved and loaded automatically; each one has its own switch and a **Remove** ("Quitar") button.
 
+Faster ways in: drop a `.js` file anywhere on the menu to go straight to the review, or pick one of the three buttons
+(file, URL, paste). Updating an installed module from the same origin needs one click and no checkbox. Modules installed
+from a URL are checked for changes when the menu opens (at most every 10 minutes) and get an **Actualizar** pill. For a
+module installed from a file, **Vigilar archivo** (Chromium, File System Access API) reloads it every time you save the
+file: the developer loop. After reloading the page, press **Reanudar vigilancia** to grant access again. The
+**Módulos oficiales** list at the bottom installs from the official catalog with a single button.
+
 `module.exports = { id, name, setup }` also works.
 
 ## Module panels
