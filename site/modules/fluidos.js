@@ -796,39 +796,6 @@ const Pure = (function () {
     return false;
   }
 
-  /** Pertenencia con histéresis: entra al momento y solo sale tras `keep` comprobaciones seguidas sin hacer falta. */
-  class Membership {
-    constructor(keep = 6) { this.keep = keep; this.miss = new Map(); }
-    update(want) {
-      for (const id of want) this.miss.set(id, 0);
-      for (const [id, m] of [...this.miss]) if (!want.has(id)) { if (m + 1 >= this.keep) this.miss.delete(id); else this.miss.set(id, m + 1); }
-    }
-    has(id) { return this.miss.has(id); }
-    clear() { this.miss.clear(); }
-  }
-
-  /**
-   * Oculta el original de una pieza mientras su copia está dibujada (así un píxel no se pinta dos veces, ni siquiera si es
-   * semitransparente). Se esconde con alpha = 0 (la caja, el orden y la lectura de bounds no cambian) y se guarda el alpha del
-   * cliente para devolverlo en cuanto la copia se quita, el módulo se apaga o cambia la sala.
-   */
-  class Hider {
-    constructor() { this.m = new Map(); }
-    has(p) { return this.m.has(p); }
-    hide(p) {
-      if (this.m.has(p)) return;
-      const a = p.alpha, eff = p.groupAlpha ?? p.worldAlpha ?? a;
-      this.m.set(p, { alpha: a, pf: a > 0 ? eff / a : 1 });
-      p.alpha = 0;
-    }
-    /** El cliente puede reescribir el alpha (desvanecer, fantasma): se recoge su valor y se vuelve a ocultar. */
-    refresh(p) { const r = this.m.get(p); if (r && p.alpha !== 0) { r.alpha = p.alpha; p.alpha = 0; } }
-    effective(p) { const r = this.m.get(p); return r ? r.alpha * r.pf : (p.groupAlpha ?? p.worldAlpha ?? p.alpha); }
-    show(p) { const r = this.m.get(p); if (!r) return; this.m.delete(p); try { p.alpha = r.alpha; } catch { /* destruido */ } }
-    restoreAll() { for (const [p, r] of [...this.m]) { try { p.alpha = r.alpha; } catch { /* destruido */ } } this.m.clear(); }
-    get size() { return this.m.size; }
-  }
-
   /**
    * Ajuste EXACTO con los sprites de suelo del cliente: cada `plane.floor@N` es el rombo de UNA baldosa (caja de 64×32 a zoom 1).
    * `boxes` = cajas globales { x, y, width, height }. La escala sale del ancho mediano; el origen, de buscar la traslación en la que
@@ -893,6 +860,27 @@ const Pure = (function () {
   }
   /** Margen de seguridad (px): una banda de agua solo se pinta delante de un objeto si su clave lo supera en más de esto. */
   const ORDER_MARGIN = 4;
+
+  /** Claves de orden (únicas y estables) de una banda de agua y de un borrador de objeto: nunca empatan entre fotogramas. */
+  const bandZ = (key, b) => key - ORDER_MARGIN + b * 1e-3;
+  const eraserZ = (key, rank) => key + 0.01 + rank * 1e-5;
+  /**
+   * Borradores de ESTE fotograma. `items` = piezas de sala [{ id, tag, bounds, ... }] leídas ahora mismo; se agrupan por `id` sin
+   * guardar nada entre fotogramas (el cliente recicla sus objetos de Pixi, así que la identidad de un sprite no significa nada).
+   * Entran los objetos que se solapan con agua real, no son de pared y no tienen el agua claramente delante. Cada pieza conserva el
+   * orden de escena y todas comparten la clave del objeto. Devuelve [{ id, key, items }]; no modifica nada.
+   */
+  function eraserObjects(items, bandInfos, geo, maxPieces = 240) {
+    const out = [];
+    let n = 0;
+    for (const g of groupByObject(items)) {
+      if (n + g.items.length > maxPieces) continue;
+      if (wantsObject(g, bandInfos, geo)) { out.push({ id: g.id, key: g.key, items: g.items }); n += g.items.length; }
+    }
+    return out;
+  }
+  /** Orden de dibujo de una lista [{ z, … }]: por z ascendente y estable. */
+  const drawOrder = (list) => list.map((v, i) => [v, i]).sort((a, b) => a[0].z - b[0].z || a[1] - b[1]).map((p) => p[0]);
 
   // Bandas de profundidad: fijas por sala. u = (x + y) + c - 2·suelo, en "diagonales"; cada banda mide BAND_U diagonales.
   const BAND_U = 0.5;
@@ -988,7 +976,7 @@ const Pure = (function () {
   }
 
   return {
-    fitFloorTiles, pickCalibration, ORDER_MARGIN, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, Membership, Hider, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
     groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
@@ -1000,7 +988,7 @@ const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.3',
+  version: '2.0.4',
   author: 'Habbui',
 
   setup(ctx) {
@@ -1109,7 +1097,6 @@ const FLUIDOS_DEF = {
       applyViscosity();
       const N = wt.max;
       sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); spdA = new Float32Array(N); airA = new Float32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
-      if (typeof dropClones === 'function') dropClones();
       disposeBands();
       bandA.fill(-1);
       avatars.clear();
@@ -1188,6 +1175,7 @@ const FLUIDOS_DEF = {
 
     // ---------------------------------------------------------------- Pixi
     let root = null, gridG = null, hoverG = null, fxG = null, gClassWarn = 0, lastClassTry = 0;
+    let waterScene = null, outSprite = null, rt = null, rtMode = false;
     let Sprite = null, Texture = null, tmpMat = null;
     function ensureGraphics(layer) {
       if (!root || root.destroyed) {
@@ -1207,6 +1195,18 @@ const FLUIDOS_DEF = {
         gridG = new cl.graphics(); hoverG = new cl.graphics(); fxG = new cl.graphics();
         for (const g of [root, gridG, hoverG, fxG]) { g.eventMode = 'none'; g.interactiveChildren = false; g.label = 'habbui:fluidos'; }
         tmpMat = new (layer.worldTransform.constructor)();
+        // Escena de agua aparte (no está en el escenario) que se renderiza a una textura con los borradores de los muebles.
+        waterScene = new cl.container(); waterScene.sortableChildren = true; waterScene.eventMode = 'none'; waterScene.label = 'habbui:fluidos-agua';
+        try {
+          const rend = target.renderer;
+          if (typeof rend.generateTexture !== 'function' || typeof rend.render !== 'function') throw new Error('el renderer no tiene generateTexture/render');
+          const probe2 = new cl.graphics(); probe2.rect(0, 0, 4, 4).fill(0xffffff);
+          rt = rend.generateTexture(probe2); probe2.destroy();
+          if (!rt?.source || typeof rt.source.resize !== 'function') throw new Error('textura de render sin source.resize');
+          try { rt.source.scaleMode = 'nearest'; } catch { /* sin modo de escala */ }
+          outSprite = new Sprite(rt); outSprite.eventMode = 'none'; outSprite.visible = false; root.addChild(outSprite);
+          rtMode = true; rtW = rtH = 0;
+        } catch (err) { rtMode = false; ctx.log('sin render a textura: el agua se pinta sin oclusión por borrado', err); }
         terrainDirty = true;
       }
       if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(fxG, 1); }
@@ -1399,7 +1399,7 @@ const FLUIDOS_DEF = {
       const old = b.tex;
       b.tex = Texture.from(b.cv);
       try { b.tex.source.scaleMode = 'nearest'; } catch { /* sin modo de escala */ }
-      if (!b.sprite) { b.sprite = new Sprite(b.tex); b.sprite.eventMode = 'none'; root.addChild(b.sprite); }
+      if (!b.sprite) { b.sprite = new Sprite(b.tex); b.sprite.eventMode = 'none'; (rtMode ? waterScene : root).addChild(b.sprite); }
       else b.sprite.texture = b.tex;
       if (old) old.destroy(true);                // textura propia (lienzo nuestro): se destruye con su fuente
     }
@@ -1529,44 +1529,23 @@ const FLUIDOS_DEF = {
         bd.c2.putImageData(bd.img, 0, 0);               // el lienzo se rellena entero antes de subirlo: nunca se sube uno a medias
         bd.tex.source.update();
         bd.sprite.visible = true;
-        bd.sprite.zIndex = key - P.ORDER_MARGIN + b * 1e-3;   // clave única y estable; el objeto gana los empates (margen de seguridad)
+        bd.sprite.zIndex = P.bandZ(key, b);              // clave única y estable; el objeto gana los empates (margen de seguridad)
       }
       bandCount = used;
       rendered = true;
     }
 
-    // ---------------------------------------------------------------- copias de muebles y avatares que tapan el agua (por OBJETO)
-    // Solo se copian los objetos cuyo hueco en pantalla coincide con líquido real que se pinta antes que ellos. La pertenencia
-    // tiene histéresis (entra al momento, sale tras 6 comprobaciones seguidas sin hacer falta) y, mientras hay copia, el original
-    // se oculta (alpha 0, guardado y restaurado por `hider`): nunca se pinta un píxel dos veces.
-    const clones = new Map();         // pixi original -> Sprite copia
-    const clonePool = [];
-    const member = new P.Membership(6);
-    const hider = new P.Hider();
-    let occ = [];                     // grupos { id, items:[{ pixi }] } en orden de escena
-    let lastOcc = -1e9, tmpWorld = null, tmpLayerM = null, cloneErr = 0;
+    // ---------------------------------------------------------------- oclusión por borrado (nunca se tocan los sprites del cliente)
+    // El agua se dibuja en una escena aparte (`waterScene`, fuera del escenario) que se renderiza a una textura. Entre las bandas
+    // de agua, por orden de profundidad, van "borradores": un Sprite por cada pieza de los objetos de sala que tapan el agua, con la
+    // textura, la transformación y el alpha que tiene el original en ESTE fotograma y blendMode 'erase'. Lo que va delante de un
+    // mueble se dibuja después del borrador y lo cubre; lo que va detrás queda borrado donde el mueble es opaco. Los originales no
+    // se ocultan, no se mueven y no se copian a pantalla: no hay nada que pueda saltar, ni dibujarse dos veces.
+    const eraserPool = [];             // por posición (no por identidad: el cliente recicla sus objetos)
+    let erasersUsed = 0, tmpWorld = null, sceneErr = 0, rtW = 0, rtH = 0;
     const MAT = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
-    function pickOccluders(now) {
-      lastOcc = now;
-      const items = [];
-      for (const sp of room.sprites()) {
-        const p = sp.pixi;
-        if (!p || p.destroyed || p.visible === false || !p.texture || !p.anchor) continue;
-        items.push({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: p });
-      }
-      const groups = P.groupByObject(items), want = new Set();
-      let count = 0;
-      for (const g of groups) {
-        // los que ya tienen copia usan sus piezas actuales aunque su caja se haya movido un poco
-        if (count + g.items.length > MAX_CLONES) continue;
-        if (P.wantsObject(g, bandInfos, geo)) { want.add(g.id); count += g.items.length; }
-      }
-      member.update(want);
-      occ = groups.filter((g) => member.has(g.id));
-    }
-
-    /** Transformación global al día (la de este fotograma), no la del anterior: la copia no va retrasada. */
+    /** Transformación global al día (la de este fotograma), no la del anterior. Solo lee. */
     function glob(p, out) {
       if (typeof p.getGlobalTransform === 'function') {
         try { const m = p.getGlobalTransform(out, false); if (m && Number.isFinite(m.a)) return m; } catch { /* usa worldTransform */ }
@@ -1574,63 +1553,81 @@ const FLUIDOS_DEF = {
       return p.worldTransform;
     }
 
-    function setClone(c, m) {
+    function setEraser(c, m) {
       if (typeof c.setFromMatrix === 'function') { tmpMat.a = m.a; tmpMat.b = m.b; tmpMat.c = m.c; tmpMat.d = m.d; tmpMat.tx = m.tx; tmpMat.ty = m.ty; c.setFromMatrix(tmpMat); return; }
       const sx = Math.hypot(m.a, m.b) || 1e-6, det = m.a * m.d - m.b * m.c;
       c.position.set(m.tx, m.ty); c.rotation = Math.atan2(m.b, m.a); c.scale.set(sx, det / sx);
     }
 
-    function syncClones(layer) {
-      if (!tmpWorld) { tmpWorld = new (layer.worldTransform.constructor)(); tmpLayerM = new (layer.worldTransform.constructor)(); }
-      const used = new Set();
-      const inv = P.invMat(glob(layer, tmpLayerM));
-      let rank = 0;
-      for (const g of occ) {
-        // UNA clave por objeto: el borde inferior más bajo de todas sus piezas; las piezas conservan su orden relativo.
-        let key = -Infinity;
-        for (const it of g.items) {
-          const p = it.pixi;
-          if (p.destroyed || !p.parent) continue;
-          const bb = p.getBounds(); if (bb.y + bb.height > key) key = bb.y + bb.height;
-        }
-        if (key === -Infinity) continue;
-        for (const it of g.items) {
-          const p = it.pixi;
-          if (p.destroyed || !p.parent || p.visible === false) continue;
-          if (!hider.has(p)) { if ((p.groupAlpha ?? p.worldAlpha ?? p.alpha) <= 0) continue; hider.hide(p); } else hider.refresh(p);
-          let c = clones.get(p);
-          if (!c) {
-            c = clonePool.pop();
-            if (!c) { c = new Sprite(p.texture); c.eventMode = 'none'; }
-            clones.set(p, c);
-            root.addChild(c);
-          }
-          used.add(p);
-          if (c.texture !== p.texture) c.texture = p.texture;       // animados: la textura de ESTE fotograma
+    /** Reconstruye los borradores desde cero con lo que dice el cliente ahora mismo. */
+    function buildErasers() {
+      if (!tmpWorld) tmpWorld = new (tmpMat.constructor)();
+      const items = [];
+      for (const sp of room.sprites()) {
+        const p = sp.pixi;
+        if (!p || p.destroyed || p.visible === false || !p.texture || !p.anchor) continue;
+        items.push({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: p });
+      }
+      let n = 0, rank = 0;
+      for (const o of P.eraserObjects(items, bandInfos, geo, MAX_CLONES)) {
+        for (const it of o.items) {
+          const p = it.pixi, wa = p.groupAlpha ?? p.worldAlpha ?? p.alpha;
+          if (!(wa > 0)) continue;
+          let c = eraserPool[n];
+          if (!c) { c = new Sprite(p.texture); c.eventMode = 'none'; c.blendMode = 'erase'; eraserPool[n] = c; waterScene.addChild(c); }
+          n++;
+          if (c.texture !== p.texture) c.texture = p.texture;
           c.anchor.set(p.anchor.x, p.anchor.y);
-          c.tint = p.tint; c.alpha = hider.effective(p); c.blendMode = p.blendMode;
-          P.mulMat(inv, glob(p, tmpWorld), MAT);
-          setClone(c, MAT);
-          c.zIndex = key + 0.01 + (rank++) * 1e-5;                  // clave única y estable: bandas y copias nunca empatan
+          c.alpha = wa;
+          setEraser(c, glob(p, tmpWorld));
+          c.zIndex = P.eraserZ(o.key, rank++);
           c.visible = true;
         }
       }
-      for (const [p, c] of clones) if (!used.has(p)) { clones.delete(p); root.removeChild(c); clonePool.push(c); hider.show(p); }
+      for (let i = n; i < eraserPool.length; i++) eraserPool[i].visible = false;
+      erasersUsed = n;
     }
-    /** Quita todas las copias y devuelve cada original tal como lo dejó el cliente. */
-    function dropClones() {
-      for (const [p, c] of clones) { c.parent?.removeChild(c); clonePool.push(c); hider.show(p); }
-      clones.clear(); occ = []; member.clear(); hider.restoreAll();
+
+    /** Renderiza la escena de agua (bandas + borradores) a la textura y la coloca en la capa de la sala. */
+    function renderScene(p0, ls) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const b of bandInfos) { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height); }
+      const w = Math.min(4096, Math.ceil(x1 - x0)), hh = Math.min(4096, Math.ceil(y1 - y0));
+      if (!(w > 0 && hh > 0)) { outSprite.visible = false; return; }
+      // source.resize() no cambia el marco de la textura (se quedaba en 4×4 y el agua salía diminuta en una esquina):
+      // se crea una textura nueva del tamaño necesario, con margen para no recrearla en cada fotograma.
+      if (w > rtW || hh > rtH) {
+        const W = Math.min(4096, Math.ceil(Math.max(w, rtW) / 64) * 64 + 64), H = Math.min(4096, Math.ceil(Math.max(hh, rtH) / 64) * 64 + 64);
+        const g = new (target.classes(true).graphics)(); g.rect(0, 0, W, H).fill({ color: 0, alpha: 0 });
+        const nt = target.renderer.generateTexture(g); g.destroy();
+        try { nt.source.scaleMode = 'nearest'; } catch { /* sin modo de escala */ }
+        const old = rt; rt = nt; outSprite.texture = rt; old?.destroy(true);
+        rtW = W; rtH = H;
+      }
+      waterScene.position.set(-x0, -y0);
+      for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.position.set(b.bx, b.by); b.sprite.scale.set(1); }
+      buildErasers();
+      target.renderer.render({ container: waterScene, target: rt, clear: true });
+      outSprite.visible = true;
+      outSprite.scale.set(ls);
+      outSprite.position.set(Math.round(p0.x + x0 * ls), Math.round(p0.y + y0 * ls));
+    }
+    /** Sin render a textura (API no disponible o error): las bandas se pintan directamente en la capa, sin oclusión. */
+    function fallbackDirect() {
+      rtMode = false;
+      for (const b of bands) if (b.sprite) { b.sprite.parent?.removeChild(b.sprite); root.addChild(b.sprite); }
+      for (const c of eraserPool) c.visible = false;
+      if (outSprite) outSprite.visible = false;
     }
 
     ctx.onCleanup(() => {
-      hider.restoreAll();                                          // primero los originales: pase lo que pase después
-      for (const [, c] of clones) { c.parent?.removeChild(c); c.destroy(); }      // destroy() sin opciones: la textura del cliente no se toca
-      for (const c of clonePool) c.destroy();
-      clones.clear(); clonePool.length = 0;
+      // Solo se destruye lo nuestro: no se ha escrito nada en ningún sprite del cliente, así que no hay nada que restaurar.
+      for (const c of eraserPool) c.destroy();
+      eraserPool.length = 0;
       disposeBands();
+      outSprite?.destroy(); rt?.destroy(true); waterScene?.destroy();
       for (const g of [root, gridG, hoverG, fxG]) { if (g && !g.destroyed) { g.parent?.removeChild(g); g.destroy(); } }
-      root = gridG = hoverG = fxG = null;
+      root = gridG = hoverG = fxG = outSprite = rt = waterScene = null;
     });
 
     // ---------------------------------------------------------------- rejilla, marcas y cursor (Graphics planos de depuración)
@@ -1739,7 +1736,7 @@ const FLUIDOS_DEF = {
       const layer = room._pixiLayer();
       if (!layer || !ensureGraphics(layer)) { status(now); return; }
       let geoChanged = calibrate(now);
-      if (!geo) { root.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); if (clones.size) dropClones(); status(now); return; }
+      if (!geo) { root.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); status(now); return; }
 
       const p0 = layer.toLocal({ x: 0, y: 0 }), p1 = layer.toLocal({ x: 1, y: 0 });
       const ls = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
@@ -1774,16 +1771,12 @@ const FLUIDOS_DEF = {
         else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; bandInfos.length = 0; }
       }
       root.visible = true;                                   // la raíz también lleva la rejilla y el cursor; las bandas vacías ya van ocultas
-      if (has) {
+      if (has && rtMode && bandInfos.length) {
+        try { renderScene(p0, ls); } catch (err) { if (!sceneErr++) ctx.log('error al renderizar el agua a textura; se pinta sin oclusión', err); fallbackDirect(); }
+      }
+      if (!rtMode) {
         for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.scale.set(ls); b.sprite.position.set(Math.round(p0.x + b.bx * ls), Math.round(p0.y + b.by * ls)); }
-        try {
-          if (now - lastOcc > 120 || geoChanged) pickOccluders(now);
-          syncClones(layer);
-        } catch (err) {                                   // pase lo que pase, los originales vuelven a como estaban
-          dropClones();
-          if (!cloneErr++) ctx.log('error en las copias de muebles; se desactivan', err);
-        }
-      } else if (clones.size || hider.size) dropClones();
+      } else if (!has || !bandInfos.length) { if (outSprite) outSprite.visible = false; }
 
       if (geoChanged || terrainDirty || gridDirty) { drawGrid(); gridDirty = false; hoverDirty = true; }
       terrainDirty = false;
@@ -1973,7 +1966,7 @@ const FLUIDOS_DEF = {
         dt = `calibración: ${baseSrc === 'tiles' ? 'baldosas exactas' : baseSrc === 'plano' ? 'caja del plano (aprox.)' : 'avatares (aprox.)'} · zoom ${geo.s.toFixed(2)}`;
         if (Number.isFinite(diag.dOx)) dt += `\ncontraste con avatares (${diag.n}, solo informativo): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
         dt += `\najuste manual ${nudge.x},${nudge.y} px`;
-        if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · copias ${clones.size}`;
+        if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · borradores ${erasersUsed}${rtMode ? '' : ' (SIN oclusión: no hay render a textura)'}`;
         dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap): ajuste con estimación'}`;
         if (notice) dt += `\n${notice}`;
       }

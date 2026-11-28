@@ -466,54 +466,49 @@ test('calibración: un mueble en la baldosa de arriba no desplaza el ajuste (err
   assert.ok(Math.abs(af.oy - good.oy) < 1e-9);
 });
 
-test('histéresis de copias: entra al momento y sale tras 6 comprobaciones; en reposo no cambia', () => {
-  const m = new P.Membership(6);
-  m.update(new Set(['a']));
-  assert.equal(m.has('a'), true);
-  for (let k = 0; k < 5; k++) { m.update(new Set()); assert.equal(m.has('a'), true, `k=${k}`); }
-  m.update(new Set());
-  assert.equal(m.has('a'), false);
-  // vuelve a hacer falta a mitad: se reinicia la cuenta
-  m.update(new Set(['b']));
-  for (let k = 0; k < 4; k++) m.update(new Set());
-  m.update(new Set(['b']));
-  for (let k = 0; k < 5; k++) { m.update(new Set()); assert.equal(m.has('b'), true); }
-  // reposo: la misma selección repetida no cambia nada
+test('borradores: ninguno sin agua, ni lejos de ella, ni si el agua va claramente delante; sin estado entre fotogramas', () => {
   const g = { ox: 500, oy: 40, s: 1, zk: 32 };
   const foot = P.project(g, 4, 4, 0);
-  const bands = [{ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key: foot.y - 6, colW: 64, cols: new Uint8Array(5).fill(1) }];
-  const objs = P.groupByObject([{ id: 'tv', tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 } }, { id: 'lejos', tag: '', bounds: { x: 0, y: 0, width: 30, height: 30 } }]);
-  const mm = new P.Membership(6);
-  const sets = [];
-  for (let k = 0; k < 40; k++) { mm.update(new Set(objs.filter((o) => P.wantsObject(o, bands, g)).map((o) => o.id))); sets.push([...mm.miss.keys()].join()); }
-  assert.ok(sets.every((s) => s === 'tv'), sets.join('|'));
+  const piece = (id, pixi) => ({ id, tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 }, pixi });
+  const band = (over) => ({ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key: foot.y - 6, colW: 64, cols: new Uint8Array(5).fill(1), ...over });
+  const wet = [band()];
+  assert.equal(P.eraserObjects([piece('tv', {})], [], g).length, 0);                                  // sin agua: ninguno
+  assert.equal(P.eraserObjects([piece('tv', {})], [band({ x: 0, y: 0, width: 100, height: 40 })], g).length, 0);
+  assert.equal(P.eraserObjects([piece('tv', {})], [band({ key: foot.y + 30 })], g).length, 0);       // agua por delante: ya lo tapa
+  assert.equal(P.eraserObjects([piece('tv', {})], wet, g).length, 1);
+  // el cliente recicla su objeto de Pixi: el mismo objeto cambia de identificador entre fotogramas y no se arrastra nada
+  const recycled = Object.freeze({ texture: 'libros', alpha: 1 });                                      // congelado: cualquier escritura lanzaría
+  const f1 = P.eraserObjects([piece('tv', recycled), { id: 'otro', tag: '', bounds: { x: 0, y: 0, width: 20, height: 20 }, pixi: {} }], wet, g);
+  const f2 = P.eraserObjects([{ id: 'panel', tag: '', bounds: piece('x').bounds, pixi: recycled }], wet, g);
+  assert.deepEqual(f1.map((o) => o.id), ['tv']);
+  assert.deepEqual(f2.map((o) => o.id), ['panel']);                                                    // lo que cuenta es el id de ESTE fotograma
+  assert.equal(f2[0].items[0].pixi, recycled);
+  // las piezas de un objeto comparten clave y conservan el orden de escena
+  const bed = P.eraserObjects([
+    { id: 'cama', tag: '', bounds: { x: foot.x - 30, y: foot.y - 20, width: 60, height: 20 }, pixi: 1 },
+    { id: 'cama', tag: '', bounds: { x: foot.x - 30, y: foot.y - 60, width: 60, height: 50 }, pixi: 2 },
+  ], wet, g)[0];
+  assert.deepEqual(bed.items.map((i) => i.pixi), [1, 2]);
+  assert.equal(bed.key, foot.y);
+  // un objeto de pared nunca borra agua de suelo
+  const w0 = P.project(g, 3, 0, 2);
+  assert.equal(P.eraserObjects([{ id: 'cuadro', tag: '', bounds: { x: w0.x - 10, y: w0.y - 20, width: 20, height: 20 }, pixi: 1 }], [band({ x: w0.x - 50, y: w0.y - 50, width: 100, height: 100, key: w0.y })], g).length, 0);
 });
 
-test('copias: ninguna sin agua, ni lejos de ella, ni si el agua va delante; el original se oculta y se restaura', () => {
-  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
-  const foot = P.project(g, 4, 4, 0);
-  const tv = P.groupByObject([{ id: 'tv', tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 } }])[0];
-  const band = (over) => ({ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key: foot.y - 6, colW: 64, cols: new Uint8Array(5).fill(1), ...over });
-  assert.equal(P.wantsObject(tv, [], g), false);                                         // sin agua: cero copias
-  assert.equal(P.wantsObject(tv, [band({ x: 0, y: 0, width: 100, height: 40 })], g), false);   // agua lejos
-  assert.equal(P.wantsObject(tv, [band({ cols: new Uint8Array(5) })], g), false);       // banda ancha pero sin líquido bajo el objeto
-  assert.equal(P.wantsObject(tv, [band({ key: foot.y + 30 })], g), false);              // agua por delante: ya lo tapa sin copia
-  assert.equal(P.wantsObject(tv, [band()], g), true);
-  // Hider: el original se oculta mientras hay copia y vuelve a su alpha en TODOS los caminos
-  const mk = (alpha) => ({ alpha, groupAlpha: alpha * 0.5 });
-  const a = mk(0.8), b = mk(1), c = mk(0.4), h = new P.Hider();
-  h.hide(a); h.hide(b); h.hide(c);
-  assert.deepEqual([a.alpha, b.alpha, c.alpha], [0, 0, 0]);
-  assert.ok(Math.abs(h.effective(a) - 0.4) < 1e-9);                                   // la copia recibe el alpha efectivo del cliente
-  a.alpha = 0.6; h.refresh(a);                                                         // el cliente lo reescribe (desvanecer): se recoge y se oculta
-  assert.equal(a.alpha, 0); assert.ok(Math.abs(h.effective(a) - 0.3) < 1e-9);
-  h.show(b);                                                                           // se quita una copia
-  assert.equal(b.alpha, 1); assert.equal(h.has(b), false);
-  h.restoreAll();                                                                      // módulo apagado, cambio de sala o error
-  assert.deepEqual([a.alpha, c.alpha], [0.6, 0.4]);
-  assert.equal(h.size, 0);
-  h.show(a); h.restoreAll();                                                           // idempotente
-  assert.equal(a.alpha, 0.6);
+test('orden de dibujo: bandas y borradores intercalados por clave, sin empates', () => {
+  const U0 = -2.1, g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const bandItems = [3, 4, 5, 6, 7].map((b) => ({ kind: 'banda', b, z: P.bandZ(P.bandKeyY(g, U0, b), b) }));
+  // un objeto cuyo borde inferior queda entre la banda 4 y la 5 (con el margen de 4 px): va después de la 4 y antes de la 5
+  const key = P.bandKeyY(g, U0, 4) + 2;
+  const objs = [0, 1, 2].map((r) => ({ kind: 'borrador', r, z: P.eraserZ(key, r) }));
+  const order = P.drawOrder([...objs.slice().reverse(), ...bandItems.slice().reverse()]);
+  assert.deepEqual(order.map((o) => (o.kind === 'banda' ? `b${o.b}` : `e${o.r}`)), ['b3', 'b4', 'e0', 'e1', 'e2', 'b5', 'b6', 'b7']);
+  assert.equal(new Set(order.map((o) => o.z)).size, order.length);                       // todas las claves son distintas
+  // el margen: una banda con clave casi igual a la del objeto queda DETRÁS (la gana el objeto)
+  const near = { kind: 'banda', z: P.bandZ(key + 3, 9) }, obj = { kind: 'borrador', z: P.eraserZ(key, 0) };
+  assert.equal(P.drawOrder([near, obj])[0], near);
+  const far = { kind: 'banda', z: P.bandZ(key + 8, 9) };
+  assert.equal(P.drawOrder([far, obj])[1], far);
 });
 
 test('bandas: fijas, con histéresis, y su clave usa la misma escala que el pie de un sprite', () => {
