@@ -77,28 +77,29 @@ const Pure = (function () {
     return CH_VOID;
   }
 
-  /** FloorHeightMap: contiene un string "xxxx\r0000\r…" (filas separadas por \r; 0-9 a-z alturas, x vacío). */
-  function detectFloorMap(b) {
+  /**
+   * FloorHeightMap: contiene un string de filas separadas por \r (o \n) con [0-9a-zA-Z]; 0-9 a-z alturas, x vacío.
+   * Se busca el string en CUALQUIER desfase del cuerpo (prefijo de longitud de 2 bytes) y puede haber más datos detrás.
+   * Devuelve también `offset`. Con `map`, exige que las dimensiones coincidan con el mapa de alturas.
+   */
+  function detectFloorMap(b, map) {
     if (!framed(b)) return null;
     const bodyLen = b.length - BODY;
     if (bodyLen < 7) return null;
     const dv = dvOf(b);
-    for (let off = 0; off <= 12; off++) {
-      if (off + 2 > bodyLen) break;
+    const ok = (c) => c === 13 || c === 10 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+    for (let off = 0; off + 2 + 5 <= bodyLen; off++) {
       const len = dv.getUint16(BODY + off), end = off + 2 + len;
-      if (len < 5 || end > bodyLen || bodyLen - end > 8) continue;
-      let s = '', ok = true;
-      for (let i = 0; i < len; i++) {
-        const c = b[BODY + off + 2 + i];
-        if (!(c === 13 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))) { ok = false; break; }
-        s += String.fromCharCode(c);
-      }
-      if (!ok) continue;
-      const rows = s.split('\r');
+      if (len < 5 || end > bodyLen || !ok(b[BODY + off + 2])) continue;
+      let s = '', good = true;
+      for (let i = 0; i < len; i++) { const c = b[BODY + off + 2 + i]; if (!ok(c)) { good = false; break; } s += String.fromCharCode(c); }
+      if (!good) continue;
+      const rows = s.split(/\r\n|\r|\n/);
       if (rows[rows.length - 1] === '') rows.pop();
       if (rows.length < 2 || rows.some((r) => r.length === 0)) continue;
       const width = rows[0].length;
       if (rows.some((r) => r.length !== width) || width > MAX_DIM || rows.length > MAX_DIM || width * rows.length < 4) continue;
+      if (map && (map.width !== width || map.height !== rows.length)) continue;
       const heights = new Float32Array(width * rows.length);
       let open = 0;
       for (let y = 0; y < rows.length; y++) for (let x = 0; x < width; x++) {
@@ -107,9 +108,49 @@ const Pure = (function () {
         if (h >= 0) open++;
       }
       if (!open) continue;
-      return { width, height: rows.length, heights };
+      return { width, height: rows.length, heights, offset: off };
     }
     return null;
+  }
+
+  /**
+   * Users (entrada de entidades): {i n} n × {i id, S nombre, S lema, S figura, i índice, i x, i y, S z, i cuerpo, i tipo, …según tipo}.
+   * Ocupa el cuerpo entero. Sirve para saber dónde están los avatares nada más entrar. Devuelve [{ index, x, y, z, name }].
+   */
+  function detectUsers(b, map) {
+    if (!framed(b) || b.length < BODY + 4 + 24) return null;
+    const dv = dvOf(b), end = b.length;
+    let p = BODY;
+    const bad = new Error('x');
+    const i32 = () => { if (p + 4 > end) throw bad; const v = dv.getInt32(p); p += 4; return v; };
+    const u8 = () => { if (p + 1 > end) throw bad; return b[p++]; };
+    const str = () => {
+      if (p + 2 > end) throw bad;
+      const l = dv.getUint16(p);
+      if (p + 2 + l > end || l > 200) throw bad;
+      let s = '';
+      for (let k = 0; k < l; k++) { const c = b[p + 2 + k]; if (c < 32 || c === 127) throw bad; s += String.fromCharCode(c); }
+      p += 2 + l;
+      return s;
+    };
+    try {
+      const n = i32();
+      if (n < 1 || n > 300) return null;
+      const out = [];
+      for (let k = 0; k < n; k++) {
+        i32(); const name = str(); str(); str();
+        const index = i32(), x = i32(), y = i32(), zs = str();
+        if (index < 0 || x < 0 || y < 0 || x >= (map ? map.width : MAX_DIM) || y >= (map ? map.height : MAX_DIM) || !/^-?\d{1,3}(\.\d{1,4})?$/.test(zs)) return null;
+        const face = i32(), type = i32();
+        if (face < 0 || face > 7) return null;
+        if (type === 1) { str(); i32(); i32(); str(); str(); i32(); u8(); i32(); }
+        else if (type === 2) { i32(); i32(); str(); i32(); for (let q = 0; q < 6; q++) u8(); i32(); str(); }
+        else if (type === 4) { str(); i32(); str(); const m = i32(); if (m < 0 || m > 200 || p + 2 * m > end) return null; p += 2 * m; }
+        else return null;
+        out.push({ index, x, y, z: parseFloat(zs), name });
+      }
+      return p === end ? out : null;
+    } catch { return null; }
   }
 
   /**
@@ -164,8 +205,19 @@ const Pure = (function () {
     return { x: (a + b) / 2, y: (b - a) / 2 };
   }
 
-  /** Baldosa bajo el punto de pantalla, la más cercana al espectador cuyo rombo (a su altura) lo contiene. */
-  function pickTile(g, W, H, heightAt, maxH, sx, sy) {
+  /** ¿Contiene el rombo (a su altura h) de la baldosa (tx, ty) el punto de pantalla? */
+  function tileContains(g, tx, ty, h, sx, sy) {
+    const c = project(g, tx + 0.5, ty + 0.5, h);
+    return Math.abs(sx - c.x) / (TW * g.s) + Math.abs(sy - c.y) / (TH * g.s) <= 1;
+  }
+
+  /**
+   * Baldosa bajo el punto de pantalla: de las que lo contienen a su altura, la más cercana al espectador (mayor x+y; a igual x+y,
+   * la de mayor x, para que el resultado sea siempre el mismo). Con `prev` (la baldosa elegida antes) hay histéresis:
+   * mientras el punto siga dentro de su rombo, se mantiene.
+   */
+  function pickTile(g, W, H, heightAt, maxH, sx, sy, prev) {
+    if (prev) { const h = heightAt(prev.x, prev.y); if (h >= 0 && tileContains(g, prev.x, prev.y, h, sx, sy)) return prev; }
     const p = unproject(g, sx, sy, 0), kz = g.zk / ZK;
     let best = null;
     const x1 = Math.floor(p.x + kz * maxH), y1 = Math.floor(p.y + kz * maxH);
@@ -177,10 +229,31 @@ const Pure = (function () {
         if (!(h >= 0)) continue;
         const lo = Math.max((tx - p.x) / kz, (ty - p.y) / kz), hi = Math.min((tx + 1 - p.x) / kz, (ty + 1 - p.y) / kz);
         if (h < lo - 1e-6 || h > hi + 1e-6) continue;
-        if (!best || tx + ty > best.x + best.y) best = { x: tx, y: ty };
+        if (!best || tx + ty > best.x + best.y || (tx + ty === best.x + best.y && tx > best.x)) best = { x: tx, y: ty };
       }
     }
     return best;
+  }
+
+  /**
+   * Suelo estimado a partir del mapa de apilado cuando no hay FloorHeightMap: el menor apilado de la baldosa y sus vecinas.
+   * Quita el efecto de un mueble suelto sobre una baldosa (que de otro modo cuenta como suelo más alto en el ajuste).
+   */
+  function estimateFloor(W, H, stack) {
+    const out = new Float32Array(W * H).fill(NaN);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const v = stack(x, y);
+      if (!(v >= 0)) continue;
+      let m = v;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const u = stack(nx, ny);
+        if (u >= 0 && u < m) m = u;
+      }
+      out[y * W + x] = m;
+    }
+    return out;
   }
 
   /** Extensión del suelo en unidades de zoom 1: izquierda, derecha y arriba (la parte baja lleva grosor y no se usa). */
@@ -682,19 +755,94 @@ const Pure = (function () {
     for (const g of out) { g.bounds = { x: g.x0, y: g.y0, width: g.x1 - g.x0, height: g.y1 - g.y0 }; g.key = g.y1; }
     return out;
   }
-  /** ¿Hay que copiar este objeto sobre el agua? Debe solaparse con ella y no ser de pared (se decide por el objeto entero). */
-  function wantsObject(g, wet, geo) {
-    if (!wet || !(wet.width > 0)) return false;
+  /**
+   * ¿Hay que copiar este objeto sobre el agua? Solo si alguna banda de agua REAL (con partículas de verdad en las columnas
+   * que ocupa el objeto) se solapa con él y está pintada antes que él (detrás o al lado); el agua que va delante ya lo tapa
+   * bien sin copia. Los objetos de pared no se copian nunca (se decide por el objeto entero).
+   * Banda: { x, y, width, height, key, colW, cols } con `cols[i]` = hay líquido en la columna i de ancho colW.
+   */
+  function wantsObject(g, bands, geo) {
+    if (!bands || !bands.length) return false;
     const b = g.bounds;
-    if (b.x >= wet.x + wet.width || b.x + b.width <= wet.x || b.y >= wet.y + wet.height || b.y + b.height <= wet.y) return false;
-    return !isWallSprite(b, geo);
+    if (isWallSprite(b, geo)) return false;
+    for (const bd of bands) {
+      if (b.x >= bd.x + bd.width || b.x + b.width <= bd.x || b.y >= bd.y + bd.height || b.y + b.height <= bd.y) continue;
+      if (bd.key > g.key + 1) continue;
+      if (bd.cols) {
+        const c0 = Math.max(0, Math.floor((b.x - bd.x) / bd.colW)), c1 = Math.min(bd.cols.length - 1, Math.floor((b.x + b.width - bd.x) / bd.colW));
+        let hit = false;
+        for (let c = c0; c <= c1; c++) if (bd.cols[c]) { hit = true; break; }
+        if (!hit) continue;
+      }
+      return true;
+    }
+    return false;
   }
+
+  /** Pertenencia con histéresis: entra al momento y solo sale tras `keep` comprobaciones seguidas sin hacer falta. */
+  class Membership {
+    constructor(keep = 6) { this.keep = keep; this.miss = new Map(); }
+    update(want) {
+      for (const id of want) this.miss.set(id, 0);
+      for (const [id, m] of [...this.miss]) if (!want.has(id)) { if (m + 1 >= this.keep) this.miss.delete(id); else this.miss.set(id, m + 1); }
+    }
+    has(id) { return this.miss.has(id); }
+    clear() { this.miss.clear(); }
+  }
+
+  /**
+   * Oculta el original de una pieza mientras su copia está dibujada (así un píxel no se pinta dos veces, ni siquiera si es
+   * semitransparente). Se esconde con alpha = 0 (la caja, el orden y la lectura de bounds no cambian) y se guarda el alpha del
+   * cliente para devolverlo en cuanto la copia se quita, el módulo se apaga o cambia la sala.
+   */
+  class Hider {
+    constructor() { this.m = new Map(); }
+    has(p) { return this.m.has(p); }
+    hide(p) {
+      if (this.m.has(p)) return;
+      const a = p.alpha, eff = p.groupAlpha ?? p.worldAlpha ?? a;
+      this.m.set(p, { alpha: a, pf: a > 0 ? eff / a : 1 });
+      p.alpha = 0;
+    }
+    /** El cliente puede reescribir el alpha (desvanecer, fantasma): se recoge su valor y se vuelve a ocultar. */
+    refresh(p) { const r = this.m.get(p); if (r && p.alpha !== 0) { r.alpha = p.alpha; p.alpha = 0; } }
+    effective(p) { const r = this.m.get(p); return r ? r.alpha * r.pf : (p.groupAlpha ?? p.worldAlpha ?? p.alpha); }
+    show(p) { const r = this.m.get(p); if (!r) return; this.m.delete(p); try { p.alpha = r.alpha; } catch { /* destruido */ } }
+    restoreAll() { for (const [p, r] of [...this.m]) { try { p.alpha = r.alpha; } catch { /* destruido */ } } this.m.clear(); }
+    get size() { return this.m.size; }
+  }
+
+  // Bandas de profundidad: fijas por sala. u = (x + y) + c - 2·suelo, en "diagonales"; cada banda mide BAND_U diagonales.
+  const BAND_U = 0.5;
+  function particleU(x, y, floor, onTop) { return (x + y) + (onTop ? 3.4 : 0.98) - 2 * floor; }
+  /** Banda de una partícula, con histéresis: conserva la anterior mientras siga cerca de ella (no salta de una a otra por ruido). */
+  function bandIndex(u, U0, BU, prev, nb) {
+    const f = (u - U0) / BU;
+    if (prev >= 0 && prev < nb && Math.abs(f - (prev + 0.5)) < 0.8) return prev;
+    const b = Math.floor(f);
+    return b < 0 ? 0 : b >= nb ? nb - 1 : b;
+  }
+  /** Y de pantalla del borde inferior de la banda b (su clave de orden, la misma escala que el borde inferior de un sprite). */
+  const bandKeyY = (g, U0, b) => g.oy + (U0 + (b + 1) * BAND_U) * TH * g.s;
+
+  // Parámetros de dibujo (en el módulo y en las pruebas).
+  const RENDER = { SPLAT_R: 0.2, T0: 0.5, THICK_K: 0.28 };
+  /** Píxeles de líquido (grosor ≥ T0 tras el desenfoque) de un conjunto de puntos de pantalla; para calibrar y probar. */
+  function liquidCoverage(points, bw, bh, rpx) {
+    const buf = new Float32Array(bw * bh);
+    for (const [x, y] of points) splat(buf, bw, bh, x, y, rpx, 1);
+    blur121(buf, bw, bh, new Float32Array(bw));
+    let c = 0;
+    for (let i = 0; i < buf.length; i++) if (buf[i] >= RENDER.T0) c++;
+    return c;
+  }
+
   /**
    * Clave de profundidad (y de pantalla) de una partícula: la de su baldosa en el suelo bajo ella; las que reposan sobre un mueble
    * se pintan después de él.
    */
   function particleKey(g, x, y, floor, onTop) {
-    return g.oy + ((x + y) + (onTop ? 3.4 : 0.98)) * TH * g.s - floor * g.zk * g.s;
+    return g.oy + particleU(x, y, floor, onTop) * TH * g.s;
   }
 
   /** Añade a un búfer de densidad un disco suave (peso (1 - d²)²) de radio r en (cx, cy), en píxeles del búfer. */
@@ -723,7 +871,7 @@ const Pure = (function () {
   }
 
   return {
-    splat, blur121, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    splat, blur121, detectUsers, tileContains, estimateFloor, Membership, Hider, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
     groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
@@ -735,7 +883,7 @@ const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.0',
+  version: '2.0.1',
   author: 'Habbui',
 
   setup(ctx) {
@@ -769,12 +917,10 @@ const FLUIDOS_DEF = {
 
     const DT = 1 / 30;                  // paso de simulación fijo
     const MAX_CLONES = 240;
-    const SPLAT_R = 0.17;               // radio de una partícula al pintarla (baldosas)
-    const T0 = 2.0;                     // grosor mínimo para que haya líquido en un píxel
-    const THICK_K = 0.3;                // grosor -> tono (más grueso, más oscuro)
     const AV_R = 0.22, AV_H = 1.6;      // cápsula de un avatar
     const POUR_RATE = 60;               // partículas por segundo y unidad de caudal al verter
     const SRC_RATE = 30;                // ídem para una fuente
+    const VERSION = '2.0.1';
 
     // ---------------------------------------------------------------- estado
     const cfg = {
@@ -783,20 +929,28 @@ const FLUIDOS_DEF = {
       visc: Number(ctx.storage.get('visc', 0.5)),
       grid: !!ctx.storage.get('rejilla', false),
       solid: !!ctx.storage.get('solidos2', true),      // los muebles son cajas sólidas (por defecto)
+      dots: false,                                     // depuración: una partícula = un punto de 2×2 px
       mode: 'verter',
       paused: false,
     };
     if (!Number.isFinite(cfg.visc)) cfg.visc = 0.5;
     const nudge = { x: Number(ctx.storage.get('nx', 0)) | 0, y: Number(ctx.storage.get('ny', 0)) | 0 };
+    let notice = '';
+    if (ctx.storage.get('ver', '') !== VERSION) {      // el ajuste manual de versiones anteriores compensaba un error que ya se corrige solo
+      if (nudge.x || nudge.y) notice = 'ajuste manual reiniciado (2.0.1)';
+      nudge.x = nudge.y = 0; ctx.storage.set('nx', 0); ctx.storage.set('ny', 0); ctx.storage.set('ver', VERSION);
+    }
 
     let map = null;                 // { width, height, raw, at }
     let floor = null;               // { width, height, heights, at }
     let wt = null;                  // Water (partículas)
     let floorH = null;              // alturas del suelo (sin furnis) por baldosa
+    let fitH = null;                // alturas para ajustar el plano del suelo (el suelo, o una estimación si no hay FloorHeightMap)
+    let bandU0 = 0, bandN = 1, bandCnt = new Int32Array(2), bandCur = new Int32Array(2);
     let sxA = null, syA = null, keyA = null, bandA = null, sortA = null, onTopA = null;
     const avatars = new Map();      // índice -> { x, y, z, since, moving, posture, fx, fy, tx, ty, t0, miss }
     const badHeaders = new Set();
-    let loggedUpd = 0;
+    let loggedUpd = 0, loggedUsers = 0;
     let terrainDirty = true;
     const idCheck = { ok: 0, bad: 0 };
 
@@ -808,6 +962,13 @@ const FLUIDOS_DEF = {
       floorH = new Float32Array(map.width * map.height);
       const useFloor = floor && floor.width === map.width && floor.height === map.height;
       for (let i = 0; i < floorH.length; i++) floorH[i] = useFloor ? floor.heights[i] : P.heightOf(map.raw[i]);
+      // Sin FloorHeightMap el mapa de apilado incluye los muebles: para el ajuste del plano se usa una estimación sin ellos.
+      fitH = useFloor ? floorH : P.estimateFloor(map.width, map.height, (x, y) => P.heightOf(map.raw[y * map.width + x]));
+      // Bandas de profundidad fijas para esta sala (u = x + y + c - 2·suelo, cada BAND_U).
+      let maxF = 0; for (let i = 0; i < floorH.length; i++) if (floorH[i] > maxF) maxF = floorH[i];
+      bandU0 = -2 * maxF - 0.1;
+      bandN = Math.ceil((map.width + map.height + 3.6 - bandU0) / P.BAND_U) + 1;
+      bandCnt = new Int32Array(bandN + 2); bandCur = new Int32Array(bandN + 2);
     }
 
     /** Terreno de las partículas: suelo de cada baldosa; con "Furnis sólidos", la altura de apilado (caja desde el suelo). */
@@ -829,8 +990,10 @@ const FLUIDOS_DEF = {
       applyGround();
       applyViscosity();
       const N = wt.max;
-      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N);
+      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
+      if (typeof dropClones === 'function') dropClones();
       disposeBands();
+      bandA.fill(-1);
       avatars.clear();
       geo = null; base = null; corr.x = corr.y = 0; corrCand = null; floorNodes = []; geoKey = '';
       terrainDirty = true;
@@ -872,18 +1035,24 @@ const FLUIDOS_DEF = {
           return;
         }
       }
-      const fm = P.detectFloorMap(b);
+      const fm = P.detectFloorMap(b, null);
       if (fm) {
         fm.at = now;
         const fresh = map && now - map.at < 5000;
-        if (!fresh) { floor = fm; ctx.log(`mapa del suelo (cabecera ${id}): ${fm.width}×${fm.height}, a la espera del mapa de alturas`); }
+        if (!fresh) { floor = fm; ctx.log(`mapa del suelo (cabecera ${id}, desfase ${fm.offset}): ${fm.width}×${fm.height}, a la espera del mapa de alturas`); }
         else if (map.width === fm.width && map.height === fm.height) {
           floor = fm; buildFloorH(); applyGround(); geoKey = '';
-          ctx.log(`mapa del suelo (cabecera ${id}): ${fm.width}×${fm.height}`);
-        } else ctx.log('mapa del suelo ignorado: no coincide con el mapa de alturas', `${fm.width}×${fm.height}`);
+          ctx.log(`mapa del suelo (cabecera ${id}, desfase ${fm.offset}): ${fm.width}×${fm.height}`);
+        } else ctx.log('mapa del suelo ignorado: no coincide con el mapa de alturas', `${fm.width}×${fm.height} frente a ${map.width}×${map.height}`);
         return;
       }
       if (map) {
+        const ents = P.detectUsers(b, map);
+        if (ents) {
+          for (const u of ents) if (!avatars.has(u.index)) avatars.set(u.index, { x: u.x, y: u.y, z: u.z, since: now, moving: false, posture: false, fx: u.x, fy: u.y, tx: u.x, ty: u.y, t0: now, miss: 0 });
+          if (loggedUsers++ < 3) ctx.log(`entidades (cabecera ${id}): ${ents.length}`);
+          return;
+        }
         const us = P.detectUserUpdate(b, map);
         if (us) {
           for (const u of us) {
@@ -985,10 +1154,10 @@ const FLUIDOS_DEF = {
     function calibrate(now) {
       if (!floorNodes.length ? now - lastScan > 500 : now - lastScan > 4000) scanFloor(now);
       const box = floorBox();
-      if (box && floorH) {
+      if (box && fitH) {
         const key = `${box.left.toFixed(1)},${box.right.toFixed(1)},${box.top.toFixed(1)}`;
         if (!(key === geoKey && base && baseSrc === 'plano')) {
-          const f = P.fitFloor(P.floorExtents(map.width, map.height, (x, y) => floorH[y * map.width + x]), box);
+          const f = P.fitFloor(P.floorExtents(map.width, map.height, (x, y) => fitH[y * map.width + x]), box);
           if (f && f.s > 0.2 && f.s < 4) { base = f; baseSrc = 'plano'; geoKey = key; }
         }
       }
@@ -999,8 +1168,8 @@ const FLUIDOS_DEF = {
           if (af) {
             const dx = af.ox - base.ox, dy = af.oy - base.oy;
             diag.dOx = dx; diag.dOy = dy;
-            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-              if (corrCand && Math.abs(dx - corrCand.x) < 1.5 && Math.abs(dy - corrCand.y) < 1.5) { corr.x = Math.round(dx); corr.y = Math.round(dy); }
+            if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+              if (corrCand && Math.abs(dx - corrCand.x) < 1.0 && Math.abs(dy - corrCand.y) < 1.0) { corr.x = Math.round(dx); corr.y = Math.round(dy); }
               corrCand = { x: dx, y: dy };
             } else { corr.x = corr.y = 0; corrCand = null; }
           }
@@ -1031,11 +1200,11 @@ const FLUIDOS_DEF = {
     // se "salpican" las partículas en un búfer de grosor (uno por tipo), se suaviza, se umbraliza y se colorea por grosor
     // (absorción) con una paleta de 7 tonos. Los Sprites de las bandas comparten raíz con las copias de los muebles.
     const bands = [];
-    const wetBox = { x: 0, y: 0, width: 0, height: 0 };
+    const bandInfos = [];                              // cajas de las bandas con líquido real (para elegir las copias)
     let denK = [new Float32Array(0), new Float32Array(0), new Float32Array(0)], denT = new Float32Array(0), denF = new Float32Array(0), blurTmp = new Float32Array(0);
     let rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0, quality = 1, stepCost = 0, bandCount = 0;
 
-    function makeBand() { return { cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, empty: true }; }
+    function makeBand() { return { box: null, prev: null, pkey: '', cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, empty: true }; }
     function ensureBand(b, w, hh) {
       if (b.cv && w <= b.cw && hh <= b.ch) return;
       const cw = Math.max(b.cw, Math.ceil(w / 32) * 32), ch = Math.max(b.ch, Math.ceil(hh / 16) * 16);
@@ -1057,7 +1226,7 @@ const FLUIDOS_DEF = {
         if (b.tex) b.tex.destroy(true);
         b.cv = b.sprite = b.tex = null; b.cw = b.ch = 0;
       }
-      bands.length = 0;
+      bands.length = 0; bandInfos.length = 0;
     }
     function ensureDen(len) {
       if (denT.length >= len) return;
@@ -1068,128 +1237,155 @@ const FLUIDOS_DEF = {
     function renderParticles(now, q, doBlur) {
       const n = wt.n, W = map.width, s = geo.s, ox = geo.ox, oy = geo.oy;
       const Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
-      const rpx = Math.max(3, Math.round(SPLAT_R * Xs * 1.4142)), rq = rpx / q;
+      const rpx = Math.max(4, Math.round(P.RENDER.SPLAT_R * Xs * 1.4142)), rq = rpx / q;
+      const { SPLAT_R: _sr, T0, THICK_K } = P.RENDER;
       const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, vx = wt.vx, vy = wt.vy, vz = wt.vz;
-      let kmin = Infinity, kmax = -Infinity;
+      const nbMax = bandN;
+      bandCnt.fill(0);
       for (let i = 0; i < n; i++) {
         const x = px[i], y = py[i], z = pz[i];
         const tile = Math.floor(y) * W + Math.floor(x);
         const fh = floorH[tile] >= 0 ? floorH[tile] : 0, tp = wt.top[tile];
         const onTop = tp > fh + 0.05 && z >= tp - 0.12;
         sxA[i] = ox + (x - y) * Xs; syA[i] = oy + (x + y) * Ys - z * Zs;
-        const key = P.particleKey(geo, x, y, fh, onTop);
-        keyA[i] = key;
-        if (key < kmin) kmin = key; if (key > kmax) kmax = key;
+        const b = P.bandIndex(P.particleU(x, y, fh, onTop), bandU0, P.BAND_U, bandA[i], nbMax);
+        bandA[i] = b; bandCnt[b + 1]++;
       }
-      const NBMAX = 90, BP = Math.max(5 * s, (kmax - kmin) / NBMAX), nb = Math.min(NBMAX, Math.floor((kmax - kmin) / BP) + 1);
-      const cnt = new Int32Array(nb + 1);
-      for (let i = 0; i < n; i++) { let b = Math.floor((keyA[i] - kmin) / BP); if (b >= nb) b = nb - 1; bandA[i] = b; cnt[b + 1]++; }
-      for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
-      const cur = cnt.slice(0, nb);
-      for (let i = 0; i < n; i++) sortA[cur[bandA[i]]++] = i;
-      let wx0 = Infinity, wy0 = Infinity, wx1 = -Infinity, wy1 = -Infinity, used = 0;
+      for (let b = 0; b < nbMax; b++) bandCnt[b + 1] += bandCnt[b];
+      for (let b = 0; b < nbMax; b++) bandCur[b] = bandCnt[b];
+      for (let i = 0; i < n; i++) sortA[bandCur[bandA[i]]++] = i;
+      bandInfos.length = 0;
+      let used = 0;
 
-      for (let b = 0; b < nb; b++) {
+      for (let b = 0; b < nbMax; b++) {
         const bd = bands[b] ?? (bands[b] = makeBand());
-        const a = cnt[b], e = cnt[b + 1];
-        if (a === e) { bd.empty = true; if (bd.sprite) bd.sprite.visible = false; continue; }
-        // caja de la banda
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, key = -Infinity;
+        const a = bandCnt[b], e = bandCnt[b + 1];
+        if (a === e) {                                  // vacía: el Sprite sigue vivo, solo se oculta
+          if (!bd.empty) { bd.empty = true; bd.box = null; bd.prev = null; if (bd.sprite) bd.sprite.visible = false; }
+          continue;
+        }
+        // Caja de la banda: ajustada a las partículas, redondeada a 32×16 px y que solo crece mientras la banda está activa
+        // (así el búfer, el patrón de tramado y el suavizado temporal no cambian de un fotograma a otro).
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (let k = a; k < e; k++) {
           const i = sortA[k], r = nbc[i] < 4 ? 2 : rpx + 1;
           if (sxA[i] - r < x0) x0 = sxA[i] - r; if (sxA[i] + r > x1) x1 = sxA[i] + r;
           if (syA[i] - r < y0) y0 = syA[i] - r; if (syA[i] + r > y1) y1 = syA[i] + r;
-          if (keyA[i] > key) key = keyA[i];
         }
-        x0 = Math.floor(x0 / q) * q; y0 = Math.floor(y0 / q) * q;
-        const w = Math.ceil((x1 - x0) / q) * q, hh = Math.ceil((y1 - y0) / q) * q, bw = w / q, bh = hh / q;
-        if (bw * bh > 2500000) { bd.empty = true; continue; }
-        bd.empty = false; bd.bx = x0; bd.by = y0; bd.key = key; used++;
-        if (x0 < wx0) wx0 = x0; if (y0 < wy0) wy0 = y0; if (x0 + w > wx1) wx1 = x0 + w; if (y0 + hh > wy1) wy1 = y0 + hh;
-        const len = bw * bh;
+        x0 = Math.floor(x0 / 32) * 32; y0 = Math.floor(y0 / 16) * 16; x1 = Math.ceil(x1 / 32) * 32; y1 = Math.ceil(y1 / 16) * 16;
+        const tight = (x1 - x0) * (y1 - y0);
+        if (bd.box && !bd.empty) {
+          const u = { x0: Math.min(x0, bd.box.x0), y0: Math.min(y0, bd.box.y0), x1: Math.max(x1, bd.box.x1), y1: Math.max(y1, bd.box.y1) };
+          if ((u.x1 - u.x0) * (u.y1 - u.y0) < 3 * tight) { x0 = u.x0; y0 = u.y0; x1 = u.x1; y1 = u.y1; }
+        }
+        bd.box = { x0, y0, x1, y1 };
+        const w = x1 - x0, hh = y1 - y0, bw = w / q, bh = hh / q, len = bw * bh;
+        if (len > 2500000) { bd.empty = true; if (bd.sprite) bd.sprite.visible = false; continue; }
+        bd.empty = false; bd.bx = x0; bd.by = y0; used++;
+        const key = P.bandKeyY(geo, bandU0, b);
+        bd.key = key;
+        const colW = 64, cols = new Uint8Array(Math.ceil(w / colW) + 1);
+        bandInfos.push({ x: x0, y: y0, width: w, height: hh, key, colW, cols });
         ensureDen(len); if (blurTmp.length < bw) blurTmp = new Float32Array(bw + 64);
         for (let k = 0; k < 3; k++) denK[k].fill(0, 0, len);
         denF.fill(0, 0, len);
-        const present = [false, false, false];
-        const sprayList = [];
+        const present = [false, false, false], sprayList = [];
         for (let k = a; k < e; k++) {
           const i = sortA[k], kd = kindA[i];
           if (nbc[i] < 4) { sprayList.push(i); continue; }
           const cx = (sxA[i] - x0) / q, cy = (syA[i] - y0) / q;
           P.splat(denK[kd], bw, bh, cx, cy, rq, 1);
           present[kd] = true;
+          for (let c = Math.max(0, Math.floor((sxA[i] - x0 - rpx) / colW)), c1 = Math.min(cols.length - 1, Math.floor((sxA[i] - x0 + rpx) / colW)); c <= c1; c++) cols[c] = 1;
           const sp = Math.hypot(vx[i], vy[i], vz[i]);
           if (sp > 1.4 || nbc[i] < 9) P.splat(denF, bw, bh, cx, cy, rq * 0.8, sp > 1.4 ? Math.min(1.5, (sp - 1.4) * 0.8) : 0.5);
         }
         for (let kd = 0; kd < 3; kd++) if (present[kd] && doBlur) P.blur121(denK[kd], bw, bh, blurTmp);
-        // grosor total
         const tot = denT;
         for (let p = 0; p < len; p++) tot[p] = denK[0][p] + denK[1][p] + denK[2][p];
+        // Suavizado temporal por banda y píxel: 60 % del fotograma actual, 40 % del anterior (solo si la caja no ha cambiado).
+        const pkey = `${x0},${y0},${bw},${bh},${q}`;
+        if (bd.prev && bd.pkey === pkey) { const pv = bd.prev; for (let p = 0; p < len; p++) { const v = tot[p] * 0.6 + pv[p] * 0.4; tot[p] = v; pv[p] = v; } }
+        else { if (!bd.prev || bd.prev.length < len) bd.prev = new Float32Array(len); bd.prev.set(tot.subarray(0, len)); bd.pkey = pkey; }
 
         ensureBand(bd, w, hh);
-        const u32 = bd.u32, stride = bd.cw, ch = bd.ch, tick = Math.floor(now / 130), ph = tick * 2;
+        const u32 = bd.u32, stride = bd.cw, ch = bd.ch, ph = Math.floor(now / 130) * 2;
         u32.fill(0);
         const multi = (present[0] ? 1 : 0) + (present[1] ? 1 : 0) + (present[2] ? 1 : 0) > 1;
         const only = present[0] ? 0 : present[1] ? 1 : 2;
+        const bx0 = x0 / q, by0 = y0 / q;                 // para el tramado anclado a la pantalla (no al búfer)
         for (let y = 0; y < bh; y++) {
           const row = y * bw, gy = y0 + y * q;
           for (let x = 0; x < bw; x++) {
-            const t = tot[row + x], gx = x0 + x * q, ba = BAYER[(x & 3) | ((y & 3) << 2)];
-            if (t < T0 + ba * 0.05) continue;
+            const t = tot[row + x], gx = x0 + x * q, ba = BAYER[((bx0 + x) & 3) | (((by0 + y) & 3) << 2)];
+            if (t < T0 + ba * 0.02) continue;
             let kd = only;
             if (multi) { kd = 0; let m = denK[0][row + x]; if (denK[1][row + x] > m) { kd = 1; m = denK[1][row + x]; } if (denK[2][row + x] > m) kd = 2; }
             const T = TYPES[kd], pal = T.shades;
             const ta = y > 0 ? tot[row - bw + x] : 0, surface = ta < t * 0.5, rim = ta < T0;
-            const wv = SIN[(gx * 3 + gy * 5 + ph) & 63];
-            let idx = 6 - Math.min(6, t * THICK_K) + (surface ? 1.4 : 0) + (wv - 7.5) * 0.04;
+            // ondulación solo dentro del líquido grueso; en los bordes finos el tono es estático
+            const wv = t > 4 * T0 ? SIN[(gx * 3 + gy * 5 + ph) & 63] : 8;
+            let idx = 4.4 - Math.min(4.4, t * THICK_K) + (surface ? 1.2 : 0) + (wv - 7.5) * 0.03;
             if (idx < 0) idx = 0;
             let ix = (idx + (ba + 0.5) * 0.0625) | 0; if (ix > 6) ix = 6;
             let c = pal[ix];
             if (rim) c = T.rim;
-            else if (surface && wv > 11 && ba < 5) c = T.spec;
+            else if (surface && ((gx * 13 + gy * 7) & 31) < 2) c = T.spec;      // destellos fijos en la pantalla
             if (denF[row + x] > 0.5 + ba * 0.03) c = T.foam;
             if (q === 1) u32[y * stride + x] = c;
             else for (let dy = 0; dy < q; dy++) for (let dx = 0; dx < q; dx++) { const yy = y * q + dy, xx = x * q + dx; if (yy < ch && xx < stride) u32[yy * stride + xx] = c; }
           }
         }
-        // spray: partículas sueltas, un píxel brillante
-        for (const i of sprayList) {
+        for (const i of sprayList) {                        // gotas sueltas: un píxel brillante
           const xx = Math.round(sxA[i] - x0), yy = Math.round(syA[i] - y0), T = TYPES[kindA[i]];
           for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const px2 = xx + dx, py2 = yy + dy; if (px2 >= 0 && py2 >= 0 && px2 < stride && py2 < ch) u32[py2 * stride + px2] = T.foam; }
         }
-        bd.c2.putImageData(bd.img, 0, 0);
+        bd.c2.putImageData(bd.img, 0, 0);               // el lienzo se rellena entero antes de subirlo: nunca se sube uno a medias
         bd.tex.source.update();
         bd.sprite.visible = true;
-        bd.sprite.zIndex = bd.key;
+        bd.sprite.zIndex = key + b * 1e-3;                // clave única y estable por banda
       }
-      for (let b = nb; b < bands.length; b++) { const bd = bands[b]; bd.empty = true; if (bd.sprite) bd.sprite.visible = false; }
-      wetBox.x = wx0; wetBox.y = wy0; wetBox.width = wx1 - wx0; wetBox.height = wy1 - wy0;
       bandCount = used;
       rendered = true;
     }
 
     // ---------------------------------------------------------------- copias de muebles y avatares que tapan el agua (por OBJETO)
+    // Solo se copian los objetos cuyo hueco en pantalla coincide con líquido real que se pinta antes que ellos. La pertenencia
+    // tiene histéresis (entra al momento, sale tras 6 comprobaciones seguidas sin hacer falta) y, mientras hay copia, el original
+    // se oculta (alpha 0, guardado y restaurado por `hider`): nunca se pinta un píxel dos veces.
     const clones = new Map();         // pixi original -> Sprite copia
     const clonePool = [];
+    const member = new P.Membership(6);
+    const hider = new P.Hider();
     let occ = [];                     // grupos { id, items:[{ pixi }] } en orden de escena
-    let lastOcc = -1e9;
+    let lastOcc = -1e9, tmpWorld = null, tmpLayerM = null, cloneErr = 0;
     const MAT = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
     function pickOccluders(now) {
       lastOcc = now;
-      occ = [];
-      if (!wetBox.width) return;
       const items = [];
       for (const sp of room.sprites()) {
         const p = sp.pixi;
         if (!p || p.destroyed || p.visible === false || !p.texture || !p.anchor) continue;
         items.push({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: p });
       }
+      const groups = P.groupByObject(items), want = new Set();
       let count = 0;
-      for (const g of P.groupByObject(items)) {
+      for (const g of groups) {
+        // los que ya tienen copia usan sus piezas actuales aunque su caja se haya movido un poco
         if (count + g.items.length > MAX_CLONES) continue;
-        if (P.wantsObject(g, wetBox, geo)) { occ.push(g); count += g.items.length; }
+        if (P.wantsObject(g, bandInfos, geo)) { want.add(g.id); count += g.items.length; }
       }
+      member.update(want);
+      occ = groups.filter((g) => member.has(g.id));
+    }
+
+    /** Transformación global al día (la de este fotograma), no la del anterior: la copia no va retrasada. */
+    function glob(p, out) {
+      if (typeof p.getGlobalTransform === 'function') {
+        try { const m = p.getGlobalTransform(out, false); if (m && Number.isFinite(m.a)) return m; } catch { /* usa worldTransform */ }
+      }
+      return p.worldTransform;
     }
 
     function setClone(c, m) {
@@ -1199,8 +1395,9 @@ const FLUIDOS_DEF = {
     }
 
     function syncClones(layer) {
+      if (!tmpWorld) { tmpWorld = new (layer.worldTransform.constructor)(); tmpLayerM = new (layer.worldTransform.constructor)(); }
       const used = new Set();
-      const inv = P.invMat(layer.worldTransform);
+      const inv = P.invMat(glob(layer, tmpLayerM));
       let rank = 0;
       for (const g of occ) {
         // UNA clave por objeto: el borde inferior más bajo de todas sus piezas; las piezas conservan su orden relativo.
@@ -1214,8 +1411,7 @@ const FLUIDOS_DEF = {
         for (const it of g.items) {
           const p = it.pixi;
           if (p.destroyed || !p.parent || p.visible === false) continue;
-          const wa = p.groupAlpha ?? p.worldAlpha ?? p.alpha;
-          if (wa <= 0) continue;
+          if (!hider.has(p)) { if ((p.groupAlpha ?? p.worldAlpha ?? p.alpha) <= 0) continue; hider.hide(p); } else hider.refresh(p);
           let c = clones.get(p);
           if (!c) {
             c = clonePool.pop();
@@ -1224,20 +1420,25 @@ const FLUIDOS_DEF = {
             root.addChild(c);
           }
           used.add(p);
-          if (c.texture !== p.texture) c.texture = p.texture;
+          if (c.texture !== p.texture) c.texture = p.texture;       // animados: la textura de ESTE fotograma
           c.anchor.set(p.anchor.x, p.anchor.y);
-          c.tint = p.tint; c.alpha = wa; c.blendMode = p.blendMode;
-          P.mulMat(inv, p.worldTransform, MAT);
+          c.tint = p.tint; c.alpha = hider.effective(p); c.blendMode = p.blendMode;
+          P.mulMat(inv, glob(p, tmpWorld), MAT);
           setClone(c, MAT);
-          c.zIndex = key + (rank++) * 1e-4;
+          c.zIndex = key + 0.01 + (rank++) * 1e-5;                  // clave única y estable: bandas y copias nunca empatan
           c.visible = true;
         }
       }
-      for (const [p, c] of clones) if (!used.has(p)) { clones.delete(p); root.removeChild(c); clonePool.push(c); }
+      for (const [p, c] of clones) if (!used.has(p)) { clones.delete(p); root.removeChild(c); clonePool.push(c); hider.show(p); }
     }
-    function dropClones() { for (const [, c] of clones) { root.removeChild(c); clonePool.push(c); } clones.clear(); occ = []; }
+    /** Quita todas las copias y devuelve cada original tal como lo dejó el cliente. */
+    function dropClones() {
+      for (const [p, c] of clones) { c.parent?.removeChild(c); clonePool.push(c); hider.show(p); }
+      clones.clear(); occ = []; member.clear(); hider.restoreAll();
+    }
 
     ctx.onCleanup(() => {
+      hider.restoreAll();                                          // primero los originales: pase lo que pase después
       for (const [, c] of clones) { c.parent?.removeChild(c); c.destroy(); }      // destroy() sin opciones: la textura del cliente no se toca
       for (const c of clonePool) c.destroy();
       clones.clear(); clonePool.length = 0;
@@ -1346,7 +1547,7 @@ const FLUIDOS_DEF = {
       const layer = room._pixiLayer();
       if (!layer || !ensureGraphics(layer)) { status(now); return; }
       let geoChanged = calibrate(now);
-      if (!geo) { root.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); status(now); return; }
+      if (!geo) { root.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); if (clones.size) dropClones(); status(now); return; }
 
       const p0 = layer.toLocal({ x: 0, y: 0 }), p1 = layer.toLocal({ x: 1, y: 0 });
       const ls = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
@@ -1378,21 +1579,42 @@ const FLUIDOS_DEF = {
       if (need && renderCost > 9 && stepped && !geoChanged && !terrainDirty && (renderSkip ^= 1)) need = false;
       if (need) {
         if (has) { const t0 = performance.now(); renderParticles(now, quality, quality === 1 && renderCost < 6); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; }
-        else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; wetBox.width = 0; }
+        else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; bandInfos.length = 0; }
       }
       root.visible = has;
       if (has) {
         for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.scale.set(ls); b.sprite.position.set(Math.round(p0.x + b.bx * ls), Math.round(p0.y + b.by * ls)); }
-        if (now - lastOcc > 120 || geoChanged) pickOccluders(now);
-        syncClones(layer);
-      } else if (clones.size) dropClones();
+        try {
+          if (now - lastOcc > 120 || geoChanged) pickOccluders(now);
+          syncClones(layer);
+        } catch (err) {                                   // pase lo que pase, los originales vuelven a como estaban
+          dropClones();
+          if (!cloneErr++) ctx.log('error en las copias de muebles; se desactivan', err);
+        }
+      } else if (clones.size || hider.size) dropClones();
 
       if (geoChanged || terrainDirty || gridDirty) { drawGrid(); gridDirty = false; hoverDirty = true; }
       terrainDirty = false;
       const hk = shift && hoverTile ? `${hoverTile.x},${hoverTile.y},${cfg.mode},${cfg.type}` : '';
       if (hoverDirty || hk !== hoverKey || geoChanged) { hoverKey = hk; hoverDirty = false; drawHover(); }
+      if (cfg.dots) { drawDots(); dotsShown = true; } else if (dotsShown) { fxG.clear(); dotsShown = false; }
       status(now);
     }
+    let dotsShown = false;
+    /** Depuración: cada partícula como un punto de 2×2 px en su posición proyectada (para distinguir simulación de dibujo). */
+    function drawDots() {
+      fxG.clear();
+      const { ox, oy, s } = view, Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
+      for (let k = 0; k < P.KINDS; k++) {
+        let any = false;
+        for (let i = 0; i < wt.n; i++) {
+          if (wt.kind[i] !== k) continue;
+          fxG.rect(Math.round(ox + (wt.px[i] - wt.py[i]) * Xs), Math.round(oy + (wt.px[i] + wt.py[i]) * Ys - wt.pz[i] * Zs), 2, 2); any = true;
+        }
+        if (any) fxG.fill({ color: TYPES[k].top, alpha: 1 });
+      }
+    }
+
     ctx.onCleanup(target.beforeRender(frameCb));
 
     // ---------------------------------------------------------------- ratón (Mayús + clic)
@@ -1403,7 +1625,7 @@ const FLUIDOS_DEF = {
       if (!geo || !wt) return null;
       const p = target.fromClient({ x: e.clientX, y: e.clientY });
       let maxH = 1; for (let k = 0; k < wt.top.length; k++) { const t = wt.top[k]; if (t < Infinity && t > maxH) maxH = t; }
-      return P.pickTile(geo, wt.W, wt.H, heightAt, maxH + 0.5, p.x, p.y);
+      return P.pickTile(geo, wt.W, wt.H, heightAt, maxH + 0.5, p.x, p.y, hoverTile);
     }
     function stop(e) { e.stopImmediatePropagation(); e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
 
@@ -1503,6 +1725,7 @@ const FLUIDOS_DEF = {
       onchange: () => { cfg.grid = gridIn.checked; ctx.storage.set('rejilla', cfg.grid); gridDirty = true; } });
     const solidIn = h('input', { type: 'checkbox', id: 'fl-solid', checked: cfg.solid,
       onchange: () => { cfg.solid = solidIn.checked; ctx.storage.set('solidos2', cfg.solid); if (wt) { applyGround(); wt.wake(); } } });
+    const dotsIn = h('input', { type: 'checkbox', id: 'fl-dots', onchange: () => { cfg.dots = dotsIn.checked; } });
     const pauseBtn = h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': 'false', onclick: () => { cfg.paused = !cfg.paused; pauseBtn.setAttribute('aria-pressed', String(cfg.paused)); } }, 'Pausa');
     const nb = (label, dx, dy, tip) => h('button', { class: 'fl-tab', type: 'button', title: tip, 'aria-label': tip, onclick: () => setNudge(dx, dy) }, label);
 
@@ -1513,6 +1736,7 @@ const FLUIDOS_DEF = {
       h('div', { style: 'margin-top:8px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Caudal'), flowVal), flowIn),
       h('div', { style: 'margin-top:4px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Viscosidad'), viscVal), viscIn),
       h('div', { class: 'pi-row', style: 'margin-top:8px' }, h('label', { for: 'fl-grid', class: 'pi-muted' }, 'Ver rejilla'), gridIn, pauseBtn),
+      h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-dots', class: 'pi-muted' }, 'Ver partículas (depuración)'), dotsIn),
       h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua los rodea y los salta)'), solidIn),
       h('div', { class: 'fl-tabs', style: 'margin-top:8px' }, h('button', { class: 'fl-tab', type: 'button', onclick: () => recalibrate() }, 'Calibrar'),
         nb('◀', -1, 0, 'Mover 1 px a la izquierda'), nb('▶', 1, 0, 'Mover 1 px a la derecha'), nb('▲', 0, -1, 'Mover 1 px arriba'), nb('▼', 0, 1, 'Mover 1 px abajo'), nb('0', 0, 0, 'Quitar el ajuste manual')),
@@ -1549,7 +1773,8 @@ const FLUIDOS_DEF = {
         if (Number.isFinite(diag.dOx)) dt += `\nplano vs avatares (${diag.n}): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
         dt += `\najuste: auto ${corr.x},${corr.y} · manual ${nudge.x},${nudge.y} px`;
         if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · copias ${clones.size}`;
-        dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap)'}`;
+        dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap): ajuste con estimación'}`;
+        if (notice) dt += `\n${notice}`;
       }
       if (idCheck.ok + idCheck.bad) dt += `${dt ? '\n' : ''}avatar id = índice: ${idCheck.ok} sí / ${idCheck.bad} no · ${avatars.size} seguidos`;
       if (dt !== lastDiagText) { lastDiagText = dt; diagEl.textContent = dt; }

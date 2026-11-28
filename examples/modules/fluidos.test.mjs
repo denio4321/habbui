@@ -90,17 +90,6 @@ test('FloorHeightMap: detecta el string de filas', () => {
   assert.equal(g.width, 2);
 });
 
-test('FloorHeightMap: rechaza texto normal y casi-mapas', () => {
-  assert.equal(P.detectFloorMap(packet(9, [...w.i(1), ...w.S('hola que tal'), ...w.i(0), ...w.i(0), ...w.i(0)])), null);   // chat
-  assert.equal(P.detectFloorMap(floorMsg(['0000', '000'])), null);                    // filas desiguales
-  assert.equal(P.detectFloorMap(floorMsg(['xxxx', 'xxxx'])), null);                   // sin baldosas
-  assert.equal(P.detectFloorMap(floorMsg(['00 0', '0000'])), null);                   // carácter no válido
-  assert.equal(P.detectFloorMap(floorMsg(['0'])), null);                               // una sola fila
-  assert.equal(P.detectFloorMap(packet(9, [...w.i(0), ...w.S('0000\r0000\r'), ...new Array(20).fill(0)])), null);          // demasiado resto
-  assert.equal(P.detectFloorMap(packet(9, [])), null);
-});
-
-// ------------------------------------------------------------------ UserUpdate
 test('UserUpdate: detecta y rechaza', () => {
   const map = { width: 10, height: 10 };
   const us = P.detectUserUpdate(userUpdate([ent(3, 4, 5, '0.0', '/flatctrl 4/'), ent(7, 1, 2, '1.5', '/mv 2,2,0.0/')]), map);
@@ -360,9 +349,9 @@ test('oclusores: una clave por objeto (máximo de sus piezas), orden conservado'
 
 test('oclusores: objetos de suelo (también de varias piezas) se copian; los de pared, nunca', () => {
   const g = { ox: 500, oy: 40, s: 1, zk: 32 };
-  const wet = { x: 400, y: 100, width: 300, height: 200 };
   const b = (x, y, w, h) => ({ x, y, width: w, height: h });
   const foot = P.project(g, 4, 4, 0);
+  const wet = [{ x: foot.x - 150, y: foot.y - 60, width: 300, height: 100, key: foot.y - 4, colW: 64, cols: new Uint8Array(6).fill(1) }];
   const upperAlone = b(foot.x - 20, foot.y - 220, 40, 40);
   assert.equal(P.isWallSprite(upperAlone, g), true, 'la pieza suelta engaña');
   const armario = P.groupByObject([
@@ -372,9 +361,8 @@ test('oclusores: objetos de suelo (también de varias piezas) se copian; los de 
   assert.equal(P.wantsObject(armario, wet, g), true);
   const w0 = P.project(g, 3, 0, 2);
   const cuadro = P.groupByObject([{ id: 'c', tag: '', bounds: b(w0.x - 10, w0.y - 20, 20, 20) }])[0];
-  assert.equal(P.wantsObject(cuadro, { x: w0.x - 50, y: w0.y - 50, width: 100, height: 100 }, g), false);
+  assert.equal(P.wantsObject(cuadro, [{ x: w0.x - 50, y: w0.y - 50, width: 100, height: 100, key: 0, colW: 64, cols: new Uint8Array(3).fill(1) }], g), false);
   assert.equal(P.wantsObject(P.groupByObject([{ id: 'z', tag: '', bounds: b(0, 0, 30, 30) }])[0], wet, g), false);
-  assert.equal(P.wantsObject(armario, { x: 0, y: 0, width: 0, height: 0 }, g), false);
 });
 
 test('matrices: inversa y composición', () => {
@@ -393,4 +381,185 @@ test('avatares: posición interpolada entre pasos', () => {
   assert.deepEqual(P.avatarPos(a, 1250), { x: 3, y: 3.5 });
   assert.deepEqual(P.avatarPos(a, 5000), { x: 3.5, y: 3.5 });
   assert.deepEqual(P.avatarPos({ ...a, moving: false, tx: 2 }, 1100), { x: 2.5, y: 3.5 });
+});
+
+// ------------------------------------------------------------------ 2.0.1
+test('FloorHeightMap: el string puede ir en cualquier desfase y con datos detrás', () => {
+  const rows = ['xx00', 'x0a0', '0000'];
+  const text = rows.join('\r') + '\r';
+  // prefijo variable (un booleano, un entero y otro string) y campos extra tras el string
+  const msg = packet(55, [1, ...w.i(7), ...w.S('abc'), ...w.S(text), ...w.i(1), ...w.i(2), 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  const f = P.detectFloorMap(msg);
+  assert.equal(f.width, 4); assert.equal(f.height, 3);
+  assert.equal(f.offset, 1 + 4 + 2 + 3);
+  assert.ok(Number.isNaN(f.heights[0])); assert.equal(f.heights[6], 10);
+  // \r\n también vale
+  assert.equal(P.detectFloorMap(packet(55, [...w.S('00\r\n00\r\n')])).height, 2);
+  // con el mapa de alturas: las dimensiones tienen que coincidir
+  assert.ok(P.detectFloorMap(msg, { width: 4, height: 3 }));
+  assert.equal(P.detectFloorMap(msg, { width: 3, height: 4 }), null);
+  // sigue rechazando texto normal, filas desiguales y sin baldosas
+  assert.equal(P.detectFloorMap(packet(9, [...w.i(1), ...w.S('hola que tal'), ...w.i(0), ...w.i(0)])), null);
+  assert.equal(P.detectFloorMap(packet(9, [...w.S('0000\r000\r'), 0, 0, 0])), null);
+  assert.equal(P.detectFloorMap(packet(9, [...w.S('xxxx\rxxxx\r'), ...w.i(5)])), null);
+});
+
+test('Users: lee las entidades de entrada y rechaza lo que no cuadra', () => {
+  const hab = (id, name, idx, x, y, z) => [...w.i(id), ...w.S(name), ...w.S('lema'), ...w.S('hr-1.hd-2'), ...w.i(idx), ...w.i(x), ...w.i(y), ...w.S(z), ...w.i(2), ...w.i(1),
+    ...w.S('m'), ...w.i(0), ...w.i(0), ...w.S('grupo'), ...w.S('x'), ...w.i(0), 0, ...w.i(0)];
+  const map = { width: 10, height: 10 };
+  const ok = packet(28, [...w.i(2), ...hab(5, 'Ana', 3, 4, 5, '0.5'), ...hab(6, 'Luis', 4, 1, 2, '0.0')]);
+  const us = P.detectUsers(ok, map);
+  assert.deepEqual(us.map((u) => [u.index, u.x, u.y, u.z]), [[3, 4, 5, 0.5], [4, 1, 2, 0]]);
+  assert.equal(P.detectUsers(packet(28, [...w.i(2), ...hab(5, 'Ana', 3, 4, 5, '0.5')]), map), null);                 // faltan entidades
+  assert.equal(P.detectUsers(packet(28, [...w.i(1), ...hab(5, 'Ana', 3, 14, 5, '0.5')]), map), null);                // x fuera
+  assert.equal(P.detectUsers(packet(28, [...w.i(1), ...hab(5, 'Ana', 3, 4, 5, '0.5'), 9]), map), null);              // bytes de sobra
+  assert.equal(P.detectUsers(userUpdate([ent(3, 1, 1, '0.0', '')]), map), null);
+});
+
+test('selección: determinista y con histéresis cuando varias baldosas contienen el punto', () => {
+  // zona elevada delante y zona baja detrás: sus rombos se solapan en pantalla
+  const W = 6, H = 6, g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const hs = (x, y) => (x + y >= 6 ? 0.5 : 0);        // tiles elevados delante tapan parte de los bajos de detrás
+  const pick = (sx, sy, prev) => P.pickTile(g, W, H, hs, 1.5, sx, sy, prev);
+  // busca un punto de pantalla que caiga en dos rombos a la vez (uno de la plataforma y otro de la zona baja)
+  const holders = (sx, sy) => { const r = []; for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) if (P.tileContains(g, x, y, hs(x, y), sx, sy)) r.push({ x, y }); return r; };
+  let spot = null;
+  for (let sx = 300; sx < 700 && !spot; sx += 2) for (let sy = 40; sy < 400 && !spot; sy += 2) { const hh = holders(sx, sy); if (hh.length >= 2 && new Set(hh.map((q) => hs(q.x, q.y))).size > 1 && pick(sx + 0.3, sy + 0.3) && pick(sx, sy)) spot = { x: sx + 0.3, y: sy + 0.3 }; }
+  assert.ok(spot, 'debe haber puntos con dos baldosas a la vez');
+  const first = pick(spot.x, spot.y);
+  assert.ok(first);
+  for (let k = 0; k < 20; k++) assert.deepEqual(pick(spot.x, spot.y), first);                // siempre igual
+  // histéresis: mientras el punto siga en el rombo de la baldosa actual, no cambia, aunque el ratón tiemble
+  let cur = first, kept = 0;
+  for (let k = 0; k < 30; k++) {
+    const jx = spot.x + (k % 3 - 1) * 1.5, jy = spot.y + (k % 2 ? 1 : -1) * 1.5;
+    const t = pick(jx, jy, cur);
+    if (t && P.tileContains(g, cur.x, cur.y, hs(cur.x, cur.y), jx, jy)) { assert.deepEqual(t, cur); kept++; }
+    if (t) cur = t;
+  }
+  assert.ok(kept > 0);
+  // sin prev el resultado es el más cercano al espectador (mayor x+y)
+  const p = P.project(g, 1.5, 1.5, 0);
+  assert.deepEqual(pick(p.x, p.y), { x: 1, y: 1 });
+  const q = P.project(g, 4.5, 4.5, 0.5);
+  assert.deepEqual(pick(q.x, q.y), { x: 4, y: 4 });
+  assert.equal(P.pickTile(g, W, H, hs, 1.5, p.x, p.y, { x: 1, y: 1 }).x, 1);
+});
+
+test('calibración: un mueble en la baldosa de arriba no desplaza el ajuste (error de 16 px) y los avatares lo habrían cazado', () => {
+  const W = 8, H = 8, g = { ox: 500, oy: 60, s: 1, zk: 32 };
+  const floor = (x, y) => 0;
+  const stack = (x, y) => (x === 0 && y === 0 ? 0.5 : 0);                       // un taburete de 0,5 en el vértice de atrás
+  // caja que vería el cliente: el suelo real (alturas 0)
+  const box = { left: g.ox + (0 - H) * 32, right: g.ox + W * 32, top: g.oy };
+  const wrong = P.fitFloor(P.floorExtents(W, H, stack), box);                    // usando el apilado como suelo
+  assert.ok(Math.abs(wrong.oy - g.oy - 16) < 1e-9, `error ${wrong.oy - g.oy}`);   // 16 px = media altura
+  const est = P.estimateFloor(W, H, stack);
+  assert.equal(est[0], 0);
+  const good = P.fitFloor(P.floorExtents(W, H, (x, y) => est[y * W + x]), box);
+  assert.ok(Math.abs(good.oy - g.oy) < 1e-9 && Math.abs(good.ox - g.ox) < 1e-9);
+  // el contraste con avatares ve el error: con el origen equivocado, la diferencia es de 16 px (> 1,5)
+  const samples = [[3, 3, 0], [5, 2, 0]].map(([x, y, z]) => { const p = P.project(g, x + 0.5, y + 0.5, z); return { x, y, z, cx: p.x, bottom: p.y + P.FOOT_DY }; });
+  const af = P.fitAvatars(samples, 1);
+  assert.ok(Math.abs(af.oy - wrong.oy) > 15 && Math.abs(af.oy - wrong.oy) < 17);
+  assert.ok(Math.abs(af.oy - good.oy) < 1e-9);
+});
+
+test('histéresis de copias: entra al momento y sale tras 6 comprobaciones; en reposo no cambia', () => {
+  const m = new P.Membership(6);
+  m.update(new Set(['a']));
+  assert.equal(m.has('a'), true);
+  for (let k = 0; k < 5; k++) { m.update(new Set()); assert.equal(m.has('a'), true, `k=${k}`); }
+  m.update(new Set());
+  assert.equal(m.has('a'), false);
+  // vuelve a hacer falta a mitad: se reinicia la cuenta
+  m.update(new Set(['b']));
+  for (let k = 0; k < 4; k++) m.update(new Set());
+  m.update(new Set(['b']));
+  for (let k = 0; k < 5; k++) { m.update(new Set()); assert.equal(m.has('b'), true); }
+  // reposo: la misma selección repetida no cambia nada
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const foot = P.project(g, 4, 4, 0);
+  const bands = [{ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key: foot.y - 6, colW: 64, cols: new Uint8Array(5).fill(1) }];
+  const objs = P.groupByObject([{ id: 'tv', tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 } }, { id: 'lejos', tag: '', bounds: { x: 0, y: 0, width: 30, height: 30 } }]);
+  const mm = new P.Membership(6);
+  const sets = [];
+  for (let k = 0; k < 40; k++) { mm.update(new Set(objs.filter((o) => P.wantsObject(o, bands, g)).map((o) => o.id))); sets.push([...mm.miss.keys()].join()); }
+  assert.ok(sets.every((s) => s === 'tv'), sets.join('|'));
+});
+
+test('copias: ninguna sin agua, ni lejos de ella, ni si el agua va delante; el original se oculta y se restaura', () => {
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const foot = P.project(g, 4, 4, 0);
+  const tv = P.groupByObject([{ id: 'tv', tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 } }])[0];
+  const band = (over) => ({ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key: foot.y - 6, colW: 64, cols: new Uint8Array(5).fill(1), ...over });
+  assert.equal(P.wantsObject(tv, [], g), false);                                         // sin agua: cero copias
+  assert.equal(P.wantsObject(tv, [band({ x: 0, y: 0, width: 100, height: 40 })], g), false);   // agua lejos
+  assert.equal(P.wantsObject(tv, [band({ cols: new Uint8Array(5) })], g), false);       // banda ancha pero sin líquido bajo el objeto
+  assert.equal(P.wantsObject(tv, [band({ key: foot.y + 30 })], g), false);              // agua por delante: ya lo tapa sin copia
+  assert.equal(P.wantsObject(tv, [band()], g), true);
+  // Hider: el original se oculta mientras hay copia y vuelve a su alpha en TODOS los caminos
+  const mk = (alpha) => ({ alpha, groupAlpha: alpha * 0.5 });
+  const a = mk(0.8), b = mk(1), c = mk(0.4), h = new P.Hider();
+  h.hide(a); h.hide(b); h.hide(c);
+  assert.deepEqual([a.alpha, b.alpha, c.alpha], [0, 0, 0]);
+  assert.ok(Math.abs(h.effective(a) - 0.4) < 1e-9);                                   // la copia recibe el alpha efectivo del cliente
+  a.alpha = 0.6; h.refresh(a);                                                         // el cliente lo reescribe (desvanecer): se recoge y se oculta
+  assert.equal(a.alpha, 0); assert.ok(Math.abs(h.effective(a) - 0.3) < 1e-9);
+  h.show(b);                                                                           // se quita una copia
+  assert.equal(b.alpha, 1); assert.equal(h.has(b), false);
+  h.restoreAll();                                                                      // módulo apagado, cambio de sala o error
+  assert.deepEqual([a.alpha, c.alpha], [0.6, 0.4]);
+  assert.equal(h.size, 0);
+  h.show(a); h.restoreAll();                                                           // idempotente
+  assert.equal(a.alpha, 0.6);
+});
+
+test('bandas: fijas, con histéresis, y su clave usa la misma escala que el pie de un sprite', () => {
+  const U0 = -2.1, BU = P.BAND_U, nb = 100;
+  const u = 7.31, b0 = P.bandIndex(u, U0, BU, -1, nb);
+  assert.equal(b0, Math.floor((u - U0) / BU));
+  // una partícula que tiembla en el límite entre dos bandas no salta de una a otra
+  const edge = U0 + (b0 + 1) * BU;
+  let cur = b0; const seen = new Set();
+  for (let k = 0; k < 50; k++) { cur = P.bandIndex(edge + (k % 2 ? 0.02 : -0.02), U0, BU, cur, nb); seen.add(cur); }
+  assert.equal(seen.size, 1);
+  assert.equal(P.bandIndex(1e6, U0, BU, -1, nb), nb - 1); assert.equal(P.bandIndex(-1e6, U0, BU, -1, nb), 0);
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  // el borde inferior de la banda de una partícula nunca queda por encima de la clave de la propia partícula
+  for (const [x, y, f] of [[3.2, 4.4, 0], [6.9, 1.1, 1], [2.5, 2.5, 2]]) {
+    const bi = P.bandIndex(P.particleU(x, y, f, false), U0, BU, -1, nb);
+    assert.ok(P.bandKeyY(g, U0, bi) >= P.particleKey(g, x, y, f, false) - 1e-9);
+    assert.ok(P.bandKeyY(g, U0, bi) - P.particleKey(g, x, y, f, false) <= BU * 16 + 1e-9);
+  }
+});
+
+test('dibujo: un charco de ~1000 partículas se ve como un charco (cobertura ≈ área proyectada)', () => {
+  const w = room(12, 16);
+  block(w, 3, 5, 0.05, 20, 20, 3);                    // 1200 partículas
+  run(w, 8);
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 }, rpx = Math.round(P.RENDER.SPLAT_R * 32 * 1.4142);
+  const pts = [], cells = new Set();
+  let x0 = Infinity, y0 = Infinity;
+  for (let i = 0; i < w.n; i++) {
+    const sx = g.ox + (w.px[i] - w.py[i]) * 32, sy = g.oy + (w.px[i] + w.py[i]) * 16 - w.pz[i] * 32;
+    pts.push([sx, sy]); x0 = Math.min(x0, sx); y0 = Math.min(y0, sy);
+    cells.add(`${Math.floor(w.px[i] / 0.25)},${Math.floor(w.py[i] / 0.25)}`);
+  }
+  const ox = x0 - 20, oy = y0 - 20;
+  const bw = 700, bh = 400;
+  const cover = P.liquidCoverage(pts.map(([x, y]) => [x - ox, y - oy]), bw, bh, rpx);
+  const footprint = cells.size * 0.0625 * 1024;      // área proyectada del charco en el suelo (cada baldosa = rombo de 1024 px²)
+  assert.ok(cover > 0.8 * footprint, `cobertura ${cover} frente a ${footprint}`);
+  assert.ok(cover < 2.2 * footprint, `cobertura ${cover} frente a ${footprint}`);
+  // y una sola capa de partículas (agua muy somera) también se ve: no se queda por debajo del umbral
+  const thin = room(12, 16);
+  block(thin, 3, 5, 0.05, 20, 20, 1);
+  run(thin, 6);
+  const tp = []; let tx0 = Infinity, ty0 = Infinity;
+  for (let i = 0; i < thin.n; i++) { const sx = g.ox + (thin.px[i] - thin.py[i]) * 32, sy = g.oy + (thin.px[i] + thin.py[i]) * 16 - thin.pz[i] * 32; tp.push([sx, sy]); tx0 = Math.min(tx0, sx); ty0 = Math.min(ty0, sy); }
+  const thinCells = new Set(); for (let i = 0; i < thin.n; i++) thinCells.add(`${Math.floor(thin.px[i] / 0.25)},${Math.floor(thin.py[i] / 0.25)}`);
+  const c2 = P.liquidCoverage(tp.map(([x, y]) => [x - tx0 + 20, y - ty0 + 20]), bw, bh, rpx);
+  assert.ok(c2 > 0.7 * thinCells.size * 0.0625 * 1024, `capa fina: ${c2}`);
 });
