@@ -114,7 +114,7 @@ const Pure = (function () {
 
   /**
    * UserUpdate: {i n} n × {(i índice)(i x)(i y)(S z)(i cabeza)(i cuerpo)(i ?)(S acciones)}; ocupa el cuerpo entero.
-   * Devuelve [{ index, x, y, z, action, moving, posture }].
+   * Devuelve [{ index, x, y, z, action, moving, posture, mvx, mvy }] (mv = baldosa a la que va).
    */
   function detectUserUpdate(b, map) {
     if (!framed(b) || b.length < BODY + 4 + 8) return null;
@@ -143,7 +143,9 @@ const Pure = (function () {
       if (head < 0 || head > 7 || body < 0 || body > 7) return null;
       const action = str();
       if (action === null) return null;
-      out.push({ index, x, y, z: parseFloat(zs), action, moving: /(^|\/)mv /.test(action), posture: /(^|\/)(sit|lay) /.test(action) });
+      const mv = /(?:^|\/)mv (\d+),(\d+),(-?\d+(?:\.\d+)?)/.exec(action);
+      out.push({ index, x, y, z: parseFloat(zs), action, moving: /(^|\/)mv /.test(action), posture: /(^|\/)(sit|lay) /.test(action),
+        mvx: mv ? +mv[1] : x, mvy: mv ? +mv[2] : y });
     }
     return p === end ? out : null;
   }
@@ -243,6 +245,8 @@ const Pure = (function () {
       this.ground = new Float32Array(N);
       this.depth = new Float32Array(N);
       this.open = new Uint8Array(N);
+      this.block = new Uint8Array(N);       // obstáculos móviles (avatares): el agua se aparta
+      this.walk = new Uint8Array(N);        // open && !block: por donde puede fluir el agua
       this.kind = new Uint8Array(N);
       this.fl = new Float32Array(N); this.fr = new Float32Array(N);
       this.fu = new Float32Array(N); this.fd = new Float32Array(N);
@@ -271,15 +275,16 @@ const Pure = (function () {
       const i = this.idx(x, y), S = this.S;
       if (!(h >= 0)) {
         if (this.open[i]) {
-          const nb = [i - 1, i + 1, i - S, i + S].filter((j) => this.open[j]);
+          const nb = [i - 1, i + 1, i - S, i + S].filter((j) => this.walk[j]);
           const d = this.depth[i];
           if (nb.length && d > 0) for (const j of nb) { this.depth[j] += d / nb.length; this.kind[j] = this.kind[i]; }
-          this.open[i] = 0; this.openCount--;
+          this.open[i] = 0; this.walk[i] = 0; this.block[i] = 0; this.openCount--;
           this.depth[i] = 0; this.fl[i] = this.fr[i] = this.fu[i] = this.fd[i] = 0;
         }
         this.ground[i] = 0;
       } else {
         if (!this.open[i]) { this.open[i] = 1; this.openCount++; }
+        this.walk[i] = this.block[i] ? 0 : 1;
         this.ground[i] = h;
       }
       this.wake();
@@ -288,7 +293,7 @@ const Pure = (function () {
     addVolume(x, y, v, kind = 0) {
       if (!this.inside(x, y) || !(v > 0)) return 0;
       const i = this.idx(x, y);
-      if (!this.open[i]) return 0;
+      if (!this.walk[i]) return 0;
       if (this.depth[i] < 0.02 || v > this.depth[i]) this.kind[i] = kind;
       this.depth[i] += v;
       this.total += v;
@@ -326,11 +331,35 @@ const Pure = (function () {
       this.total = 0; this.quiet = SETTLE_STEPS; this.awake = false;
     }
 
+    /** Bloquea o libera una celda (un avatar encima): su agua se reparte entre las vecinas, no se pierde. */
+    blockIdx(i, flag) {
+      if (!this.open[i]) return false;
+      if (!!this.block[i] === !!flag) return true;
+      if (flag) {
+        const S = this.S, nb = [i - 1, i + 1, i - S, i + S].filter((j) => this.walk[j]), d = this.depth[i];
+        if (!nb.length && d > 0) return false;
+        for (const j of nb) { this.depth[j] += d / nb.length; this.kind[j] = this.kind[i]; }
+        this.depth[i] = 0; this.fl[i] = this.fr[i] = this.fu[i] = this.fd[i] = 0;
+        this.block[i] = 1; this.walk[i] = 0;
+      } else { this.block[i] = 0; this.walk[i] = 1; }
+      this.wake();
+      return true;
+    }
+    /** Empujón de flujo en una dirección (proa de un avatar al andar). Solo mueve agua entre celdas. */
+    impulseDir(x, y, dx, dy, a) {
+      if (!this.inside(x, y)) return;
+      const i = this.idx(x, y);
+      if (!this.walk[i] || !(this.depth[i] > 0)) return;
+      if (dx > 0) this.fr[i] += a; else if (dx < 0) this.fl[i] += a;
+      if (dy > 0) this.fd[i] += a; else if (dy < 0) this.fu[i] += a;
+      this.wake();
+    }
+
     /** Empujón de flujo hacia las 4 vecinas (ondas al caer una gota). Conserva el volumen: solo mueve agua. */
     impulse(x, y, a) {
       if (!this.inside(x, y)) return;
       const i = this.idx(x, y);
-      if (!this.open[i] || !(this.depth[i] > 0)) return;
+      if (!this.walk[i] || !(this.depth[i] > 0)) return;
       this.fl[i] += a; this.fr[i] += a; this.fu[i] += a; this.fd[i] += a;
       this.wake();
     }
@@ -340,7 +369,8 @@ const Pure = (function () {
 
     /** Un subpaso de tiempo dt (segundos). */
     step(dt) {
-      const { S, open, ground, depth, kind, fl, fr, fu, fd, N } = this;
+      const { S, ground, depth, kind, fl, fr, fu, fd, N } = this;
+      const open = this.walk;
       const damp = this._damp;
       for (let k = 0; k < KINDS; k++) damp[k] = Math.exp(-this.kRate[k] * dt);
       const yl = this.yield, gdt = this.g * dt;
@@ -407,6 +437,7 @@ const Pure = (function () {
     constructor(W, H, R = 1) {
       this.W = W; this.H = H; this.R = R;
       this.sim = new Sim(W * R, H * R, G * R * R);
+      this.obs = new Set();                // celdas bloqueadas por avatares
       this.srcTiles = new Map();           // "x,y" -> { x, y, kind }
       this.drainTiles = new Map();
     }
@@ -437,7 +468,16 @@ const Pure = (function () {
     }
     hasSource(x, y) { return this.srcTiles.has(`${x},${y}`); }
     hasDrain(x, y) { return this.drainTiles.has(`${x},${y}`); }
-    clear() { this.sim.clear(); this.srcTiles.clear(); this.drainTiles.clear(); }
+    clear() { this.setObstacles([], 0); this.sim.clear(); this.srcTiles.clear(); this.drainTiles.clear(); }
+    /** Celdas (índices del sim) ocupadas ahora por avatares: se bloquean las nuevas y se liberan las que ya no están. */
+    setObstacles(list, n) {
+      const next = new Set();
+      for (let k = 0; k < n; k++) next.add(list[k]);
+      for (const i of this.obs) if (!next.has(i)) { this.sim.blockIdx(i, false); this.obs.delete(i); }
+      for (const i of next) if (!this.obs.has(i) && this.sim.blockIdx(i, true)) this.obs.add(i);
+    }
+    pushCell(cx, cy, dx, dy, a) { this.sim.impulseDir(cx, cy, dx, dy, a); }
+    rippleCell(cx, cy, a) { this.sim.impulse(cx, cy, a); }
     volume() { return this.sim.volume() / (this.R * this.R); }
     step(dt) { this.sim.step(dt); }
     active() { return this.sim.active(); }
@@ -474,6 +514,31 @@ const Pure = (function () {
     if (spriteKey(b) < minKey - 2) return false;
     return !isWallSprite(b, g);
   }
+  /** Alto de la pared de agua hacia una vecina: de la superficie hasta max(superficie vecina, suelo propio). Nunca por debajo del suelo. */
+  const faceHeight = (dep, level, neighbourLevel, neighbourWalkable) => (neighbourWalkable ? Math.max(0, Math.min(dep, level - neighbourLevel)) : 0);
+
+  /**
+   * Posición (en baldosas, centro) de un avatar interpolada entre pasos: a = { fx, fy, tx, ty, t0, moving }.
+   * El cliente tarda unos 500 ms por baldosa.
+   */
+  function avatarPos(a, now, stepMs = 500) {
+    const k = a.moving ? Math.min(1, Math.max(0, (now - a.t0) / stepMs)) : 1;
+    return { x: a.fx + (a.tx - a.fx) * k + 0.5, y: a.fy + (a.ty - a.fy) * k + 0.5 };
+  }
+  /** Escribe en `out` los índices del sim de las celdas cuyo centro está a ≤ rad baldosas de (px, py); devuelve el nuevo n. */
+  function discCells(WR, HR, R, px, py, rad, out, n = 0) {
+    const S = WR + 2;
+    for (let cy = Math.floor((py - rad) * R); cy <= Math.ceil((py + rad) * R); cy++) {
+      if (cy < 0 || cy >= HR) continue;
+      for (let cx = Math.floor((px - rad) * R); cx <= Math.ceil((px + rad) * R); cx++) {
+        if (cx < 0 || cx >= WR || n >= out.length) continue;
+        const dx = (cx + 0.5) / R - px, dy = (cy + 0.5) / R - py;
+        if (dx * dx + dy * dy <= rad * rad) out[n++] = (cy + 1) * S + cx + 1;
+      }
+    }
+    return n;
+  }
+
   // Matrices afines { a, b, c, d, tx, ty } de Pixi.
   function invMat(m) {
     const det = m.a * m.d - m.b * m.c;
@@ -489,7 +554,7 @@ const Pure = (function () {
   }
 
   return {
-    BODY, ZK, TW, TH, FOOT_DY, KINDS, Fluid, chooseSubdiv, bandOf, cellKey, spriteKey, isWallSprite, wantsClone, invMat, mulMat,
+    BODY, ZK, TW, TH, FOOT_DY, KINDS, Fluid, faceHeight, avatarPos, discCells, chooseSubdiv, bandOf, cellKey, spriteKey, isWallSprite, wantsClone, invMat, mulMat,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median, Sim,
   };
@@ -499,8 +564,8 @@ const Pure = (function () {
 const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
-  description: 'Agua, lava y limo en píxeles que fluyen por la sala respetando alturas y furnis. Solo lo ves tú.',
-  version: '1.1.0',
+  description: 'Agua, lava y limo en píxeles que fluyen por el suelo de la sala y se apartan de los avatares. Solo lo ves tú.',
+  version: '1.2.0',
   author: 'Habbui',
 
   setup(ctx) {
@@ -516,17 +581,17 @@ const FLUIDOS_DEF = {
 
     // ---------------------------------------------------------------- tipos de fluido y paletas
     const rgba = (hex, a) => (((Math.round(a * 255) << 24) | (((hex) & 255) << 16) | (((hex >> 8) & 255) << 8) | ((hex >> 16) & 255)) >>> 0);
-    // shades[0] oscuro/profundo ... [4] claro. face: paredes del agua. foam: orilla. crust: costra de la lava.
+    // shades[0] = lo más profundo y oscuro ... shades[6] = lo más somero y transparente. face: paredes. foam: orilla y espuma.
     const TYPES = [
       { id: 'agua', name: 'Agua', dot: 0x3aa7ff, edge: 0xcdeaff, top: 0x3aa7ff,
-        shades: [rgba(0x1c4f9c, .9), rgba(0x2a6fc4, .82), rgba(0x3f8fe0, .74), rgba(0x6bb6f2, .66), rgba(0xb5e3ff, .58)],
-        face: [rgba(0x143c7a, .92), rgba(0x1f5aa8, .88)], foam: rgba(0xeaf8ff, .95), crust: 0 },
+        shades: [rgba(0x12408a, .93), rgba(0x1c5aa8, .87), rgba(0x2c78c8, .79), rgba(0x4a98e0, .69), rgba(0x78bdf0, .57), rgba(0xa8d8f8, .43), rgba(0xcfeaff, .28)],
+        face: [rgba(0x143c7a, .93), rgba(0x1f5aa8, .88)], foam: rgba(0xeaf8ff, .95), spec: rgba(0xffffff, .95), crust: 0 },
       { id: 'lava', name: 'Lava', dot: 0xff6a1a, edge: 0xffd27a, top: 0xff6a1a,
-        shades: [rgba(0x6b1405, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff9a2e, 1), rgba(0xffe08a, 1)],
-        face: [rgba(0x8a1c06, 1), rgba(0xc23a0e, 1)], foam: rgba(0xfff0b0, 1), crust: rgba(0x2e0b04, 1) },
+        shades: [rgba(0x4a0f04, 1), rgba(0x7a1a06, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff7a24, 1), rgba(0xffa63a, 1), rgba(0xffd66a, 1)],
+        face: [rgba(0x8a1c06, 1), rgba(0xc23a0e, 1)], foam: rgba(0xfff0b0, 1), spec: rgba(0xfff6c8, 1), crust: rgba(0x2e0b04, 1) },
       { id: 'limo', name: 'Limo', dot: 0x7be04a, edge: 0xd8ff9e, top: 0x7be04a,
-        shades: [rgba(0x2f7d1c, .95), rgba(0x47a52a, .92), rgba(0x68c93c, .9), rgba(0x93e65c, .88), rgba(0xc9ff9a, .86)],
-        face: [rgba(0x24611a, .96), rgba(0x37882a, .94)], foam: rgba(0xe6ffc0, .97), crust: 0 },
+        shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x9ae86a, .84), rgba(0xc2f89a, .78)],
+        face: [rgba(0x24611a, .97), rgba(0x37882a, .95)], foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95), crust: 0 },
     ];
     const SIN = new Uint8Array(64);                       // onda 0..15 para las ondulaciones
     for (let i = 0; i < 64; i++) SIN[i] = Math.round(7.5 + 7.5 * Math.sin((i / 64) * Math.PI * 2));
@@ -535,6 +600,8 @@ const FLUIDOS_DEF = {
     const EPSC = 0.02;                  // profundidad mínima de una celda para pintarla
     const DT = 1 / 30;                  // paso de simulación fijo
     const MAX_CLONES = 240;
+    const FOAM_SPEED = 0.45;            // flujo por celda a partir del cual hay espuma de frente
+    const AV_RADIUS = 0.26;             // radio (baldosas) que ocupa un avatar en el agua
 
     // ---------------------------------------------------------------- estado
     const cfg = {
@@ -542,10 +609,12 @@ const FLUIDOS_DEF = {
       flow: Number(ctx.storage.get('caudal', 2)) || 2,
       visc: Number(ctx.storage.get('visc', 0.5)),
       grid: !!ctx.storage.get('rejilla', false),
+      solid: !!ctx.storage.get('solidos', false),     // false: el agua pasa por debajo de los muebles (suelo real)
       mode: 'verter',
       paused: false,
     };
     if (!Number.isFinite(cfg.visc)) cfg.visc = 0.5;
+    const nudge = { x: Number(ctx.storage.get('nx', 0)) | 0, y: Number(ctx.storage.get('ny', 0)) | 0 };
 
     let map = null;                 // { width, height, raw, at }
     let floor = null;               // { width, height, heights, at }
@@ -553,7 +622,7 @@ const FLUIDOS_DEF = {
     let floorH = null;              // alturas del suelo (sin furnis) por baldosa
     let maxH = 1;
     let subSteps = 2;
-    const avatars = new Map();      // índice -> { x, y, z, since, moving, posture }
+    const avatars = new Map();      // índice -> { x, y, z, since, moving, posture, fx, fy, tx, ty, t0, lastCell, arrived, miss }
     const badHeaders = new Set();
     let loggedUpd = 0;
     let terrainDirty = true;
@@ -563,7 +632,7 @@ const FLUIDOS_DEF = {
 
     function applyViscosity() {
       if (!fl) return;
-      const m = 0.25 + 1.5 * cfg.visc, base = [1.3, 5.5, 9], yl = [0, 0.05, 0.09];
+      const m = 0.25 + 1.5 * cfg.visc, base = [0.45, 5.5, 9], yl = [0, 0.05, 0.09];
       for (let k = 0; k < P.KINDS; k++) { fl.sim.kRate[k] = base[k] * m; fl.sim.yield[k] = (yl[k] * m) / fl.R; }
     }
 
@@ -573,25 +642,34 @@ const FLUIDOS_DEF = {
       for (let i = 0; i < floorH.length; i++) floorH[i] = useFloor ? floor.heights[i] : P.heightOf(map.raw[i]);
     }
 
+    /** Altura del suelo por la que corre el agua: la del suelo (los muebles no la retienen) o, con "Furnis sólidos", la de apilado. */
+    function applyGround() {
+      maxH = 1;
+      for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) {
+        const k = y * map.width + x, stack = P.heightOf(map.raw[k]), fh = floorH[k];
+        const g = stack >= 0 ? (cfg.solid || !(fh >= 0) ? stack : fh) : NaN;
+        fl.setGround(x, y, g);
+        if (g > maxH) maxH = g;
+      }
+      terrainDirty = true;
+    }
+
     function newRoom(m) {
       map = m;
       const R = P.chooseSubdiv(m.width, m.height);
       fl = new P.Fluid(m.width, m.height, R);
       subSteps = R >= 4 ? 3 : 2;
-      maxH = 1;
-      for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
-        const hh = P.heightOf(m.raw[y * m.width + x]);
-        if (hh >= 0) { fl.setGround(x, y, hh); if (hh > maxH) maxH = hh; }
-      }
+      buildFloorH();
+      applyGround();
       fl.clear();
       applyViscosity();
-      buildFloorH();
       wetList = new Int32Array(fl.sim.N);
       bandStart = new Int32Array(Math.ceil((fl.sim.W + fl.sim.H) / R) + 2);
+      VD = new Float32Array((fl.sim.W + 1) * (fl.sim.H + 1)); VL = new Float32Array(VD.length);
       disposeBands();
       particles.n = 0;
       avatars.clear();
-      geo = null; floorNodes = []; geoKey = '';
+      geo = null; base = null; corr.x = corr.y = 0; corrCand = null; floorNodes = []; geoKey = '';
       terrainDirty = true;
       ctx.log(`rejilla fina ${R}×${R} (${fl.sim.W}×${fl.sim.H} celdas)`);
     }
@@ -623,8 +701,7 @@ const FLUIDOS_DEF = {
           for (const c of up.changes) {
             map.raw[c.y * map.width + c.x] = c.v;
             const hh = P.heightOf(c.v);
-            fl.setGround(c.x, c.y, hh);
-            if (hh > maxH) maxH = hh;
+            if (cfg.solid || !(hh >= 0)) { fl.setGround(c.x, c.y, hh); if (hh > maxH) maxH = hh; }
           }
           terrainDirty = true;
           if (loggedUpd++ < 3) ctx.log(`actualización de alturas (cabecera ${id}): ${up.changes.length} baldosas`);
@@ -637,7 +714,7 @@ const FLUIDOS_DEF = {
         const fresh = map && now - map.at < 5000;
         if (!fresh) { floor = fm; ctx.log(`mapa del suelo (cabecera ${id}): ${fm.width}×${fm.height}, a la espera del mapa de alturas`); }
         else if (map.width === fm.width && map.height === fm.height) {
-          floor = fm; buildFloorH(); geoKey = '';
+          floor = fm; buildFloorH(); applyGround(); geoKey = '';
           ctx.log(`mapa del suelo (cabecera ${id}): ${fm.width}×${fm.height}`);
         } else ctx.log('mapa del suelo ignorado: no coincide con el mapa de alturas', `${fm.width}×${fm.height}`);
         return;
@@ -647,8 +724,11 @@ const FLUIDOS_DEF = {
         if (us) {
           for (const u of us) {
             const a = avatars.get(u.index);
-            if (!a || a.x !== u.x || a.y !== u.y || a.z !== u.z || a.moving !== u.moving) avatars.set(u.index, { x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture });
-            else a.posture = u.posture;
+            if (a && a.x === u.x && a.y === u.y && a.z === u.z && a.moving === u.moving && a.tx === u.mvx && a.ty === u.mvy) { a.posture = u.posture; continue; }
+            avatars.set(u.index, {
+              x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture,
+              fx: u.x, fy: u.y, tx: u.mvx, ty: u.mvy, t0: now, lastCell: a ? a.lastCell : -1, arrived: !!(a && a.moving && !u.moving), miss: 0,
+            });
           }
         }
       }
@@ -656,7 +736,7 @@ const FLUIDOS_DEF = {
 
     // ---------------------------------------------------------------- Pixi: raíz con orden por profundidad, rejilla, partículas
     let root = null, gridG = null, hoverG = null, fxG = null, gClassWarn = 0, lastClassTry = 0;
-    let Sprite = null, Texture = null;
+    let Sprite = null, Texture = null, tmpMat = null;
     function ensureGraphics(layer) {
       if (!root || root.destroyed) {
         const now = performance.now();
@@ -680,11 +760,13 @@ const FLUIDOS_DEF = {
       if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(gridG, 1); layer.addChildAt(fxG, 2); layer.addChildAt(hoverG, 3); }
       return true;
     }
-    let tmpMat = null;
 
     // ---------------------------------------------------------------- calibración
-    let geo = null, geoSrc = '', geoKey = '', floorNodes = [], lastScan = -1e9, tagsLogged = false, lastAvatarFit = 0;
-    const diag = { floorFit: null, avatarFit: null, dOx: NaN, dOy: NaN };
+    // base = ajuste del plano del suelo (o de avatares); geo = base + corrección automática por avatares + ajuste manual.
+    let geo = null, base = null, baseSrc = '', geoKey = '', floorNodes = [], lastScan = -1e9, tagsLogged = false, lastAvatarFit = 0;
+    const corr = { x: 0, y: 0 };
+    let corrCand = null;
+    const diag = { dOx: NaN, dOy: NaN, n: 0 };
 
     function scanFloor(now) {
       lastScan = now;
@@ -728,54 +810,73 @@ const FLUIDOS_DEF = {
         if (!(bb.width > 0)) continue;
         samples.push({ x: a.x, y: a.y, z: a.z, cx: bb.x + bb.width / 2, bottom: bb.y + bb.height });
       }
-      return P.fitAvatars(samples, geo?.s || sceneScale() || 0, P.FOOT_DY);
+      diag.n = samples.length;
+      return P.fitAvatars(samples, base?.s || geo?.s || sceneScale() || 0, P.FOOT_DY);
+    }
+
+    function composeGeo() {
+      const g = { ...base, ox: base.ox + corr.x + nudge.x, oy: base.oy + corr.y + nudge.y };
+      const changed = !geo || Math.abs(geo.ox - g.ox) > 0.05 || Math.abs(geo.oy - g.oy) > 0.05 || Math.abs(geo.s - g.s) > 1e-4;
+      geo = g;
+      return changed;
     }
 
     function calibrate(now) {
       if (!floorNodes.length ? now - lastScan > 500 : now - lastScan > 4000) scanFloor(now);
       const box = floorBox();
-      let fit = null, changed = false;
       if (box && floorH) {
         const key = `${box.left.toFixed(1)},${box.right.toFixed(1)},${box.top.toFixed(1)}`;
-        if (key === geoKey && geo && geoSrc === 'plano') fit = geo;
-        else {
+        if (!(key === geoKey && base && baseSrc === 'plano')) {
           const f = P.fitFloor(P.floorExtents(map.width, map.height, (x, y) => floorH[y * map.width + x]), box);
-          if (f && f.s > 0.2 && f.s < 4) {
-            fit = f; geoKey = key;
-            changed = !geo || geoSrc !== 'plano' || Math.abs(geo.ox - f.ox) > 0.05 || Math.abs(geo.oy - f.oy) > 0.05 || Math.abs(geo.s - f.s) > 1e-4;
-            geo = f; geoSrc = 'plano';
-          }
+          if (f && f.s > 0.2 && f.s < 4) { base = f; baseSrc = 'plano'; geoKey = key; }
         }
       }
-      if (fit) {
+      if (base && baseSrc === 'plano') {
+        // El plano del suelo puede incluir grosor o bases de pared: se contrasta con avatares quietos y, si difieren > 2 px
+        // de forma estable, se corrige con ellos.
         if (now - lastAvatarFit > 1500) {
           lastAvatarFit = now;
           const af = avatarFit(now);
-          diag.avatarFit = af;
-          if (af) { diag.dOx = af.ox - fit.ox; diag.dOy = af.oy - fit.oy; }
+          if (af) {
+            const dx = af.ox - base.ox, dy = af.oy - base.oy;
+            diag.dOx = dx; diag.dOy = dy;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+              if (corrCand && Math.abs(dx - corrCand.x) < 1.5 && Math.abs(dy - corrCand.y) < 1.5) { corr.x = Math.round(dx); corr.y = Math.round(dy); }
+              corrCand = { x: dx, y: dy };
+            } else { corr.x = corr.y = 0; corrCand = null; }
+          }
         }
-        return changed;
-      }
-      if (now - lastAvatarFit > 500 || !geo) {
+      } else if (now - lastAvatarFit > 500 || !base) {
+        // Sin plano del suelo: avatares quietos.
         lastAvatarFit = now;
         const af = avatarFit(now);
-        diag.avatarFit = af;
-        if (af && (!geo || geoSrc !== 'avatares' || Math.abs(geo.ox - af.ox) > 0.3 || Math.abs(geo.oy - af.oy) > 0.3 || Math.abs(geo.s - af.s) > 1e-3)) {
-          geo = af; geoSrc = 'avatares'; return true;
+        if (af && (!base || baseSrc !== 'avatares' || Math.abs(base.ox - af.ox) > 0.3 || Math.abs(base.oy - af.oy) > 0.3 || Math.abs(base.s - af.s) > 1e-3)) {
+          base = af; baseSrc = 'avatares'; corr.x = corr.y = 0;
         }
       }
-      return false;
+      return base ? composeGeo() : false;
+    }
+
+    function recalibrate() {
+      corr.x = corr.y = 0; corrCand = null; base = null; geo = null; geoKey = ''; lastAvatarFit = 0; lastScan = -1e9; floorNodes = [];
+      diag.dOx = diag.dOy = NaN;
+      ctx.ui.toast('Calibrando de nuevo');
+    }
+    function setNudge(dx, dy) {
+      nudge.x = dx === 0 && dy === 0 ? 0 : nudge.x + dx; nudge.y = dx === 0 && dy === 0 ? 0 : nudge.y + dy;
+      ctx.storage.set('nx', nudge.x); ctx.storage.set('ny', nudge.y);
+      lastDiagText = '';
     }
 
     // ---------------------------------------------------------------- agua en píxeles
     // Una "banda" por cada R diagonales de celdas: un lienzo propio -> una textura -> un Sprite con zIndex = su clave de
     // profundidad. Las copias de los muebles/avatares que tapan el agua comparten la raíz y se ordenan con la misma clave.
     const bands = [];
-    let wetList = new Int32Array(0), bandStart = new Int32Array(0);
+    let wetList = new Int32Array(0), bandStart = new Int32Array(0), VD = new Float32Array(0), VL = new Float32Array(0);
     const wetBox = { x: 0, y: 0, width: 0, height: 0 };
-    let minKey = Infinity, wetCells = 0, rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0, frameNo = 0;
+    let minKey = Infinity, wetCells = 0, rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0;
 
-    function makeBand() { return { cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0 }; }
+    function makeBand() { return { cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, w: 0, h: 0, empty: true }; }
     function ensureBand(b, w, hh) {
       if (b.cv && w <= b.cw && hh <= b.ch) return;
       const cw = Math.max(b.cw, Math.ceil(w / 32) * 32), ch = Math.max(b.ch, Math.ceil(hh / 16) * 16);
@@ -801,12 +902,13 @@ const FLUIDOS_DEF = {
     }
 
     function renderWater(now, cheap) {
-      const sim = fl.sim, R = fl.R, WR = sim.W, HR = sim.H, S = sim.S, W = map.width;
+      const sim = fl.sim, R = fl.R, WR = sim.W, HR = sim.H, S = sim.S, W = map.width, VW = WR + 1;
       const s = geo.s, ox = geo.ox, oy = geo.oy;
-      const Hc = Math.max(1, Math.round((P.TH * s) / R)), Wc = 2 * Hc;
+      const Hc = Math.max(1, Math.round((P.TH * s) / R)), Wc = 2 * Hc, invWc = 1 / Wc, invHc = 1 / Hc;
       const stepX = (P.TW * s) / R, stepY = (P.TH * s) / R, Zs = geo.zk * s;
-      const D = sim.depth, Gd = sim.ground, open = sim.open, kindA = sim.kind;
-      const tick = Math.floor(now / 110), ph = tick * 2;
+      const D = sim.depth, Gd = sim.ground, open = sim.open, walk = sim.walk, kindA = sim.kind;
+      const fL = sim.fl, fR = sim.fr, fU = sim.fu, fD = sim.fd;
+      const tick = Math.floor(now / 110), ph = tick * 2, lightK = R * 4;
       const nb = Math.floor((WR + HR - 2) / R) + 1;
       let wx0 = Infinity, wy0 = Infinity, wx1 = -Infinity, wy1 = -Infinity, nWet = 0;
       minKey = Infinity;
@@ -843,6 +945,19 @@ const FLUIDOS_DEF = {
       wetCells = nWet;
       wetBox.x = wx0; wetBox.y = wy0; wetBox.width = wx1 - wx0; wetBox.height = wy1 - wy0;
 
+      // Valores en las esquinas de las celdas (profundidad y nivel): la superficie se interpola, sin escalones.
+      for (let vy = 0; vy <= HR; vy++) for (let vx = 0; vx <= WR; vx++) {
+        let sd = 0, sl = 0, n = 0;
+        for (let q = 0; q < 4; q++) {
+          const cx = vx - 1 + (q & 1), cy = vy - 1 + (q >> 1);
+          if (cx < 0 || cy < 0 || cx >= WR || cy >= HR) continue;
+          const i = (cy + 1) * S + cx + 1;
+          if (!open[i]) continue;
+          sd += D[i]; sl += Gd[i] + D[i]; n++;
+        }
+        VD[vy * VW + vx] = n ? sd / n : 0; VL[vy * VW + vx] = n ? sl / n : 0;
+      }
+
       for (let k = 0; k < nb; k++) {
         const b = bands[k];
         if (b.empty) continue;
@@ -853,19 +968,12 @@ const FLUIDOS_DEF = {
           const i = wetList[q], cx = (i % S) - 1, cy = ((i / S) | 0) - 1, cd = cx + cy;
           const dep = D[i], L = Gd[i] + dep, kind = kindA[i], T = TYPES[kind], pal = T.shades;
           const X = Math.round(ox + (cx - cy) * stepX) - bx, Y = Math.round(oy + cd * stepY - L * Zs) - by;
-          // vecinas: nivel de superficie para la luz y para las paredes
           const jl = i - 1, jr = i + 1, ju = i - S, jd = i + S;
-          const Ll = open[jl] ? Gd[jl] + D[jl] : L, Lr = open[jr] ? Gd[jr] + D[jr] : L, Lu = open[ju] ? Gd[ju] + D[ju] : L, Ld = open[jd] ? Gd[jd] + D[jd] : L;
-          const lit = (Lr + Ld - Ll - Lu) * R * 5;                 // luz desde arriba-izquierda: sube hacia la derecha-abajo = clara
-          let sh = kind === 1 ? 3 : dep > 0.5 ? 1 : dep > 0.18 ? 2 : 3;
-          if (lit > 0.5) sh++; else if (lit < -0.5) sh--;
-          if (sh < 0) sh = 0; else if (sh > 4) sh = 4;
 
-          // paredes frontales hasta el nivel de la vecina (la de abajo-izquierda y la de abajo-derecha)
+          // paredes frontales: de la superficie a max(superficie vecina, suelo propio); nunca hacia fuera de la sala ni bajo el suelo
           for (let f = 0; f < 2; f++) {
             const j = f === 0 ? jd : jr;
-            const lj = open[j] ? Gd[j] + D[j] : Gd[i];
-            const fpx = Math.round(Math.min(dep, L - lj) * Zs);
+            const fpx = Math.round(P.faceHeight(dep, L, Gd[j] + D[j], walk[j]) * Zs);
             if (fpx < 1) continue;
             const fc = T.face;
             for (let xx = 0; xx < Wc; xx++) {
@@ -875,27 +983,52 @@ const FLUIDOS_DEF = {
             }
           }
 
-          // cima: rombo de 2·Wc × 2·Hc con ondulación (patrón ordenado que se mueve)
+          // esquinas de la celda: profundidad y nivel interpolables
+          const vi = cy * VW + cx;
+          const d00 = VD[vi], d10 = VD[vi + 1], d01 = VD[vi + VW], d11 = VD[vi + VW + 1];
+          const l00 = VL[vi], l10 = VL[vi + 1], l01 = VL[vi + VW], l11 = VL[vi + VW + 1];
+          const Kd = d00 - d10 - d01 + d11, Kl = l00 - l10 - l01 + l11;
+          const fast = fL[i] + fR[i] + fU[i] + fD[i] > FOAM_SPEED;
           const gx0 = bx + X;
           for (let r = 0; r < 2 * Hc; r++) {
             const hw = (r < Hc ? 2 * (r + 1) : 2 * (2 * Hc - r)) + 1;
             const y = Y + r;
             if (y < 0 || y >= bh) continue;
-            const gy = by + y, row = y * stride;
+            const gy = by + y, row = y * stride, rr = (r + 0.5) * invHc;
             let xa = X - hw, xb = X + hw;
             if (xa < 0) xa = 0; if (xb > stride) xb = stride;
-            if (cheap) { const c = pal[sh]; for (let x = xa; x < xb; x++) u32[row + x] = c; continue; }
+            if (cheap) {
+              const vi0 = 6 * 0.45 / (dep + 0.45), c0 = pal[vi0 > 6 ? 6 : vi0 | 0];
+              for (let x = xa; x < xb; x++) u32[row + x] = c0;
+              continue;
+            }
             const yph = gy * 5 + ph, yb = (gy & 3) << 2;
             for (let x = xa; x < xb; x++) {
-              const gx = bx + x, w = SIN[(gx * 3 + yph) & 63], t = BAYER[(gx & 3) | yb];
+              const u = (x + 0.5 - X) * invWc;
+              let a = (u + rr) * 0.5, bb = (rr - u) * 0.5;
+              if (a < 0) a = 0; else if (a > 1) a = 1;
+              if (bb < 0) bb = 0; else if (bb > 1) bb = 1;
+              const gx = gx0 - X + x, w = SIN[(gx * 3 + yph) & 63], t = BAYER[(gx & 3) | yb];
+              const dp = d00 + a * (d10 - d00) + bb * (d01 - d00) + a * bb * Kd;
+              let light = ((l10 - l00) + bb * Kl + (l01 - l00) + a * Kl) * lightK;   // luz arriba-izquierda: sube hacia delante = más clara
+              if (light > 1.3) light = 1.3; else if (light < -1.3) light = -1.3;
               let c;
-              if (kind === 1) c = w < t - 7 ? T.crust : pal[Math.min(4, sh + 1 + (w > t + 8 ? 1 : 0))];
-              else c = pal[w > t + 6 ? Math.min(4, sh + 1) : sh];
+              if (kind === 1) {
+                if (w < t - 7) c = T.crust;
+                else { let v = 3.4 + light * 0.9 + (w - 7.5) * 0.05 + (dp < 0.1 ? 1.2 : 0); v = v < 0 ? 0 : v; let ix = (v + (t + 0.5) * 0.0625) | 0; c = pal[ix > 6 ? 6 : ix]; }
+              } else {
+                let v = 6 * 0.45 / (dp + 0.45) + light + (w - 7.5) * 0.045;          // más profundo = más oscuro; más somero = más transparente
+                v = v < 0 ? 0 : v;
+                let ix = (v + (t + 0.5) * 0.0625) | 0;
+                c = pal[ix > 6 ? 6 : ix];
+                if (light > 0.9 && t < 4 && w > 10) c = T.spec;                       // brillo especular
+              }
+              if (fast && w > t + 7) c = T.foam;                                       // espuma en el frente que se mueve
               u32[row + x] = c;
             }
           }
-          // orilla: 1 px en las aristas que dan a celdas secas o fuera de la sala
-          const foam = T.foam, dry = (j) => !open[j] || !(D[j] > EPSC);
+          // orilla / menisco: 1 px en las aristas que dan a celdas secas, ocupadas por un avatar o fuera de la sala
+          const foam = T.foam, dry = (j) => !walk[j] || !(D[j] > EPSC);
           if (dry(ju)) for (let dx = 0; dx < Wc; dx++) { const x = X + dx, y = Y + (dx >> 1); if (y >= 0 && y < bh && x < stride) u32[y * stride + x] = foam; }
           if (dry(jl)) for (let dx = 1; dx <= Wc; dx++) { const x = X - dx, y = Y + (dx >> 1); if (y >= 0 && y < bh && x >= 0) u32[y * stride + x] = foam; }
           if (dry(jd)) for (let dx = 0; dx < Wc; dx++) { const x = X - Wc + dx, y = Y + Hc + (dx >> 1); if (y >= 0 && y < bh && x >= 0) u32[y * stride + x] = foam; }
@@ -1011,8 +1144,8 @@ const FLUIDOS_DEF = {
       hoverG.fill({ color: col, alpha: 0.25 }); hoverG.stroke({ width: 2, color: col, alpha: 0.95 });
     }
 
-    // ---------------------------------------------------------------- partículas (píxeles enteros)
-    const MAXP = 200;
+    // ---------------------------------------------------------------- partículas (píxeles enteros): gotas, salpicaduras, espuma
+    const MAXP = 320;
     const particles = { n: 0, x: new Float32Array(MAXP), y: new Float32Array(MAXP), vx: new Float32Array(MAXP), vy: new Float32Array(MAXP),
       life: new Float32Array(MAXP), type: new Uint8Array(MAXP), kind: new Uint8Array(MAXP), tx: new Int16Array(MAXP), ty: new Int16Array(MAXP), floorY: new Float32Array(MAXP) };
     function spawn(type, x, y, vx, vy, life, kind, tx, ty, floorY) {
@@ -1022,6 +1155,11 @@ const FLUIDOS_DEF = {
       particles.type[k] = type; particles.kind[k] = kind; particles.tx[k] = tx; particles.ty[k] = ty; particles.floorY[k] = floorY;
     }
     const tileCenter = (x, y) => ({ x: geo.ox + (x - y) * P.TW * geo.s, y: geo.oy + (x + y + 1) * P.TH * geo.s - fl.levelAt(x, y) * geo.zk * geo.s });
+    /** Pantalla (global) de un punto en baldosas continuas (px, py) sobre la superficie del agua. */
+    const surfaceAt = (px, py) => ({ x: geo.ox + (px - py) * P.TW * geo.s, y: geo.oy + (px + py) * P.TH * geo.s - fl.levelAt(Math.floor(px), Math.floor(py)) * geo.zk * geo.s });
+    function splash(sx, sy, n, kind, power) {
+      for (let q = 0; q < n; q++) spawn(1, sx + (Math.random() - 0.5) * 6, sy, (Math.random() - 0.5) * 90 * power, -(50 + Math.random() * 90) * power, 0.5, kind, 0, 0, sy + 2);
+    }
     let dropAcc = 0, bubbleAcc = 0;
     function updateParticles(dt) {
       const pr = particles;
@@ -1030,12 +1168,12 @@ const FLUIDOS_DEF = {
         pr.vy[k] += 700 * dt;
         pr.x[k] += pr.vx[k] * dt; pr.y[k] += pr.vy[k] * dt;
         let dead = pr.life[k] <= 0;
-        if (!dead && pr.type[k] === 0 && pr.y[k] >= pr.floorY[k]) {             // gota que llega a la superficie: salpicadura y onda
-          fl.ripple(pr.tx[k], pr.ty[k], 0.35);
-          for (let q = 0; q < 3; q++) spawn(1, pr.x[k], pr.floorY[k], (Math.random() - 0.5) * 70, -60 - Math.random() * 70, 0.35, pr.kind[k], 0, 0, pr.floorY[k] + 2);
+        if (!dead && pr.type[k] === 0 && pr.y[k] >= pr.floorY[k]) {             // gota que llega a la superficie: salpicadura, rocío y ondas
+          fl.ripple(pr.tx[k], pr.ty[k], 0.5);
+          splash(pr.x[k], pr.floorY[k], 7, pr.kind[k], 1);
           dead = true;
-        } else if (!dead && pr.type[k] === 1 && pr.y[k] >= pr.floorY[k]) dead = true;
-        if (dead) {                                                               // quitar intercambiando con el último
+        } else if (!dead && pr.type[k] === 1 && pr.vy[k] > 0 && pr.y[k] >= pr.floorY[k]) dead = true;
+        if (dead) {
           const l = --pr.n;
           if (k !== l) for (const a of [pr.x, pr.y, pr.vx, pr.vy, pr.life, pr.type, pr.kind, pr.tx, pr.ty, pr.floorY]) a[k] = a[l];
           k--;
@@ -1054,14 +1192,57 @@ const FLUIDOS_DEF = {
       }
     }
 
+    // ---------------------------------------------------------------- avatares: apartan el agua y dejan estela
+    const avObs = new Int32Array(4096);
+    let lastPurge = 0;
+    function purgeAvatars(now) {
+      lastPurge = now;
+      if (!idCheck.ok) return;                      // sin confirmar id = índice no se puede saber quién se ha ido
+      for (const [idx, a] of avatars) {
+        if (room.object(idx)) { a.miss = 0; continue; }
+        if (++a.miss >= 3) avatars.delete(idx);
+      }
+    }
+    function updateAvatars(now, wet) {
+      if (!wet) { if (fl.obs.size) fl.setObstacles(avObs, 0); return; }
+      const sim = fl.sim, R = fl.R, W = map.width, ahead = Math.max(1, Math.round(R / 2)), ring = Math.max(1, Math.round(R * 0.75));
+      let n = 0;
+      for (const [, a] of avatars) {
+        if (a.posture) continue;                                              // sentado o tumbado: no aparta el agua del suelo
+        const fh = floorH[a.y * W + a.x];
+        if (a.z - (fh >= 0 ? fh : 0) > 0.45) continue;                         // subido a un mueble
+        const p = P.avatarPos(a, now);
+        n = P.discCells(sim.W, sim.H, R, p.x, p.y, AV_RADIUS, avObs, n);
+        const cx = Math.floor(p.x * R), cy = Math.floor(p.y * R), cell = cy * sim.W + cx;
+        const sdx = Math.sign(a.tx - a.fx), sdy = Math.sign(a.ty - a.fy);
+        if (cell !== a.lastCell) {
+          a.lastCell = cell;
+          if (a.moving && (sdx || sdy)) {
+            if (sdx) fl.pushCell(cx + sdx * ahead, cy + sdy * ahead, sdx, 0, 0.7);             // proa
+            if (sdy) fl.pushCell(cx + sdx * ahead, cy + sdy * ahead, 0, sdy, 0.7);
+            fl.rippleCell(cx - sdx * ahead, cy - sdy * ahead, 0.35);                            // estela
+            if (fl.levelAt(Math.floor(p.x), Math.floor(p.y)) - fl.groundAt(Math.floor(p.x), Math.floor(p.y)) > 0.05) {
+              const sp = surfaceAt(p.x, p.y);
+              splash(sp.x, sp.y, 2, fl.sim.kind[sim.idx(cx, cy)] | 0, 0.5);
+            }
+          }
+        }
+        if (a.arrived) {                                                           // llega y se para: un anillo
+          a.arrived = false;
+          for (const [ox2, oy2] of [[ring, 0], [-ring, 0], [0, ring], [0, -ring]]) fl.rippleCell(cx + ox2, cy + oy2, 0.4);
+        }
+      }
+      fl.setObstacles(avObs, n);
+    }
+
     // ---------------------------------------------------------------- bucle por fotograma
-    let lastT = performance.now(), acc = 0, lastStatus = 0, lastLayerKey = '', hoverDirty = true, gridDirty = true;
+    let lastT = performance.now(), acc = 0, lastStatus = 0, lastLayerKey = '', hoverDirty = true, gridDirty = true, fxDirty = false;
     let dragging = false, pourTile = null;
 
     function frameCb() {
       const now = performance.now();
       const dtReal = Math.min(0.1, (now - lastT) / 1000);
-      lastT = now; frameNo++;
+      lastT = now;
       if (!map || !fl) { status(now); return; }
       const layer = room._pixiLayer();
       if (!layer || !ensureGraphics(layer)) { status(now); return; }
@@ -1074,15 +1255,15 @@ const FLUIDOS_DEF = {
       view = { ox: lo.x, oy: lo.y, s: geo.s * ls, p0x: p0.x, p0y: p0.y, ls };
       const lk = `${view.ox.toFixed(2)},${view.oy.toFixed(2)},${view.s.toFixed(4)}`;
       if (lk !== lastLayerKey) { lastLayerKey = lk; geoChanged = true; }
+      if (now - lastPurge > 2000) purgeAvatars(now);
 
       // Verter: caudal continuo y gotas que caen del puntero.
       if (dragging && cfg.mode === 'verter' && pourTile && !cfg.paused) {
         fl.addVolume(pourTile.x, pourTile.y, cfg.flow * dtReal, cfg.type);
-        dropAcc += dtReal * (10 + cfg.flow * 8);
+        dropAcc += dtReal * (14 + cfg.flow * 10);
         const c = tileCenter(pourTile.x, pourTile.y);
         while (dropAcc >= 1) { dropAcc -= 1; spawn(0, c.x + (Math.random() - 0.5) * 20 * geo.s, c.y - (60 + Math.random() * 30) * geo.s, 0, 60, 2, cfg.type, pourTile.x, pourTile.y, c.y); }
       }
-      // Fuentes: burbujas.
       if (fl.srcTiles.size && !cfg.paused) {
         bubbleAcc += dtReal * 6;
         while (bubbleAcc >= 1) {
@@ -1091,6 +1272,8 @@ const FLUIDOS_DEF = {
           spawn(1, c.x + (Math.random() - 0.5) * 16 * geo.s, c.y, (Math.random() - 0.5) * 20, -50 - Math.random() * 30, 0.4, it.kind, 0, 0, c.y + 4);
         }
       }
+      const wet0 = fl.sim.total > 1e-4;
+      if (!cfg.paused) updateAvatars(now, wet0);
       if (particles.n) updateParticles(dtReal);
 
       // Simulación con paso fijo, desacoplada del dibujo.
@@ -1113,7 +1296,6 @@ const FLUIDOS_DEF = {
       }
       root.visible = wet;
       if (wet) {
-        // posición de las bandas (píxeles enteros del cuarto de la sala) y copias de lo que tapa el agua
         for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.scale.set(ls); b.sprite.position.set(Math.round(p0.x + b.bx * ls), Math.round(p0.y + b.by * ls)); }
         if (now - lastOcc > 120 || geoChanged) pickOccluders(now);
         syncClones(layer);
@@ -1126,7 +1308,6 @@ const FLUIDOS_DEF = {
       if (particles.n || fxDirty) { drawParticles(); fxDirty = particles.n > 0; }
       status(now);
     }
-    let fxDirty = false;
     ctx.onCleanup(target.beforeRender(frameCb));
 
     // ---------------------------------------------------------------- ratón (Mayús + clic)
@@ -1233,7 +1414,10 @@ const FLUIDOS_DEF = {
       oninput: () => { cfg.visc = Number(viscIn.value); ctx.storage.set('visc', cfg.visc); applyViscosity(); renderVals(); } });
     const gridIn = h('input', { type: 'checkbox', id: 'fl-grid', checked: cfg.grid,
       onchange: () => { cfg.grid = gridIn.checked; ctx.storage.set('rejilla', cfg.grid); gridDirty = true; } });
+    const solidIn = h('input', { type: 'checkbox', id: 'fl-solid', checked: cfg.solid,
+      onchange: () => { cfg.solid = solidIn.checked; ctx.storage.set('solidos', cfg.solid); if (fl) applyGround(); } });
     const pauseBtn = h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': 'false', onclick: () => { cfg.paused = !cfg.paused; pauseBtn.setAttribute('aria-pressed', String(cfg.paused)); } }, 'Pausa');
+    const nb = (label, dx, dy, tip) => h('button', { class: 'fl-tab', type: 'button', title: tip, 'aria-label': tip, onclick: () => setNudge(dx, dy) }, label);
 
     panel.body.append(
       statusEl,
@@ -1242,6 +1426,9 @@ const FLUIDOS_DEF = {
       h('div', { style: 'margin-top:8px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Caudal'), flowVal), flowIn),
       h('div', { style: 'margin-top:4px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Viscosidad'), viscVal), viscIn),
       h('div', { class: 'pi-row', style: 'margin-top:8px' }, h('label', { for: 'fl-grid', class: 'pi-muted' }, 'Ver rejilla'), gridIn, pauseBtn),
+      h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua sube sobre ellos)'), solidIn),
+      h('div', { class: 'fl-tabs', style: 'margin-top:8px' }, h('button', { class: 'fl-tab', type: 'button', onclick: () => recalibrate() }, 'Calibrar'),
+        nb('◀', -1, 0, 'Mover 1 px a la izquierda'), nb('▶', 1, 0, 'Mover 1 px a la derecha'), nb('▲', 0, -1, 'Mover 1 px arriba'), nb('▼', 0, 1, 'Mover 1 px abajo'), nb('0', 0, 0, 'Quitar el ajuste manual')),
       h('div', { class: 'pi-muted', style: 'font-size:11.5px;margin-top:8px;line-height:1.45' },
         'Mayús + clic (o arrastrar) sobre el suelo usa la herramienta. Fuente y Desagüe: otra vez sobre la misma baldosa la quita. Solo lo ves tú.'),
       diagEl,
@@ -1267,11 +1454,13 @@ const FLUIDOS_DEF = {
       if (text !== lastStatusText) { lastStatusText = text; statusEl.textContent = text; statusEl.classList.toggle('warn', warn); }
       let dt = '';
       if (geo) {
-        dt = `calibración: ${geoSrc === 'plano' ? 'plano del suelo' : 'avatares'} · zoom ${geo.s.toFixed(2)}`;
-        if (Number.isFinite(diag.dOx)) dt += `\nplano vs avatares: Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
+        dt = `calibración: ${baseSrc === 'plano' ? 'plano del suelo' : 'avatares'} · zoom ${geo.s.toFixed(2)}`;
+        if (Number.isFinite(diag.dOx)) dt += `\nplano vs avatares (${diag.n}): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
+        dt += `\najuste: auto ${corr.x},${corr.y} · manual ${nudge.x},${nudge.y} px`;
         if (fl) dt += `\nrejilla ${fl.R}×${fl.R} · celdas mojadas ${wetCells} · dibujo ${renderCost.toFixed(1)} ms · copias ${clones.size}`;
+        dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap)'}`;
       }
-      if (idCheck.ok + idCheck.bad) dt += `${dt ? '\n' : ''}avatar id = índice: ${idCheck.ok} sí / ${idCheck.bad} no`;
+      if (idCheck.ok + idCheck.bad) dt += `${dt ? '\n' : ''}avatar id = índice: ${idCheck.ok} sí / ${idCheck.bad} no · ${avatars.size} seguidos`;
       if (dt !== lastDiagText) { lastDiagText = dt; diagEl.textContent = dt; }
     }
 
