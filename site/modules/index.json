@@ -3,7 +3,7 @@
     {
       "id": "fluidos",
       "name": "Fluidos",
-      "description": "Agua, lava o limo hechos de partículas: llenan la sala, caen por las escaleras, rodean muebles y avatares.",
+      "description": "Agua, lava o slime hechos de partículas: llenan la sala, caen por las escaleras, rodean muebles y avatares.",
       "version": "2.0.9",
       "author": "Habbui",
       "url": "https://habbui.deniolabs.dev/modules/fluidos.js"

@@ -1,4 +1,4 @@
-// Fluidos: agua, lava o limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares.
+// Fluidos: agua, lava o slime hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares.
 // Todo es local: solo lo ves tú. No envía ningún paquete ni cambia nada para los demás.
 //
 // Se instala desde el menú de Habbui Studio (Alt+H → Instalar módulo → este archivo, o la URL
@@ -1515,7 +1515,7 @@ const Pure = makePure();
 const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
-  description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
+  description: 'Agua, lava y slime hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
   version: '2.0.9',
   author: 'Habbui',
 
@@ -1540,7 +1540,7 @@ const FLUIDOS_DEF = {
       { id: 'lava', name: 'Lava', dot: 0xff6a1a, top: 0xff6a1a, edge: 0xffd27a,
         shades: [rgba(0x4a0f04, 1), rgba(0x7a1a06, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff7a24, 1), rgba(0xff9430, 1), rgba(0xff8a2a, .88)],
         rim: rgba(0xffe9a0, 1), foam: rgba(0xfff0b0, 1), spec: rgba(0xfff6c8, 1) },
-      { id: 'limo', name: 'Limo', dot: 0x7be04a, top: 0x7be04a, edge: 0xd8ff9e,
+      { id: 'limo', name: 'Slime', dot: 0x7be04a, top: 0x7be04a, edge: 0xd8ff9e,
         shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x6cd03c, .8), rgba(0x7ee04e, .62)],
         rim: rgba(0xb4f080, .95), foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95) },
       // 3: piedra (lava enfriada por el agua); no se puede verter, solo nace de la reacción
