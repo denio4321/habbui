@@ -1,4 +1,4 @@
-// Fluidos: agua, lava o limo que fluyen por el suelo de la sala respetando la altura de las baldosas y de los furnis.
+// Fluidos: agua, lava o limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares.
 // Todo es local: solo lo ves tú. No envía ningún paquete ni cambia nada para los demás.
 //
 // Se instala desde el menú de Habbui Studio (Alt+H → Instalar módulo → este archivo, o la URL
@@ -8,7 +8,7 @@
 // El mapa de alturas lo manda el servidor al entrar en la sala: si el panel dice que aún no lo ha visto,
 // sal de la sala y vuelve a entrar.
 //
-// Estructura: la lógica pura (paquetes, simulación, geometría) está en `Pure` y se exporta para las pruebas
+// Estructura: la lógica pura (paquetes, partículas, geometría) está en `Pure` y se exporta para las pruebas
 // (fluidos.test.mjs). El resto de setup() solo une eso con el cliente: Pixi, ratón y panel.
 
 const Pure = (function () {
@@ -229,276 +229,7 @@ const Pure = (function () {
     return { s, ox, oy, zk, n: samples.length };
   }
 
-  // ------------------------------------------------------------------ simulación (tuberías virtuales)
-  // Rejilla con un borde cerrado de 1 baldosa para no comprobar límites. Índice: (y + 1) * S + x + 1.
-  const KINDS = 3;                           // 0 agua, 1 lava, 2 limo
-  const G = 18;                              // "gravedad": baldosas por segundo²
-  const SETTLE = 5e-5;                       // cambio de profundidad por subpaso por debajo del cual está quieto
-  const SETTLE_STEPS = 24;
-  const DRAIN_RATE = 5;                      // volumen por segundo que quita un desagüe
 
-  class Sim {
-    constructor(W, H, g = G) {
-      this.W = W; this.H = H; this.S = W + 2; this.g = g;
-      const N = this.S * (H + 2);
-      this.N = N;
-      this.ground = new Float32Array(N);
-      this.depth = new Float32Array(N);
-      this.open = new Uint8Array(N);
-      this.block = new Uint8Array(N);       // obstáculos móviles (avatares): el agua se aparta
-      this.walk = new Uint8Array(N);        // open && !block: por donde puede fluir el agua
-      this.kind = new Uint8Array(N);
-      this.fl = new Float32Array(N); this.fr = new Float32Array(N);
-      this.fu = new Float32Array(N); this.fd = new Float32Array(N);
-      this.sources = [];                    // { i, rate, kind }
-      this.drains = [];                     // { i }
-      this.kRate = [1.3, 5.5, 9];           // amortiguación de los flujos por segundo y tipo
-      this.yield = [0, 0.05, 0.09];         // desnivel mínimo para que empiece a fluir (lava y limo se amontonan)
-      this.openCount = 0;
-      this.total = 0;                       // volumen total tras el último subpaso
-      this.capPerTile = 8;                  // las fuentes se paran si hay más volumen medio que esto
-      this.quiet = 0;
-      this.awake = false;
-      this.maxDelta = 0;
-      this._damp = new Float64Array(KINDS);
-    }
-    idx(x, y) { return (y + 1) * this.S + x + 1; }
-    inside(x, y) { return x >= 0 && y >= 0 && x < this.W && y < this.H; }
-    wake() { this.quiet = 0; this.awake = true; }
-    levelAt(x, y) { const i = this.idx(x, y); return this.ground[i] + this.depth[i]; }
-    depthAt(x, y) { return this.depth[this.idx(x, y)]; }
-    volume() { let v = 0; const d = this.depth; for (let i = 0; i < this.N; i++) v += d[i]; return v; }
-
-    /** Altura del suelo (stacking) de una baldosa; NaN o negativo la quita de la sala (su agua va a las vecinas). */
-    setGround(x, y, h) {
-      if (!this.inside(x, y)) return;
-      const i = this.idx(x, y), S = this.S;
-      if (!(h >= 0)) {
-        if (this.open[i]) {
-          const nb = [i - 1, i + 1, i - S, i + S].filter((j) => this.walk[j]);
-          const d = this.depth[i];
-          if (nb.length && d > 0) for (const j of nb) { this.depth[j] += d / nb.length; this.kind[j] = this.kind[i]; }
-          this.open[i] = 0; this.walk[i] = 0; this.block[i] = 0; this.openCount--;
-          this.depth[i] = 0; this.fl[i] = this.fr[i] = this.fu[i] = this.fd[i] = 0;
-        }
-        this.ground[i] = 0;
-      } else {
-        if (!this.open[i]) { this.open[i] = 1; this.openCount++; }
-        this.walk[i] = this.block[i] ? 0 : 1;
-        this.ground[i] = h;
-      }
-      this.wake();
-    }
-
-    addVolume(x, y, v, kind = 0) {
-      if (!this.inside(x, y) || !(v > 0)) return 0;
-      const i = this.idx(x, y);
-      if (!this.walk[i]) return 0;
-      if (this.depth[i] < 0.02 || v > this.depth[i]) this.kind[i] = kind;
-      this.depth[i] += v;
-      this.total += v;
-      this.wake();
-      return v;
-    }
-
-    addSource(x, y, rate, kind = 0) {
-      if (!this.inside(x, y) || !this.open[this.idx(x, y)]) return false;
-      const i = this.idx(x, y);
-      this.sources = this.sources.filter((s) => s.i !== i);
-      this.sources.push({ i, rate, kind });
-      this.wake();
-      return true;
-    }
-    addDrain(x, y) {
-      if (!this.inside(x, y) || !this.open[this.idx(x, y)]) return false;
-      const i = this.idx(x, y);
-      if (!this.drains.some((d) => d.i === i)) this.drains.push({ i });
-      this.wake();
-      return true;
-    }
-    removeAt(x, y) {
-      const i = this.idx(x, y), n = this.sources.length + this.drains.length;
-      this.sources = this.sources.filter((s) => s.i !== i);
-      this.drains = this.drains.filter((d) => d.i !== i);
-      return this.sources.length + this.drains.length !== n;
-    }
-    hasSource(x, y) { const i = this.idx(x, y); return this.sources.some((s) => s.i === i); }
-    hasDrain(x, y) { const i = this.idx(x, y); return this.drains.some((d) => d.i === i); }
-
-    clear() {
-      this.depth.fill(0); this.fl.fill(0); this.fr.fill(0); this.fu.fill(0); this.fd.fill(0);
-      this.sources = []; this.drains = [];
-      this.total = 0; this.quiet = SETTLE_STEPS; this.awake = false;
-    }
-
-    /** Bloquea o libera una celda (un avatar encima): su agua se reparte entre las vecinas, no se pierde. */
-    blockIdx(i, flag) {
-      if (!this.open[i]) return false;
-      if (!!this.block[i] === !!flag) return true;
-      if (flag) {
-        const S = this.S, nb = [i - 1, i + 1, i - S, i + S].filter((j) => this.walk[j]), d = this.depth[i];
-        if (!nb.length && d > 0) return false;
-        for (const j of nb) { this.depth[j] += d / nb.length; this.kind[j] = this.kind[i]; }
-        this.depth[i] = 0; this.fl[i] = this.fr[i] = this.fu[i] = this.fd[i] = 0;
-        this.block[i] = 1; this.walk[i] = 0;
-      } else { this.block[i] = 0; this.walk[i] = 1; }
-      this.wake();
-      return true;
-    }
-    /** Empujón de flujo en una dirección (proa de un avatar al andar). Solo mueve agua entre celdas. */
-    impulseDir(x, y, dx, dy, a) {
-      if (!this.inside(x, y)) return;
-      const i = this.idx(x, y);
-      if (!this.walk[i] || !(this.depth[i] > 0)) return;
-      if (dx > 0) this.fr[i] += a; else if (dx < 0) this.fl[i] += a;
-      if (dy > 0) this.fd[i] += a; else if (dy < 0) this.fu[i] += a;
-      this.wake();
-    }
-
-    /** Empujón de flujo hacia las 4 vecinas (ondas al caer una gota). Conserva el volumen: solo mueve agua. */
-    impulse(x, y, a) {
-      if (!this.inside(x, y)) return;
-      const i = this.idx(x, y);
-      if (!this.walk[i] || !(this.depth[i] > 0)) return;
-      this.fl[i] += a; this.fr[i] += a; this.fu[i] += a; this.fd[i] += a;
-      this.wake();
-    }
-
-    /** ¿Hay algo que simular? (agua o fuentes). Sin eso el módulo no gasta CPU. */
-    active() { return this.sources.length > 0 || (this.awake && this.total > 1e-7); }
-
-    /** Un subpaso de tiempo dt (segundos). */
-    step(dt) {
-      const { S, ground, depth, kind, fl, fr, fu, fd, N } = this;
-      const open = this.walk;
-      const damp = this._damp;
-      for (let k = 0; k < KINDS; k++) damp[k] = Math.exp(-this.kRate[k] * dt);
-      const yl = this.yield, gdt = this.g * dt;
-
-      // Fuentes y desagües (los únicos puntos donde cambia el volumen).
-      const room = this.total < this.openCount * this.capPerTile;
-      if (room) for (const s of this.sources) if (open[s.i]) { depth[s.i] += s.rate * dt; kind[s.i] = s.kind; }
-      for (const d of this.drains) if (open[d.i]) depth[d.i] = Math.max(0, depth[d.i] - DRAIN_RATE * dt);
-
-      // 1) Flujos hacia las 4 vecinas: f = max(0, f·amortiguación + g·dt·(nivel_i − nivel_j)); y nunca sacar más agua de la que hay.
-      for (let i = S + 1; i < N - S - 1; i++) {
-        if (!open[i]) continue;
-        const di = depth[i], Li = ground[i] + di, k = kind[i], dm = damp[k], yy = yl[k];
-        let a = 0, b = 0, c = 0, d = 0, t;
-        if (open[i - 1]) { t = Li - ground[i - 1] - depth[i - 1]; a = fl[i] * dm + gdt * (t > yy ? t - yy : t < 0 ? t : 0); if (a < 0) a = 0; }
-        if (open[i + 1]) { t = Li - ground[i + 1] - depth[i + 1]; b = fr[i] * dm + gdt * (t > yy ? t - yy : t < 0 ? t : 0); if (b < 0) b = 0; }
-        if (open[i - S]) { t = Li - ground[i - S] - depth[i - S]; c = fu[i] * dm + gdt * (t > yy ? t - yy : t < 0 ? t : 0); if (c < 0) c = 0; }
-        if (open[i + S]) { t = Li - ground[i + S] - depth[i + S]; d = fd[i] * dm + gdt * (t > yy ? t - yy : t < 0 ? t : 0); if (d < 0) d = 0; }
-        const sum = (a + b + c + d) * dt;
-        if (sum > di) { const q = sum > 0 ? di / sum : 0; a *= q; b *= q; c *= q; d *= q; }
-        fl[i] = a; fr[i] = b; fu[i] = c; fd[i] = d;
-      }
-
-      // 2) Profundidad: entra lo que mandan las vecinas y sale lo propio. El tipo de líquido sigue al flujo dominante.
-      let total = 0, maxDelta = 0;
-      for (let i = S + 1; i < N - S - 1; i++) {
-        if (!open[i]) continue;
-        const inL = fr[i - 1], inR = fl[i + 1], inU = fd[i - S], inD = fu[i + S];
-        const inflow = inL + inR + inU + inD;
-        const delta = dt * (inflow - (fl[i] + fr[i] + fu[i] + fd[i]));
-        const old = depth[i];
-        let nd = old + delta;
-        if (nd < 0) nd = 0;
-        if (inflow * dt > 0.35 * old || old < 1e-3) {
-          let m = inL, j = i - 1;
-          if (inR > m) { m = inR; j = i + 1; }
-          if (inU > m) { m = inU; j = i - S; }
-          if (inD > m) { j = i + S; m = inD; }
-          if (m > 0) kind[i] = kind[j];
-        }
-        depth[i] = nd;
-        total += nd;
-        const ad = Math.abs(nd - old);
-        if (ad > maxDelta) maxDelta = ad;
-      }
-      this.total = total;
-      this.maxDelta = maxDelta;
-      if (maxDelta < SETTLE && this.sources.length === 0) { if (++this.quiet >= SETTLE_STEPS) this.awake = false; }
-      else { this.quiet = 0; this.awake = true; }
-    }
-
-    /** Avanza `seconds` con pasos de `dt` (para pruebas y simulaciones sueltas). */
-    run(seconds, dt = 1 / 60) {
-      const n = Math.round(seconds / dt);
-      for (let k = 0; k < n; k++) this.step(dt);
-    }
-  }
-
-
-  // ------------------------------------------------------------------ rejilla fina: R×R celdas por baldosa
-  // Las celdas heredan la altura de su baldosa. La "gravedad" crece con R² para que el agua vaya a la misma
-  // velocidad en baldosas por segundo. Volumen de baldosa = suma de profundidades de sus celdas / R².
-  class Fluid {
-    constructor(W, H, R = 1) {
-      this.W = W; this.H = H; this.R = R;
-      this.sim = new Sim(W * R, H * R, G * R * R);
-      this.obs = new Set();                // celdas bloqueadas por avatares
-      this.srcTiles = new Map();           // "x,y" -> { x, y, kind }
-      this.drainTiles = new Map();
-    }
-    _each(x, y, fn) { const R = this.R; for (let dy = 0; dy < R; dy++) for (let dx = 0; dx < R; dx++) fn(x * R + dx, y * R + dy); }
-    inside(x, y) { return x >= 0 && y >= 0 && x < this.W && y < this.H; }
-    setGround(x, y, h) { if (this.inside(x, y)) this._each(x, y, (cx, cy) => this.sim.setGround(cx, cy, h)); }
-    groundAt(x, y) { if (!this.inside(x, y)) return NaN; const s = this.sim, i = s.idx(x * this.R, y * this.R); return s.open[i] ? s.ground[i] : NaN; }
-    /** Nivel de la superficie en el centro de la baldosa. */
-    levelAt(x, y) { const m = this.R >> 1, s = this.sim, i = s.idx(x * this.R + m, y * this.R + m); return s.ground[i] + s.depth[i]; }
-    tileVolume(x, y) { let v = 0; this._each(x, y, (cx, cy) => { v += this.sim.depth[this.sim.idx(cx, cy)]; }); return v / (this.R * this.R); }
-    addVolume(x, y, v, kind = 0) { if (this.inside(x, y)) this._each(x, y, (cx, cy) => this.sim.addVolume(cx, cy, v, kind)); }
-    addSource(x, y, rate, kind = 0) {
-      if (!this.inside(x, y) || !(this.groundAt(x, y) >= 0)) return false;
-      this._each(x, y, (cx, cy) => this.sim.addSource(cx, cy, rate, kind));
-      this.srcTiles.set(`${x},${y}`, { x, y, kind });
-      return true;
-    }
-    addDrain(x, y) {
-      if (!this.inside(x, y) || !(this.groundAt(x, y) >= 0)) return false;
-      this._each(x, y, (cx, cy) => this.sim.addDrain(cx, cy));
-      this.drainTiles.set(`${x},${y}`, { x, y });
-      return true;
-    }
-    removeAt(x, y) {
-      this._each(x, y, (cx, cy) => this.sim.removeAt(cx, cy));
-      const a = this.srcTiles.delete(`${x},${y}`), b = this.drainTiles.delete(`${x},${y}`);
-      return a || b;
-    }
-    hasSource(x, y) { return this.srcTiles.has(`${x},${y}`); }
-    hasDrain(x, y) { return this.drainTiles.has(`${x},${y}`); }
-    clear() { this.setObstacles([], 0); this.sim.clear(); this.srcTiles.clear(); this.drainTiles.clear(); }
-    /** Celdas (índices del sim) ocupadas ahora por avatares: se bloquean las nuevas y se liberan las que ya no están. */
-    setObstacles(list, n) {
-      const next = new Set();
-      for (let k = 0; k < n; k++) next.add(list[k]);
-      for (const i of this.obs) if (!next.has(i)) { this.sim.blockIdx(i, false); this.obs.delete(i); }
-      for (const i of next) if (!this.obs.has(i) && this.sim.blockIdx(i, true)) this.obs.add(i);
-    }
-    pushCell(cx, cy, dx, dy, a) { this.sim.impulseDir(cx, cy, dx, dy, a); }
-    rippleCell(cx, cy, a) { this.sim.impulse(cx, cy, a); }
-    volume() { return this.sim.volume() / (this.R * this.R); }
-    step(dt) { this.sim.step(dt); }
-    active() { return this.sim.active(); }
-    wake() { this.sim.wake(); }
-    /** Ondas en la celda central de la baldosa (cae una gota). */
-    ripple(x, y, a) { const m = this.R >> 1; this.sim.impulse(x * this.R + m, y * this.R + m, a); }
-  }
-
-  /** Subdivisión por baldosa: 4×4, o 2×2 / 1×1 si la sala es grande. */
-  function chooseSubdiv(W, H, maxCells = 40000, wanted = 4) {
-    for (let r = wanted; r > 1; r = r >> 1) if (W * H * r * r <= maxCells) return r;
-    return 1;
-  }
-
-  // ------------------------------------------------------------------ orden de pintado (algoritmo del pintor)
-  /** Banda de dibujo de una celda: celdas con la misma suma cx+cy (agrupadas de R en R) van juntas. */
-  const bandOf = (cx, cy, R) => Math.floor((cx + cy) / R);
-  /** y de pantalla de la esquina inferior del rombo de una celda a la altura `level` (la del suelo, no la del agua). */
-  const cellKey = (g, R, cx, cy, level) => g.oy + (cx + cy + 2) * (TH * g.s / R) - level * g.zk * g.s;
-  /** Clave de un sprite de sala: el borde inferior de su caja. */
-  const spriteKey = (b) => b.y + b.height;
   /**
    * Un sprite colgado de la pared: su pie, proyectado al suelo, cae fuera de la sala por detrás.
    * Los muebles del suelo (a cualquier altura) caen siempre dentro (z ≥ 0 solo los corre hacia delante).
@@ -507,15 +238,6 @@ const Pure = (function () {
     const p = unproject(g, b.x + b.width / 2, b.y + b.height, 0);
     return p.x < -0.2 || p.y < -0.2;
   }
-  /** ¿Hace falta una copia de este sprite sobre el agua? Debe solaparse con ella y no estar del todo detrás. */
-  function wantsClone(b, wet, minKey, g) {
-    if (!(b.width > 0) || !wet) return false;
-    if (b.x >= wet.x + wet.width || b.x + b.width <= wet.x || b.y >= wet.y + wet.height || b.y + b.height <= wet.y) return false;
-    if (spriteKey(b) < minKey - 2) return false;
-    return !isWallSprite(b, g);
-  }
-  /** Alto de la pared de agua hacia una vecina: de la superficie hasta max(superficie vecina, suelo propio). Nunca por debajo del suelo. */
-  const faceHeight = (dep, level, neighbourLevel, neighbourWalkable) => (neighbourWalkable ? Math.max(0, Math.min(dep, level - neighbourLevel)) : 0);
 
   /**
    * Posición (en baldosas, centro) de un avatar interpolada entre pasos: a = { fx, fy, tx, ty, t0, moving }.
@@ -524,19 +246,6 @@ const Pure = (function () {
   function avatarPos(a, now, stepMs = 500) {
     const k = a.moving ? Math.min(1, Math.max(0, (now - a.t0) / stepMs)) : 1;
     return { x: a.fx + (a.tx - a.fx) * k + 0.5, y: a.fy + (a.ty - a.fy) * k + 0.5 };
-  }
-  /** Escribe en `out` los índices del sim de las celdas cuyo centro está a ≤ rad baldosas de (px, py); devuelve el nuevo n. */
-  function discCells(WR, HR, R, px, py, rad, out, n = 0) {
-    const S = WR + 2;
-    for (let cy = Math.floor((py - rad) * R); cy <= Math.ceil((py + rad) * R); cy++) {
-      if (cy < 0 || cy >= HR) continue;
-      for (let cx = Math.floor((px - rad) * R); cx <= Math.ceil((px + rad) * R); cx++) {
-        if (cx < 0 || cx >= WR || n >= out.length) continue;
-        const dx = (cx + 0.5) / R - px, dy = (cy + 0.5) / R - py;
-        if (dx * dx + dy * dy <= rad * rad) out[n++] = (cy + 1) * S + cx + 1;
-      }
-    }
-    return n;
   }
 
   // Matrices afines { a, b, c, d, tx, ty } de Pixi.
@@ -553,10 +262,471 @@ const Pure = (function () {
     return out;
   }
 
+
+
+  // ------------------------------------------------------------------ partículas: fluido por posiciones (PBF)
+  // Unidades: baldosas (x, y en el suelo, z hacia arriba, mismo valor que las alturas de Habbo). Cada partícula lleva su propio
+  // tipo (Uint8) y NUNCA cambia: ni por fluir, ni por verter otra cosa encima, ni por un avatar.
+  const KINDS = 3;                    // 0 agua, 1 lava, 2 limo
+  const PH = 0.30;                    // radio de interacción h
+  const PS = 0.16;                    // separación de reposo aproximada (fija la densidad de reposo)
+  const RP = 0.04;                    // radio de colisión con el terreno
+  const GRAV = 9.8;
+  const MAXN = 48;                    // vecinas guardadas por partícula
+  const NS = 4;                       // muelles por partícula (limo)
+  const VMAX = 4;                     // velocidad máxima (baldosas/s)
+  const AV_PUSH = 0.06;               // empuje máximo de un avatar por iteración
+  const KIND_PARAMS = [
+    // xsph: viscosidad; tens: tensión superficial; fric: rozamiento con el suelo (1/s); drag: arrastre (1/s)
+    { xsph: 0.05, tens: 3e-4, fric: 0.7, drag: 0.02 },
+    { xsph: 0.30, tens: 0, fric: 4, drag: 0.25 },
+    { xsph: 0.40, tens: 0, fric: 3, drag: 0.12, spring: true },
+  ];
+  const H2 = PH * PH;
+  const POLY = 315 / (64 * Math.PI * Math.pow(PH, 9));
+  const SPIKY = 45 / (Math.PI * Math.pow(PH, 6));
+  const poly6 = (r2) => { const d = H2 - r2; return d > 0 ? POLY * d * d * d : 0; };
+  // Densidad y esfuerzo de reposo con una red cúbica de paso PS.
+  const REST = (() => {
+    let rho = 0, g2 = 0;
+    for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (let c = -4; c <= 4; c++) {
+      const r2 = (a * a + b * b + c * c) * PS * PS;
+      rho += poly6(r2);
+      if (r2 > 0 && r2 < H2) { const r = Math.sqrt(r2), w = SPIKY * (PH - r) * (PH - r); g2 += w * w; }
+    }
+    return { rho0: rho, g2: g2 / (rho * rho), volume: 1 / rho };
+  })();
+  const DQ_W = poly6(0.2 * 0.2 * H2);                 // para la presión artificial (tensión)
+  const EPS_RELAX = 0.25 * REST.g2;
+  const DX4 = [-1, 1, 0, 0], DY4 = [0, 0, -1, 1];
+
+  class Water {
+    constructor(W, H, max = 8000) {
+      this.W = W; this.H = H; this.max = max; this.cap = 4000;
+      this.floor = new Float32Array(W * H).fill(NaN);
+      this.top = new Float32Array(W * H).fill(Infinity);      // altura sólida de cada baldosa (suelo o furni); Infinity = vacío
+      const F = () => new Float32Array(max);
+      this.px = F(); this.py = F(); this.pz = F(); this.qx = F(); this.qy = F(); this.qz = F();
+      this.vx = F(); this.vy = F(); this.vz = F(); this.dx = F(); this.dy = F(); this.dz = F(); this.lam = F();
+      this.tvx = F(); this.tvy = F(); this.tvz = F();
+      this.wr = F(); this.wvx = F(); this.wvy = F(); this.wvz = F();     // aportación de las paredes a la densidad
+      this.kind = new Uint8Array(max); this.alive = new Uint8Array(max); this.contact = new Uint8Array(max); this.pushed = new Uint8Array(max);
+      this.nbc = new Uint8Array(max);                          // nº de vecinas (para el spray)
+      this.nbl = new Int32Array(max * MAXN);
+      this.spj = new Int32Array(max * NS).fill(-1); this.spl = new Float32Array(max * NS);
+      this.remap = new Int32Array(max);
+      this.n = 0; this.removed = false; this.slimeCount = 0;
+      this.sources = []; this.drains = [];                     // { x, y, rate, kind, acc } / { x, y }
+      this.av = [];                                            // cápsulas: { x, y, z, r, h }
+      this.visc = 1;                                           // multiplicador de viscosidad
+      this.iters = 3;
+      this.awake = false; this.quiet = 0;
+      this.maxV = 0; this.avgV = 0;
+      this.gx = 1; this.gy = 1; this.gz = 1; this.gridDirty = true;
+      this.cellStart = new Int32Array(2); this.cur = new Int32Array(2); this.order = new Int32Array(max); this.cellOf = new Int32Array(max);
+    }
+
+    // ---- terreno
+    /** floor NaN: no hay baldosa (columna sólida). top: altura de lo que bloquea (suelo, o apilado si los furnis son sólidos). */
+    setTile(x, y, floor, top) {
+      if (x < 0 || y < 0 || x >= this.W || y >= this.H) return;
+      const k = y * this.W + x;
+      if (!(floor >= 0)) { this.floor[k] = NaN; this.top[k] = Infinity; }
+      else { this.floor[k] = floor; this.top[k] = Math.max(floor, top >= 0 ? top : floor); }
+      this.gridDirty = true; this.wake();
+    }
+    topAt(x, y) { return x < 0 || y < 0 || x >= this.W || y >= this.H ? Infinity : this.top[y * this.W + x]; }
+    wake() { this.quiet = 0; this.awake = true; }
+
+    // ---- partículas
+    spawn(x, y, z, vx, vy, vz, kind) {
+      if (this.n >= this.max || this.n >= this.cap) return -1;
+      const i = this.n++;
+      this.px[i] = x; this.py[i] = y; this.pz[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
+      this.kind[i] = kind; this.alive[i] = 1; if (kind === 2) this.slimeCount++;
+      const b = i * NS; for (let s = 0; s < NS; s++) { this.spj[b + s] = -1; }
+      this.wake();
+      return i;
+    }
+    kill(i) { this.alive[i] = 0; this.removed = true; }
+    /** Quita las partículas dentro de un cilindro (desagüe). Devuelve cuántas. */
+    drainAt(x, y, rad, zMax) {
+      let c = 0;
+      for (let i = 0; i < this.n; i++) {
+        if (!this.alive[i]) continue;
+        const dx = this.px[i] - x, dy = this.py[i] - y;
+        if (dx * dx + dy * dy < rad * rad && this.pz[i] < zMax) { this.kill(i); c++; }
+      }
+      if (c) this.wake();
+      return c;
+    }
+    /** Vacía TODO: partículas, fuentes, desagües y cápsulas de avatares. */
+    clear() {
+      this.n = 0; this.removed = false; this.slimeCount = 0; this.sources = []; this.drains = []; this.av = [];
+      this.awake = false; this.quiet = 0; this.maxV = this.avgV = 0;
+    }
+    setAvatars(list) { this.av = list; }
+    addSource(x, y, rate, kind) { this.sources = this.sources.filter((s) => s.x !== x || s.y !== y); this.sources.push({ x, y, rate, kind, acc: 0 }); this.wake(); }
+    addDrain(x, y) { if (!this.drains.some((d) => d.x === x && d.y === y)) this.drains.push({ x, y }); this.wake(); }
+    removeAt(x, y) {
+      const n = this.sources.length + this.drains.length;
+      this.sources = this.sources.filter((s) => s.x !== x || s.y !== y); this.drains = this.drains.filter((d) => d.x !== x || d.y !== y);
+      return n !== this.sources.length + this.drains.length;
+    }
+    hasSource(x, y) { return this.sources.some((s) => s.x === x && s.y === y); }
+    hasDrain(x, y) { return this.drains.some((d) => d.x === x && d.y === y); }
+    maxZ() { let m = -Infinity; for (let i = 0; i < this.n; i++) if (this.alive[i] && this.pz[i] > m) m = this.pz[i]; return m; }
+    countKind(k) { let c = 0; for (let i = 0; i < this.n; i++) if (this.alive[i] && this.kind[i] === k) c++; return c; }
+
+    // ---- colisiones
+    /** Saca la partícula i (posición q) del terreno y de los avatares. */
+    _col(i) {
+      let x = this.qx[i], y = this.qy[i], z = this.qz[i];
+      const rp = RP;
+      this.contact[i] = 0;
+      for (let it = 0; it < 4; it++) {
+        const tx = Math.floor(x), ty = Math.floor(y), top = this.topAt(tx, ty);
+        if (!(z < top + rp)) break;
+        let best = top === Infinity ? Infinity : top + rp - z, dir = 4;
+        for (let d = 0; d < 4; d++) {
+          const tn = this.topAt(tx + DX4[d], ty + DY4[d]);
+          if (tn === Infinity ? false : (top === Infinity || tn + rp <= z + 1e-6)) {
+            const dist = d === 0 ? x - tx : d === 1 ? tx + 1 - x : d === 2 ? y - ty : ty + 1 - y;
+            if (dist + rp < best) { best = dist + rp; dir = d; }
+          }
+        }
+        if (dir === 4) {
+          if (best === Infinity) { if (!this._rescue(i)) return; x = this.qx[i]; y = this.qy[i]; z = this.qz[i]; continue; }
+          z = top + rp;
+        } else if (dir === 0) x = tx - rp; else if (dir === 1) x = tx + 1 + rp; else if (dir === 2) y = ty - rp; else y = ty + 1 + rp;
+      }
+      // margen con paredes más altas que la partícula
+      const tx = Math.floor(x), ty = Math.floor(y);
+      for (let d = 0; d < 4; d++) {
+        const tn = this.topAt(tx + DX4[d], ty + DY4[d]);
+        if (tn > z - rp * 0.25) {
+          if (d === 0) { if (x - tx < rp) x = tx + rp; } else if (d === 1) { if (tx + 1 - x < rp) x = tx + 1 - rp; }
+          else if (d === 2) { if (y - ty < rp) y = ty + rp; } else if (ty + 1 - y < rp) y = ty + 1 - rp;
+        }
+      }
+      if (z - this.topAt(Math.floor(x), Math.floor(y)) < rp * 1.6) this.contact[i] = 1;
+      // avatares: cápsulas verticales; se empuja poco y de forma suave
+      for (let a = 0; a < this.av.length; a++) {
+        const c = this.av[a];
+        if (z < c.z - rp || z > c.z + c.h + rp) continue;
+        const dx = x - c.x, dy = y - c.y, d2 = dx * dx + dy * dy, R = c.r + rp;
+        if (d2 >= R * R) continue;
+        const d = Math.sqrt(d2) || 1e-6, push = Math.min(R - d, AV_PUSH);
+        x += (d2 > 1e-10 ? dx / d : 1) * push; y += (d2 > 1e-10 ? dy / d : 0) * push;
+        this.pushed[i] = 1;
+      }
+      this.qx[i] = x; this.qy[i] = y; this.qz[i] = z;
+    }
+    _rescue(i) {
+      const tx = Math.floor(this.qx[i]), ty = Math.floor(this.qy[i]);
+      for (let r = 1; r <= 4; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+        if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue;
+        const t = this.topAt(tx + a, ty + b);
+        if (t < Infinity) { this.qx[i] = tx + a + 0.5; this.qy[i] = ty + b + 0.5; this.qz[i] = t + RP + 0.01; return true; }
+      }
+      this.kill(i);
+      return false;
+    }
+
+    /**
+     * Las paredes, el suelo y los muebles cuentan como vecinas fijas: densidad extra cerca de ellos y gradiente hacia fuera.
+     * Sin esto las partículas se amontonan contra las paredes. Escribe wr / wvx / wvy / wvz de la partícula i.
+     */
+    _wall(i) {
+      const x = this.qx[i], y = this.qy[i], z = this.qz[i], rho0 = REST.rho0;
+      let r = 0, gx = 0, gy = 0, gz = 0;
+      const tx = Math.floor(x), ty = Math.floor(y), top = this.topAt(tx, ty);
+      const dfl = z - top;
+      if (dfl < PH && top < Infinity) { const u = Math.max(0, dfl) / PH, k = (1 - u); r += 0.5 * k * k * k; gz += 1.5 * k * k / PH; }
+      for (let d = 0; d < 4; d++) {
+        const tn = this.topAt(tx + DX4[d], ty + DY4[d]);
+        if (!(tn > z + RP * 0.5)) continue;
+        const dist = d === 0 ? x - tx : d === 1 ? tx + 1 - x : d === 2 ? y - ty : ty + 1 - y;
+        if (dist >= PH) continue;
+        const k = 1 - Math.max(0, dist) / PH, g = 1.5 * k * k / PH;
+        r += 0.5 * k * k * k;
+        if (d === 0) gx += g; else if (d === 1) gx -= g; else if (d === 2) gy += g; else gy -= g;
+      }
+      this.wr[i] = r * rho0; this.wvx[i] = gx * rho0; this.wvy[i] = gy * rho0; this.wvz[i] = gz * rho0;
+    }
+
+    // ---- rejilla espacial (hash por celdas de tamaño h) y vecinas
+    _prepGrid() {
+      let zt = 1;
+      for (let k = 0; k < this.top.length; k++) { const t = this.top[k]; if (t < Infinity && t > zt) zt = t; }
+      this.gx = Math.ceil(this.W / PH) + 3; this.gy = Math.ceil(this.H / PH) + 3; this.gz = Math.ceil((zt + 8) / PH) + 3;
+      const nc = this.gx * this.gy * this.gz;
+      if (this.cellStart.length < nc + 1) { this.cellStart = new Int32Array(nc + 1); this.cur = new Int32Array(nc + 1); }
+      this.gridDirty = false;
+    }
+    cellIndex(x, y, z) {
+      const cx = Math.min(this.gx - 1, Math.max(0, Math.floor(x / PH) + 1)), cy = Math.min(this.gy - 1, Math.max(0, Math.floor(y / PH) + 1)), cz = Math.min(this.gz - 1, Math.max(0, Math.floor(z / PH) + 1));
+      return (cz * this.gy + cy) * this.gx + cx;
+    }
+    /** Construye la rejilla y las listas de vecinas con las posiciones predichas q. */
+    _neighbors() {
+      if (this.gridDirty) this._prepGrid();
+      const n = this.n, nc = this.gx * this.gy * this.gz, st = this.cellStart, cur = this.cur, cellOf = this.cellOf, order = this.order;
+      const { qx, qy, qz, nbl, nbc } = this;
+      st.fill(0, 0, nc + 1);
+      for (let i = 0; i < n; i++) { const c = this.cellIndex(qx[i], qy[i], qz[i]); cellOf[i] = c; st[c + 1]++; }
+      for (let c = 0; c < nc; c++) st[c + 1] += st[c];
+      for (let c = 0; c < nc; c++) cur[c] = st[c];
+      for (let i = 0; i < n; i++) order[cur[cellOf[i]]++] = i;
+      const gx = this.gx, gy = this.gy, gz = this.gz;
+      for (let i = 0; i < n; i++) {
+        const c = cellOf[i], cx = c % gx, cy = ((c / gx) | 0) % gy, cz = (c / (gx * gy)) | 0;
+        const x = qx[i], y = qy[i], z = qz[i], xl = Math.max(0, cx - 1), xr = Math.min(gx - 1, cx + 1);
+        let cnt = 0;
+        const base = i * MAXN;
+        for (let dz = -1; dz <= 1; dz++) {
+          const z2 = cz + dz; if (z2 < 0 || z2 >= gz) continue;
+          for (let dy = -1; dy <= 1; dy++) {
+            const y2 = cy + dy; if (y2 < 0 || y2 >= gy) continue;
+            const row = (z2 * gy + y2) * gx;
+            for (let k = st[row + xl], e = st[row + xr + 1]; k < e; k++) {
+              const j = order[k];
+              if (j === i) continue;
+              const ex = x - qx[j], ey = y - qy[j], ez = z - qz[j];
+              if (ex * ex + ey * ey + ez * ez < H2 && cnt < MAXN) nbl[base + cnt++] = j;
+            }
+          }
+        }
+        nbc[i] = cnt;
+      }
+    }
+    /** Vecinas de i dentro de h (para pruebas). */
+    neighborsOf(i) { const out = []; for (let k = 0; k < this.nbc[i]; k++) out.push(this.nbl[i * MAXN + k]); return out; }
+
+    // ---- un paso
+    step(dt) {
+      this._spawnAndDrain(dt);
+      if (this.removed) this._compact();
+      const n = this.n;
+      if (!n) { this.awake = false; return; }
+      const { px, py, pz, qx, qy, qz, vx, vy, vz, kind, nbl, nbc, lam, dx, dy, dz } = this;
+      const iters = this.iters;
+      this.pushed.fill(0, 0, n);
+      for (let i = 0; i < n; i++) {
+        const P = KIND_PARAMS[kind[i]], dr = 1 - P.drag * dt;
+        vx[i] *= dr; vy[i] *= dr; vz[i] = vz[i] * dr - GRAV * dt;
+        qx[i] = px[i] + vx[i] * dt; qy[i] = py[i] + vy[i] * dt; qz[i] = pz[i] + vz[i] * dt;
+        this._col(i);
+      }
+      if (this.removed) this._compact();
+      const m = this.n;
+      this._neighbors();
+      const rho0 = REST.rho0, inv0 = 1 / rho0, inv02 = inv0 * inv0;
+      for (let it = 0; it < iters; it++) {
+        for (let i = 0; i < m; i++) {
+          this._wall(i);
+          let rho = POLY * H2 * H2 * H2 + this.wr[i], sx = this.wvx[i], sy = this.wvy[i], sz = this.wvz[i], s2 = sx * sx + sy * sy + sz * sz;
+          const xi = qx[i], yi = qy[i], zi = qz[i], base = i * MAXN, c = nbc[i];
+          for (let k = 0; k < c; k++) {
+            const j = nbl[base + k], ex = xi - qx[j], ey = yi - qy[j], ez = zi - qz[j], r2 = ex * ex + ey * ey + ez * ez;
+            if (r2 >= H2) continue;
+            const d = H2 - r2; rho += POLY * d * d * d;
+            const r = Math.sqrt(r2) + 1e-9, hr = PH - r, f = SPIKY * hr * hr / r;
+            const wx = f * ex, wy = f * ey, wz = f * ez;
+            sx += wx; sy += wy; sz += wz; s2 += wx * wx + wy * wy + wz * wz;
+          }
+          const C = rho * inv0 - 1;
+          lam[i] = C > 0 ? -C / ((s2 + sx * sx + sy * sy + sz * sz) * inv02 + EPS_RELAX) : 0;
+        }
+        for (let i = 0; i < m; i++) {
+          const li = lam[i], ki = li * inv0;
+          let ax = -ki * this.wvx[i], ay = -ki * this.wvy[i], az = -ki * this.wvz[i];
+          const xi = qx[i], yi = qy[i], zi = qz[i], base = i * MAXN, c = nbc[i], tens = KIND_PARAMS[kind[i]].tens;
+          for (let k = 0; k < c; k++) {
+            const j = nbl[base + k], ex = xi - qx[j], ey = yi - qy[j], ez = zi - qz[j], r2 = ex * ex + ey * ey + ez * ez;
+            if (r2 >= H2) continue;
+            const r = Math.sqrt(r2) + 1e-9, hr = PH - r, f = SPIKY * hr * hr / r;
+            let s = li + lam[j];
+            if (tens) { const q = poly6(r2) / DQ_W; s -= tens * q * q * q * q; }
+            const w = s * f * inv0;                        // Δq_i = -(1/ρ0)Σ(λi+λj+corr)·w_ij: con s < 0 empuja lejos de la vecina
+            ax -= w * ex; ay -= w * ey; az -= w * ez;
+          }
+          dx[i] = ax; dy[i] = ay; dz[i] = az;
+        }
+        for (let i = 0; i < m; i++) { qx[i] += dx[i]; qy[i] += dy[i]; qz[i] += dz[i]; }
+        if (this.hasSprings) this._springs(dt, it === 0);
+        for (let i = 0; i < m; i++) this._col(i);
+        if (this.removed) break;
+      }
+      if (this.removed) { this._compact(); return this._finish(dt, true); }
+      this._finish(dt, false);
+    }
+
+    _finish(dt, skipVisc) {
+      const m = this.n, { px, py, pz, qx, qy, qz, vx, vy, vz, kind, tvx, tvy, tvz, nbl, nbc } = this;
+      let maxV = 0, sum = 0;
+      for (let i = 0; i < m; i++) {
+        let ux = (qx[i] - px[i]) / dt, uy = (qy[i] - py[i]) / dt, uz = (qz[i] - pz[i]) / dt;
+        tvx[i] = ux; tvy[i] = uy; tvz[i] = uz;
+      }
+      const inv0 = 1 / REST.rho0;
+      for (let i = 0; i < m; i++) {
+        const P = KIND_PARAMS[kind[i]], c = skipVisc ? 0 : nbc[i], base = i * MAXN, xi = qx[i], yi = qy[i], zi = qz[i];
+        let ux = tvx[i], uy = tvy[i], uz = tvz[i], ax = 0, ay = 0, az = 0;
+        for (let k = 0; k < c; k++) {
+          const j = nbl[base + k], ex = xi - qx[j], ey = yi - qy[j], ez = zi - qz[j], r2 = ex * ex + ey * ey + ez * ez;
+          if (r2 >= H2) continue;
+          const w = poly6(r2) * inv0;
+          ax += (tvx[j] - ux) * w; ay += (tvy[j] - uy) * w; az += (tvz[j] - uz) * w;
+        }
+        const cx = Math.min(1, P.xsph * this.visc);
+        ux += cx * ax; uy += cx * ay; uz += cx * az;
+        if (this.contact[i]) { const f = Math.max(0, 1 - P.fric * this.visc * dt); ux *= f; uy *= f; }
+        let sp = Math.hypot(ux, uy, uz);
+        const lim = this.pushed[i] ? 1.5 : VMAX;
+        if (sp > lim) { const s = lim / sp; ux *= s; uy *= s; uz *= s; sp = lim; }
+        vx[i] = ux; vy[i] = uy; vz[i] = uz;
+        px[i] = qx[i]; py[i] = qy[i]; pz[i] = qz[i];
+        if (sp > maxV) maxV = sp; sum += sp;
+      }
+      this.maxV = maxV; this.avgV = m ? sum / m : 0;
+      if (maxV < 0.35 && this.avgV < 0.08 && !this.sources.length) { if (++this.quiet >= 45) this.awake = false; } else { this.quiet = 0; this.awake = true; }
+    }
+
+    _spawnAndDrain(dt) {
+      for (const s of this.sources) {
+        s.acc += s.rate * dt;
+        while (s.acc >= 1) {
+          s.acc -= 1;
+          const t = this.topAt(Math.floor(s.x), Math.floor(s.y));
+          if (!(t < Infinity)) break;
+          if (this.spawn(s.x + (Math.random() - 0.5) * 0.25, s.y + (Math.random() - 0.5) * 0.25, t + 0.5 + Math.random() * 0.2, 0, 0, -0.8, s.kind) < 0) { s.acc = 0; break; }
+        }
+      }
+      for (const d of this.drains) { const t = this.topAt(Math.floor(d.x), Math.floor(d.y)); this.drainAt(d.x, d.y, 0.55, (t < Infinity ? t : 0) + 0.5); }
+    }
+
+    get hasSprings() { return this._slime > 0; }
+    // número de partículas de limo (se mantiene al crear y al compactar)
+    get _slime() { return this.__slime ?? 0; }
+
+    _compact() {
+      let w = 0;
+      const remap = this.remap, n = this.n;
+      for (let i = 0; i < n; i++) {
+        if (!this.alive[i]) { remap[i] = -1; continue; }
+        remap[i] = w;
+        if (w !== i) {
+          this.px[w] = this.px[i]; this.py[w] = this.py[i]; this.pz[w] = this.pz[i];
+          this.vx[w] = this.vx[i]; this.vy[w] = this.vy[i]; this.vz[w] = this.vz[i];
+          this.qx[w] = this.qx[i]; this.qy[w] = this.qy[i]; this.qz[w] = this.qz[i];
+          this.kind[w] = this.kind[i]; this.alive[w] = 1;
+          for (let s = 0; s < NS; s++) { this.spj[w * NS + s] = this.spj[i * NS + s]; this.spl[w * NS + s] = this.spl[i * NS + s]; }
+        }
+        w++;
+      }
+      for (let i = 0; i < w; i++) for (let s = 0; s < NS; s++) { const j = this.spj[i * NS + s]; if (j >= 0) this.spj[i * NS + s] = remap[j]; }
+      this.n = w; this.removed = false;
+      let sc = 0; for (let i = 0; i < w; i++) if (this.kind[i] === 2) sc++;
+      this.slimeCount = sc;
+    }
+
+    // ---- limo: muelles viscoelásticos (Clavet et al. 2005, versión mínima con plasticidad)
+    _springs(dt, addNew) {
+      const { qx, qy, qz, kind, spj, spl, nbl, nbc } = this, m = this.n, ks = 0.2 * Math.min(1.5, this.visc + 0.3);
+      for (let i = 0; i < m; i++) {
+        if (kind[i] !== 2) continue;
+        const b = i * NS;
+        if (addNew) {
+          for (let k = 0, c = nbc[i]; k < c; k++) {
+            const j = nbl[i * MAXN + k];
+            if (kind[j] !== 2 || j < i) continue;
+            let has = false, free = -1;
+            for (let s = 0; s < NS; s++) { if (spj[b + s] === j) { has = true; break; } if (spj[b + s] < 0 && free < 0) free = s; }
+            if (has || free < 0) continue;
+            const ex = qx[i] - qx[j], ey = qy[i] - qy[j], ez = qz[i] - qz[j], r = Math.sqrt(ex * ex + ey * ey + ez * ez);
+            if (r < PH * 0.8) { spj[b + free] = j; spl[b + free] = r; break; }
+          }
+        }
+        for (let s = 0; s < NS; s++) {
+          const j = spj[b + s]; if (j < 0) continue;
+          const ex = qx[i] - qx[j], ey = qy[i] - qy[j], ez = qz[i] - qz[j], r = Math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-9;
+          let L = spl[b + s];
+          if (r > PH || !this.alive[j]) { spj[b + s] = -1; continue; }
+          const tol = 0.1 * L;
+          if (r > L + tol) L += dt * 0.3 * (r - L - tol); else if (r < L - tol) L -= dt * 0.3 * (L - tol - r);
+          spl[b + s] = L;
+          const f = 0.5 * ks * (L - r) / r;
+          qx[i] += f * ex; qy[i] += f * ey; qz[i] += f * ez; qx[j] -= f * ex; qy[j] -= f * ey; qz[j] -= f * ez;
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ objetos de sala: orden de pintado y oclusores
+  /**
+   * Agrupa las piezas (sprites) por objeto de sala. Cada pieza: { id, tag, bounds }. Un objeto tiene UNA clave de profundidad:
+   * el máximo del borde inferior de todas sus piezas; todas conservan su orden relativo al pintarse.
+   */
+  function groupByObject(items) {
+    const map = new Map(), out = [];
+    for (const it of items) {
+      if (it.tag && it.tag.startsWith('plane')) continue;
+      const b = it.bounds;
+      if (!b || !(b.width > 0)) continue;
+      let g = map.get(it.id);
+      if (!g) { g = { id: it.id, items: [], x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height }; map.set(it.id, g); out.push(g); }
+      else { g.x0 = Math.min(g.x0, b.x); g.y0 = Math.min(g.y0, b.y); g.x1 = Math.max(g.x1, b.x + b.width); g.y1 = Math.max(g.y1, b.y + b.height); }
+      g.items.push(it);
+    }
+    for (const g of out) { g.bounds = { x: g.x0, y: g.y0, width: g.x1 - g.x0, height: g.y1 - g.y0 }; g.key = g.y1; }
+    return out;
+  }
+  /** ¿Hay que copiar este objeto sobre el agua? Debe solaparse con ella y no ser de pared (se decide por el objeto entero). */
+  function wantsObject(g, wet, geo) {
+    if (!wet || !(wet.width > 0)) return false;
+    const b = g.bounds;
+    if (b.x >= wet.x + wet.width || b.x + b.width <= wet.x || b.y >= wet.y + wet.height || b.y + b.height <= wet.y) return false;
+    return !isWallSprite(b, geo);
+  }
+  /**
+   * Clave de profundidad (y de pantalla) de una partícula: la de su baldosa en el suelo bajo ella; las que reposan sobre un mueble
+   * se pintan después de él.
+   */
+  function particleKey(g, x, y, floor, onTop) {
+    return g.oy + ((x + y) + (onTop ? 3.4 : 0.98)) * TH * g.s - floor * g.zk * g.s;
+  }
+
+  /** Añade a un búfer de densidad un disco suave (peso (1 - d²)²) de radio r en (cx, cy), en píxeles del búfer. */
+  function splat(buf, bw, bh, cx, cy, r, w) {
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(bw - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(bh - 1, Math.ceil(cy + r));
+    const ir2 = 1 / (r * r);
+    for (let y = y0; y <= y1; y++) {
+      const dy = y + 0.5 - cy, dy2 = dy * dy, row = y * bw;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x + 0.5 - cx, d2 = (dx * dx + dy2) * ir2;
+        if (d2 < 1) { const v = 1 - d2; buf[row + x] += w * v * v; }
+      }
+    }
+  }
+  /** Desenfoque [1 2 1] separable en el sitio (suaviza el borde del líquido antes de umbralizar). `tmp` ≥ bw floats. */
+  function blur121(buf, bw, bh, tmp) {
+    for (let y = 0; y < bh; y++) {
+      const row = y * bw; let p = 0;
+      for (let x = 0; x < bw; x++) { const c = buf[row + x], nx = x + 1 < bw ? buf[row + x + 1] : 0; buf[row + x] = (p + 2 * c + nx) * 0.25; p = c; }
+    }
+    tmp.fill(0, 0, bw);
+    for (let y = 0; y < bh; y++) {
+      const row = y * bw;
+      for (let x = 0; x < bw; x++) { const c = buf[row + x], nx = y + 1 < bh ? buf[row + bw + x] : 0; buf[row + x] = (tmp[x] + 2 * c + nx) * 0.25; tmp[x] = c; }
+    }
+  }
+
   return {
-    BODY, ZK, TW, TH, FOOT_DY, KINDS, Fluid, faceHeight, avatarPos, discCells, chooseSubdiv, bandOf, cellKey, spriteKey, isWallSprite, wantsClone, invMat, mulMat,
+    splat, blur121, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
-    project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median, Sim,
+    project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
+    groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
   };
 })();
 
@@ -564,8 +734,8 @@ const Pure = (function () {
 const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
-  description: 'Agua, lava y limo en píxeles que fluyen por el suelo de la sala y se apartan de los avatares. Solo lo ves tú.',
-  version: '1.2.0',
+  description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
+  version: '2.0.0',
   author: 'Habbui',
 
   setup(ctx) {
@@ -579,29 +749,32 @@ const FLUIDOS_DEF = {
     const doc = frame.ownerDocument;
     const win = target.canvas.ownerDocument.defaultView ?? window;
 
-    // ---------------------------------------------------------------- tipos de fluido y paletas
+    // ---------------------------------------------------------------- tipos de fluido y paletas (cada tipo la suya; nunca se mezclan)
     const rgba = (hex, a) => (((Math.round(a * 255) << 24) | (((hex) & 255) << 16) | (((hex >> 8) & 255) << 8) | ((hex >> 16) & 255)) >>> 0);
-    // shades[0] = lo más profundo y oscuro ... shades[6] = lo más somero y transparente. face: paredes. foam: orilla y espuma.
+    // shades[0] = lo más grueso y oscuro ... shades[6] = lo más fino y transparente.
     const TYPES = [
-      { id: 'agua', name: 'Agua', dot: 0x3aa7ff, edge: 0xcdeaff, top: 0x3aa7ff,
+      { id: 'agua', name: 'Agua', dot: 0x3aa7ff, top: 0x3aa7ff, edge: 0xcdeaff,
         shades: [rgba(0x12408a, .93), rgba(0x1c5aa8, .87), rgba(0x2c78c8, .79), rgba(0x4a98e0, .69), rgba(0x78bdf0, .57), rgba(0xa8d8f8, .43), rgba(0xcfeaff, .28)],
-        face: [rgba(0x143c7a, .93), rgba(0x1f5aa8, .88)], foam: rgba(0xeaf8ff, .95), spec: rgba(0xffffff, .95), crust: 0 },
-      { id: 'lava', name: 'Lava', dot: 0xff6a1a, edge: 0xffd27a, top: 0xff6a1a,
+        rim: rgba(0xd8f1ff, .95), foam: rgba(0xeaf8ff, .95), spec: rgba(0xffffff, .95) },
+      { id: 'lava', name: 'Lava', dot: 0xff6a1a, top: 0xff6a1a, edge: 0xffd27a,
         shades: [rgba(0x4a0f04, 1), rgba(0x7a1a06, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff7a24, 1), rgba(0xffa63a, 1), rgba(0xffd66a, 1)],
-        face: [rgba(0x8a1c06, 1), rgba(0xc23a0e, 1)], foam: rgba(0xfff0b0, 1), spec: rgba(0xfff6c8, 1), crust: rgba(0x2e0b04, 1) },
-      { id: 'limo', name: 'Limo', dot: 0x7be04a, edge: 0xd8ff9e, top: 0x7be04a,
+        rim: rgba(0xffe9a0, 1), foam: rgba(0xfff0b0, 1), spec: rgba(0xfff6c8, 1) },
+      { id: 'limo', name: 'Limo', dot: 0x7be04a, top: 0x7be04a, edge: 0xd8ff9e,
         shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x9ae86a, .84), rgba(0xc2f89a, .78)],
-        face: [rgba(0x24611a, .97), rgba(0x37882a, .95)], foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95), crust: 0 },
+        rim: rgba(0xe2ffb8, .97), foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95) },
     ];
-    const SIN = new Uint8Array(64);                       // onda 0..15 para las ondulaciones
+    const SIN = new Uint8Array(64);
     for (let i = 0; i < 64; i++) SIN[i] = Math.round(7.5 + 7.5 * Math.sin((i / 64) * Math.PI * 2));
     const BAYER = new Uint8Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
 
-    const EPSC = 0.02;                  // profundidad mínima de una celda para pintarla
     const DT = 1 / 30;                  // paso de simulación fijo
     const MAX_CLONES = 240;
-    const FOAM_SPEED = 0.45;            // flujo por celda a partir del cual hay espuma de frente
-    const AV_RADIUS = 0.26;             // radio (baldosas) que ocupa un avatar en el agua
+    const SPLAT_R = 0.17;               // radio de una partícula al pintarla (baldosas)
+    const T0 = 2.0;                     // grosor mínimo para que haya líquido en un píxel
+    const THICK_K = 0.3;                // grosor -> tono (más grueso, más oscuro)
+    const AV_R = 0.22, AV_H = 1.6;      // cápsula de un avatar
+    const POUR_RATE = 60;               // partículas por segundo y unidad de caudal al verter
+    const SRC_RATE = 30;                // ídem para una fuente
 
     // ---------------------------------------------------------------- estado
     const cfg = {
@@ -609,7 +782,7 @@ const FLUIDOS_DEF = {
       flow: Number(ctx.storage.get('caudal', 2)) || 2,
       visc: Number(ctx.storage.get('visc', 0.5)),
       grid: !!ctx.storage.get('rejilla', false),
-      solid: !!ctx.storage.get('solidos', false),     // false: el agua pasa por debajo de los muebles (suelo real)
+      solid: !!ctx.storage.get('solidos2', true),      // los muebles son cajas sólidas (por defecto)
       mode: 'verter',
       paused: false,
     };
@@ -618,23 +791,18 @@ const FLUIDOS_DEF = {
 
     let map = null;                 // { width, height, raw, at }
     let floor = null;               // { width, height, heights, at }
-    let fl = null;                  // Fluid (rejilla fina)
+    let wt = null;                  // Water (partículas)
     let floorH = null;              // alturas del suelo (sin furnis) por baldosa
-    let maxH = 1;
-    let subSteps = 2;
-    const avatars = new Map();      // índice -> { x, y, z, since, moving, posture, fx, fy, tx, ty, t0, lastCell, arrived, miss }
+    let sxA = null, syA = null, keyA = null, bandA = null, sortA = null, onTopA = null;
+    const avatars = new Map();      // índice -> { x, y, z, since, moving, posture, fx, fy, tx, ty, t0, miss }
     const badHeaders = new Set();
     let loggedUpd = 0;
     let terrainDirty = true;
     const idCheck = { ok: 0, bad: 0 };
 
-    const heightAt = (x, y) => (fl ? fl.groundAt(x, y) : NaN);
+    const heightAt = (x, y) => { const t = wt ? wt.topAt(x, y) : Infinity; return t < Infinity ? t : NaN; };
 
-    function applyViscosity() {
-      if (!fl) return;
-      const m = 0.25 + 1.5 * cfg.visc, base = [0.45, 5.5, 9], yl = [0, 0.05, 0.09];
-      for (let k = 0; k < P.KINDS; k++) { fl.sim.kRate[k] = base[k] * m; fl.sim.yield[k] = (yl[k] * m) / fl.R; }
-    }
+    function applyViscosity() { if (wt) wt.visc = 0.25 + 1.5 * cfg.visc; }
 
     function buildFloorH() {
       floorH = new Float32Array(map.width * map.height);
@@ -642,36 +810,31 @@ const FLUIDOS_DEF = {
       for (let i = 0; i < floorH.length; i++) floorH[i] = useFloor ? floor.heights[i] : P.heightOf(map.raw[i]);
     }
 
-    /** Altura del suelo por la que corre el agua: la del suelo (los muebles no la retienen) o, con "Furnis sólidos", la de apilado. */
+    /** Terreno de las partículas: suelo de cada baldosa; con "Furnis sólidos", la altura de apilado (caja desde el suelo). */
     function applyGround() {
-      maxH = 1;
       for (let y = 0; y < map.height; y++) for (let x = 0; x < map.width; x++) {
         const k = y * map.width + x, stack = P.heightOf(map.raw[k]), fh = floorH[k];
-        const g = stack >= 0 ? (cfg.solid || !(fh >= 0) ? stack : fh) : NaN;
-        fl.setGround(x, y, g);
-        if (g > maxH) maxH = g;
+        if (!(stack >= 0)) { wt.setTile(x, y, NaN, NaN); continue; }
+        const f = fh >= 0 ? fh : stack;
+        wt.setTile(x, y, f, cfg.solid ? Math.max(stack, f) : f);
       }
       terrainDirty = true;
     }
 
     function newRoom(m) {
       map = m;
-      const R = P.chooseSubdiv(m.width, m.height);
-      fl = new P.Fluid(m.width, m.height, R);
-      subSteps = R >= 4 ? 3 : 2;
+      wt = new P.Water(m.width, m.height, 8000);
+      wt.cap = 4000;
       buildFloorH();
       applyGround();
-      fl.clear();
       applyViscosity();
-      wetList = new Int32Array(fl.sim.N);
-      bandStart = new Int32Array(Math.ceil((fl.sim.W + fl.sim.H) / R) + 2);
-      VD = new Float32Array((fl.sim.W + 1) * (fl.sim.H + 1)); VL = new Float32Array(VD.length);
+      const N = wt.max;
+      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N);
       disposeBands();
-      particles.n = 0;
       avatars.clear();
       geo = null; base = null; corr.x = corr.y = 0; corrCand = null; floorNodes = []; geoKey = '';
       terrainDirty = true;
-      ctx.log(`rejilla fina ${R}×${R} (${fl.sim.W}×${fl.sim.H} celdas)`);
+      ctx.log(`sala ${m.width}×${m.height}: partículas listas (máx. ${wt.max})`);
     }
 
     // ---------------------------------------------------------------- paquetes
@@ -700,8 +863,9 @@ const FLUIDOS_DEF = {
         if (up) {
           for (const c of up.changes) {
             map.raw[c.y * map.width + c.x] = c.v;
-            const hh = P.heightOf(c.v);
-            if (cfg.solid || !(hh >= 0)) { fl.setGround(c.x, c.y, hh); if (hh > maxH) maxH = hh; }
+            const stack = P.heightOf(c.v), fh = floorH[c.y * map.width + c.x];
+            if (!(stack >= 0)) wt.setTile(c.x, c.y, NaN, NaN);
+            else if (cfg.solid) { const f = fh >= 0 ? fh : stack; wt.setTile(c.x, c.y, f, Math.max(stack, f)); }
           }
           terrainDirty = true;
           if (loggedUpd++ < 3) ctx.log(`actualización de alturas (cabecera ${id}): ${up.changes.length} baldosas`);
@@ -725,16 +889,13 @@ const FLUIDOS_DEF = {
           for (const u of us) {
             const a = avatars.get(u.index);
             if (a && a.x === u.x && a.y === u.y && a.z === u.z && a.moving === u.moving && a.tx === u.mvx && a.ty === u.mvy) { a.posture = u.posture; continue; }
-            avatars.set(u.index, {
-              x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture,
-              fx: u.x, fy: u.y, tx: u.mvx, ty: u.mvy, t0: now, lastCell: a ? a.lastCell : -1, arrived: !!(a && a.moving && !u.moving), miss: 0,
-            });
+            avatars.set(u.index, { x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture, fx: u.x, fy: u.y, tx: u.mvx, ty: u.mvy, t0: now, miss: 0 });
           }
         }
       }
     }
 
-    // ---------------------------------------------------------------- Pixi: raíz con orden por profundidad, rejilla, partículas
+    // ---------------------------------------------------------------- Pixi
     let root = null, gridG = null, hoverG = null, fxG = null, gClassWarn = 0, lastClassTry = 0;
     let Sprite = null, Texture = null, tmpMat = null;
     function ensureGraphics(layer) {
@@ -832,8 +993,6 @@ const FLUIDOS_DEF = {
         }
       }
       if (base && baseSrc === 'plano') {
-        // El plano del suelo puede incluir grosor o bases de pared: se contrasta con avatares quietos y, si difieren > 2 px
-        // de forma estable, se corrige con ellos.
         if (now - lastAvatarFit > 1500) {
           lastAvatarFit = now;
           const af = avatarFit(now);
@@ -847,7 +1006,6 @@ const FLUIDOS_DEF = {
           }
         }
       } else if (now - lastAvatarFit > 500 || !base) {
-        // Sin plano del suelo: avatares quietos.
         lastAvatarFit = now;
         const af = avatarFit(now);
         if (af && (!base || baseSrc !== 'avatares' || Math.abs(base.ox - af.ox) > 0.3 || Math.abs(base.oy - af.oy) > 0.3 || Math.abs(base.s - af.s) > 1e-3)) {
@@ -868,15 +1026,16 @@ const FLUIDOS_DEF = {
       lastDiagText = '';
     }
 
-    // ---------------------------------------------------------------- agua en píxeles
-    // Una "banda" por cada R diagonales de celdas: un lienzo propio -> una textura -> un Sprite con zIndex = su clave de
-    // profundidad. Las copias de los muebles/avatares que tapan el agua comparten la raíz y se ordenan con la misma clave.
+    // ---------------------------------------------------------------- agua: pantalla de fluido en píxeles
+    // Las partículas se reparten en bandas por profundidad (y de pantalla de su baldosa en el suelo). Cada banda tiene su lienzo:
+    // se "salpican" las partículas en un búfer de grosor (uno por tipo), se suaviza, se umbraliza y se colorea por grosor
+    // (absorción) con una paleta de 7 tonos. Los Sprites de las bandas comparten raíz con las copias de los muebles.
     const bands = [];
-    let wetList = new Int32Array(0), bandStart = new Int32Array(0), VD = new Float32Array(0), VL = new Float32Array(0);
     const wetBox = { x: 0, y: 0, width: 0, height: 0 };
-    let minKey = Infinity, wetCells = 0, rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0;
+    let denK = [new Float32Array(0), new Float32Array(0), new Float32Array(0)], denT = new Float32Array(0), denF = new Float32Array(0), blurTmp = new Float32Array(0);
+    let rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0, quality = 1, stepCost = 0, bandCount = 0;
 
-    function makeBand() { return { cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, w: 0, h: 0, empty: true }; }
+    function makeBand() { return { cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, empty: true }; }
     function ensureBand(b, w, hh) {
       if (b.cv && w <= b.cw && hh <= b.ch) return;
       const cw = Math.max(b.cw, Math.ceil(w / 32) * 32), ch = Math.max(b.ch, Math.ceil(hh / 16) * 16);
@@ -900,153 +1059,119 @@ const FLUIDOS_DEF = {
       }
       bands.length = 0;
     }
+    function ensureDen(len) {
+      if (denT.length >= len) return;
+      const n = Math.ceil(len * 1.25);
+      denK = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]; denT = new Float32Array(n); denF = new Float32Array(n);
+    }
 
-    function renderWater(now, cheap) {
-      const sim = fl.sim, R = fl.R, WR = sim.W, HR = sim.H, S = sim.S, W = map.width, VW = WR + 1;
-      const s = geo.s, ox = geo.ox, oy = geo.oy;
-      const Hc = Math.max(1, Math.round((P.TH * s) / R)), Wc = 2 * Hc, invWc = 1 / Wc, invHc = 1 / Hc;
-      const stepX = (P.TW * s) / R, stepY = (P.TH * s) / R, Zs = geo.zk * s;
-      const D = sim.depth, Gd = sim.ground, open = sim.open, walk = sim.walk, kindA = sim.kind;
-      const fL = sim.fl, fR = sim.fr, fU = sim.fu, fD = sim.fd;
-      const tick = Math.floor(now / 110), ph = tick * 2, lightK = R * 4;
-      const nb = Math.floor((WR + HR - 2) / R) + 1;
-      let wx0 = Infinity, wy0 = Infinity, wx1 = -Infinity, wy1 = -Infinity, nWet = 0;
-      minKey = Infinity;
+    function renderParticles(now, q, doBlur) {
+      const n = wt.n, W = map.width, s = geo.s, ox = geo.ox, oy = geo.oy;
+      const Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
+      const rpx = Math.max(3, Math.round(SPLAT_R * Xs * 1.4142)), rq = rpx / q;
+      const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, vx = wt.vx, vy = wt.vy, vz = wt.vz;
+      let kmin = Infinity, kmax = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const x = px[i], y = py[i], z = pz[i];
+        const tile = Math.floor(y) * W + Math.floor(x);
+        const fh = floorH[tile] >= 0 ? floorH[tile] : 0, tp = wt.top[tile];
+        const onTop = tp > fh + 0.05 && z >= tp - 0.12;
+        sxA[i] = ox + (x - y) * Xs; syA[i] = oy + (x + y) * Ys - z * Zs;
+        const key = P.particleKey(geo, x, y, fh, onTop);
+        keyA[i] = key;
+        if (key < kmin) kmin = key; if (key > kmax) kmax = key;
+      }
+      const NBMAX = 90, BP = Math.max(5 * s, (kmax - kmin) / NBMAX), nb = Math.min(NBMAX, Math.floor((kmax - kmin) / BP) + 1);
+      const cnt = new Int32Array(nb + 1);
+      for (let i = 0; i < n; i++) { let b = Math.floor((keyA[i] - kmin) / BP); if (b >= nb) b = nb - 1; bandA[i] = b; cnt[b + 1]++; }
+      for (let b = 0; b < nb; b++) cnt[b + 1] += cnt[b];
+      const cur = cnt.slice(0, nb);
+      for (let i = 0; i < n; i++) sortA[cur[bandA[i]]++] = i;
+      let wx0 = Infinity, wy0 = Infinity, wx1 = -Infinity, wy1 = -Infinity, used = 0;
 
-      for (let k = 0; k < nb; k++) {
-        const b = bands[k] ?? (bands[k] = makeBand());
-        bandStart[k] = nWet;
+      for (let b = 0; b < nb; b++) {
+        const bd = bands[b] ?? (bands[b] = makeBand());
+        const a = cnt[b], e = cnt[b + 1];
+        if (a === e) { bd.empty = true; if (bd.sprite) bd.sprite.visible = false; continue; }
+        // caja de la banda
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, key = -Infinity;
-        for (let cd = k * R; cd < k * R + R && cd <= WR + HR - 2; cd++) {
-          const cxs = Math.max(0, cd - (HR - 1)), cxe = Math.min(WR - 1, cd);
-          for (let cx = cxs; cx <= cxe; cx++) {
-            const cy = cd - cx, i = (cy + 1) * S + cx + 1, dep = D[i];
-            if (!(dep > EPSC) || !open[i]) continue;
-            wetList[nWet++] = i;
-            const X = Math.round(ox + (cx - cy) * stepX), Y = Math.round(oy + cd * stepY - (Gd[i] + dep) * Zs);
-            if (X - Wc - 2 < x0) x0 = X - Wc - 2;
-            if (X + Wc + 2 > x1) x1 = X + Wc + 2;
-            if (Y - 1 < y0) y0 = Y - 1;
-            const yb = Y + 2 * Hc + Math.ceil(dep * Zs) + 2;
-            if (yb > y1) y1 = yb;
-            const fh = floorH[Math.floor(cy / R) * W + Math.floor(cx / R)];
-            const kk = oy + (cd + 2) * stepY - (fh >= 0 ? fh : Gd[i]) * Zs;
-            if (kk > key) key = kk;
-          }
+        for (let k = a; k < e; k++) {
+          const i = sortA[k], r = nbc[i] < 4 ? 2 : rpx + 1;
+          if (sxA[i] - r < x0) x0 = sxA[i] - r; if (sxA[i] + r > x1) x1 = sxA[i] + r;
+          if (syA[i] - r < y0) y0 = syA[i] - r; if (syA[i] + r > y1) y1 = syA[i] + r;
+          if (keyA[i] > key) key = keyA[i];
         }
-        if (nWet === bandStart[k]) { b.empty = true; if (b.sprite) b.sprite.visible = false; continue; }
-        b.empty = false;
-        b.bx = x0; b.by = y0; b.key = key;
-        if (x0 < wx0) wx0 = x0; if (y0 < wy0) wy0 = y0; if (x1 > wx1) wx1 = x1; if (y1 > wy1) wy1 = y1;
-        if (key < minKey) minKey = key;
-        b.w = x1 - x0; b.h = y1 - y0;
-      }
-      bandStart[nb] = nWet;
-      wetCells = nWet;
-      wetBox.x = wx0; wetBox.y = wy0; wetBox.width = wx1 - wx0; wetBox.height = wy1 - wy0;
-
-      // Valores en las esquinas de las celdas (profundidad y nivel): la superficie se interpola, sin escalones.
-      for (let vy = 0; vy <= HR; vy++) for (let vx = 0; vx <= WR; vx++) {
-        let sd = 0, sl = 0, n = 0;
-        for (let q = 0; q < 4; q++) {
-          const cx = vx - 1 + (q & 1), cy = vy - 1 + (q >> 1);
-          if (cx < 0 || cy < 0 || cx >= WR || cy >= HR) continue;
-          const i = (cy + 1) * S + cx + 1;
-          if (!open[i]) continue;
-          sd += D[i]; sl += Gd[i] + D[i]; n++;
+        x0 = Math.floor(x0 / q) * q; y0 = Math.floor(y0 / q) * q;
+        const w = Math.ceil((x1 - x0) / q) * q, hh = Math.ceil((y1 - y0) / q) * q, bw = w / q, bh = hh / q;
+        if (bw * bh > 2500000) { bd.empty = true; continue; }
+        bd.empty = false; bd.bx = x0; bd.by = y0; bd.key = key; used++;
+        if (x0 < wx0) wx0 = x0; if (y0 < wy0) wy0 = y0; if (x0 + w > wx1) wx1 = x0 + w; if (y0 + hh > wy1) wy1 = y0 + hh;
+        const len = bw * bh;
+        ensureDen(len); if (blurTmp.length < bw) blurTmp = new Float32Array(bw + 64);
+        for (let k = 0; k < 3; k++) denK[k].fill(0, 0, len);
+        denF.fill(0, 0, len);
+        const present = [false, false, false];
+        const sprayList = [];
+        for (let k = a; k < e; k++) {
+          const i = sortA[k], kd = kindA[i];
+          if (nbc[i] < 4) { sprayList.push(i); continue; }
+          const cx = (sxA[i] - x0) / q, cy = (syA[i] - y0) / q;
+          P.splat(denK[kd], bw, bh, cx, cy, rq, 1);
+          present[kd] = true;
+          const sp = Math.hypot(vx[i], vy[i], vz[i]);
+          if (sp > 1.4 || nbc[i] < 9) P.splat(denF, bw, bh, cx, cy, rq * 0.8, sp > 1.4 ? Math.min(1.5, (sp - 1.4) * 0.8) : 0.5);
         }
-        VD[vy * VW + vx] = n ? sd / n : 0; VL[vy * VW + vx] = n ? sl / n : 0;
-      }
+        for (let kd = 0; kd < 3; kd++) if (present[kd] && doBlur) P.blur121(denK[kd], bw, bh, blurTmp);
+        // grosor total
+        const tot = denT;
+        for (let p = 0; p < len; p++) tot[p] = denK[0][p] + denK[1][p] + denK[2][p];
 
-      for (let k = 0; k < nb; k++) {
-        const b = bands[k];
-        if (b.empty) continue;
-        ensureBand(b, b.w, b.h);
-        const u32 = b.u32, stride = b.cw, bx = b.bx, by = b.by, bh = b.ch;
+        ensureBand(bd, w, hh);
+        const u32 = bd.u32, stride = bd.cw, ch = bd.ch, tick = Math.floor(now / 130), ph = tick * 2;
         u32.fill(0);
-        for (let q = bandStart[k]; q < bandStart[k + 1]; q++) {
-          const i = wetList[q], cx = (i % S) - 1, cy = ((i / S) | 0) - 1, cd = cx + cy;
-          const dep = D[i], L = Gd[i] + dep, kind = kindA[i], T = TYPES[kind], pal = T.shades;
-          const X = Math.round(ox + (cx - cy) * stepX) - bx, Y = Math.round(oy + cd * stepY - L * Zs) - by;
-          const jl = i - 1, jr = i + 1, ju = i - S, jd = i + S;
-
-          // paredes frontales: de la superficie a max(superficie vecina, suelo propio); nunca hacia fuera de la sala ni bajo el suelo
-          for (let f = 0; f < 2; f++) {
-            const j = f === 0 ? jd : jr;
-            const fpx = Math.round(P.faceHeight(dep, L, Gd[j] + D[j], walk[j]) * Zs);
-            if (fpx < 1) continue;
-            const fc = T.face;
-            for (let xx = 0; xx < Wc; xx++) {
-              const x = f === 0 ? X - Wc + xx : X + xx;
-              const y0 = f === 0 ? Y + Hc + (xx >> 1) : Y + 2 * Hc - (xx >> 1) - 1;
-              for (let yy = 0; yy < fpx; yy++) { const y = y0 + yy; if (y >= 0 && y < bh && x >= 0 && x < stride) u32[y * stride + x] = (yy === 0 || (f === 1 && yy < 2)) ? fc[1] : fc[f === 0 ? 0 : 1]; }
-            }
+        const multi = (present[0] ? 1 : 0) + (present[1] ? 1 : 0) + (present[2] ? 1 : 0) > 1;
+        const only = present[0] ? 0 : present[1] ? 1 : 2;
+        for (let y = 0; y < bh; y++) {
+          const row = y * bw, gy = y0 + y * q;
+          for (let x = 0; x < bw; x++) {
+            const t = tot[row + x], gx = x0 + x * q, ba = BAYER[(x & 3) | ((y & 3) << 2)];
+            if (t < T0 + ba * 0.05) continue;
+            let kd = only;
+            if (multi) { kd = 0; let m = denK[0][row + x]; if (denK[1][row + x] > m) { kd = 1; m = denK[1][row + x]; } if (denK[2][row + x] > m) kd = 2; }
+            const T = TYPES[kd], pal = T.shades;
+            const ta = y > 0 ? tot[row - bw + x] : 0, surface = ta < t * 0.5, rim = ta < T0;
+            const wv = SIN[(gx * 3 + gy * 5 + ph) & 63];
+            let idx = 6 - Math.min(6, t * THICK_K) + (surface ? 1.4 : 0) + (wv - 7.5) * 0.04;
+            if (idx < 0) idx = 0;
+            let ix = (idx + (ba + 0.5) * 0.0625) | 0; if (ix > 6) ix = 6;
+            let c = pal[ix];
+            if (rim) c = T.rim;
+            else if (surface && wv > 11 && ba < 5) c = T.spec;
+            if (denF[row + x] > 0.5 + ba * 0.03) c = T.foam;
+            if (q === 1) u32[y * stride + x] = c;
+            else for (let dy = 0; dy < q; dy++) for (let dx = 0; dx < q; dx++) { const yy = y * q + dy, xx = x * q + dx; if (yy < ch && xx < stride) u32[yy * stride + xx] = c; }
           }
-
-          // esquinas de la celda: profundidad y nivel interpolables
-          const vi = cy * VW + cx;
-          const d00 = VD[vi], d10 = VD[vi + 1], d01 = VD[vi + VW], d11 = VD[vi + VW + 1];
-          const l00 = VL[vi], l10 = VL[vi + 1], l01 = VL[vi + VW], l11 = VL[vi + VW + 1];
-          const Kd = d00 - d10 - d01 + d11, Kl = l00 - l10 - l01 + l11;
-          const fast = fL[i] + fR[i] + fU[i] + fD[i] > FOAM_SPEED;
-          const gx0 = bx + X;
-          for (let r = 0; r < 2 * Hc; r++) {
-            const hw = (r < Hc ? 2 * (r + 1) : 2 * (2 * Hc - r)) + 1;
-            const y = Y + r;
-            if (y < 0 || y >= bh) continue;
-            const gy = by + y, row = y * stride, rr = (r + 0.5) * invHc;
-            let xa = X - hw, xb = X + hw;
-            if (xa < 0) xa = 0; if (xb > stride) xb = stride;
-            if (cheap) {
-              const vi0 = 6 * 0.45 / (dep + 0.45), c0 = pal[vi0 > 6 ? 6 : vi0 | 0];
-              for (let x = xa; x < xb; x++) u32[row + x] = c0;
-              continue;
-            }
-            const yph = gy * 5 + ph, yb = (gy & 3) << 2;
-            for (let x = xa; x < xb; x++) {
-              const u = (x + 0.5 - X) * invWc;
-              let a = (u + rr) * 0.5, bb = (rr - u) * 0.5;
-              if (a < 0) a = 0; else if (a > 1) a = 1;
-              if (bb < 0) bb = 0; else if (bb > 1) bb = 1;
-              const gx = gx0 - X + x, w = SIN[(gx * 3 + yph) & 63], t = BAYER[(gx & 3) | yb];
-              const dp = d00 + a * (d10 - d00) + bb * (d01 - d00) + a * bb * Kd;
-              let light = ((l10 - l00) + bb * Kl + (l01 - l00) + a * Kl) * lightK;   // luz arriba-izquierda: sube hacia delante = más clara
-              if (light > 1.3) light = 1.3; else if (light < -1.3) light = -1.3;
-              let c;
-              if (kind === 1) {
-                if (w < t - 7) c = T.crust;
-                else { let v = 3.4 + light * 0.9 + (w - 7.5) * 0.05 + (dp < 0.1 ? 1.2 : 0); v = v < 0 ? 0 : v; let ix = (v + (t + 0.5) * 0.0625) | 0; c = pal[ix > 6 ? 6 : ix]; }
-              } else {
-                let v = 6 * 0.45 / (dp + 0.45) + light + (w - 7.5) * 0.045;          // más profundo = más oscuro; más somero = más transparente
-                v = v < 0 ? 0 : v;
-                let ix = (v + (t + 0.5) * 0.0625) | 0;
-                c = pal[ix > 6 ? 6 : ix];
-                if (light > 0.9 && t < 4 && w > 10) c = T.spec;                       // brillo especular
-              }
-              if (fast && w > t + 7) c = T.foam;                                       // espuma en el frente que se mueve
-              u32[row + x] = c;
-            }
-          }
-          // orilla / menisco: 1 px en las aristas que dan a celdas secas, ocupadas por un avatar o fuera de la sala
-          const foam = T.foam, dry = (j) => !walk[j] || !(D[j] > EPSC);
-          if (dry(ju)) for (let dx = 0; dx < Wc; dx++) { const x = X + dx, y = Y + (dx >> 1); if (y >= 0 && y < bh && x < stride) u32[y * stride + x] = foam; }
-          if (dry(jl)) for (let dx = 1; dx <= Wc; dx++) { const x = X - dx, y = Y + (dx >> 1); if (y >= 0 && y < bh && x >= 0) u32[y * stride + x] = foam; }
-          if (dry(jd)) for (let dx = 0; dx < Wc; dx++) { const x = X - Wc + dx, y = Y + Hc + (dx >> 1); if (y >= 0 && y < bh && x >= 0) u32[y * stride + x] = foam; }
-          if (dry(jr)) for (let dx = 0; dx < Wc; dx++) { const x = X + dx, y = Y + 2 * Hc - (dx >> 1) - 1; if (y >= 0 && y < bh && x < stride) u32[y * stride + x] = foam; }
         }
-        b.c2.putImageData(b.img, 0, 0);
-        b.tex.source.update();
-        b.sprite.visible = true;
-        b.sprite.zIndex = b.key;
+        // spray: partículas sueltas, un píxel brillante
+        for (const i of sprayList) {
+          const xx = Math.round(sxA[i] - x0), yy = Math.round(syA[i] - y0), T = TYPES[kindA[i]];
+          for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const px2 = xx + dx, py2 = yy + dy; if (px2 >= 0 && py2 >= 0 && px2 < stride && py2 < ch) u32[py2 * stride + px2] = T.foam; }
+        }
+        bd.c2.putImageData(bd.img, 0, 0);
+        bd.tex.source.update();
+        bd.sprite.visible = true;
+        bd.sprite.zIndex = bd.key;
       }
-      for (let k = nb; k < bands.length; k++) { const b = bands[k]; b.empty = true; if (b.sprite) b.sprite.visible = false; }
+      for (let b = nb; b < bands.length; b++) { const bd = bands[b]; bd.empty = true; if (bd.sprite) bd.sprite.visible = false; }
+      wetBox.x = wx0; wetBox.y = wy0; wetBox.width = wx1 - wx0; wetBox.height = wy1 - wy0;
+      bandCount = used;
       rendered = true;
     }
 
-    // ---------------------------------------------------------------- copias de muebles y avatares que tapan el agua
+    // ---------------------------------------------------------------- copias de muebles y avatares que tapan el agua (por OBJETO)
     const clones = new Map();         // pixi original -> Sprite copia
     const clonePool = [];
-    let occ = [];                     // pixi originales que hay que copiar
+    let occ = [];                     // grupos { id, items:[{ pixi }] } en orden de escena
     let lastOcc = -1e9;
     const MAT = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
@@ -1054,13 +1179,16 @@ const FLUIDOS_DEF = {
       lastOcc = now;
       occ = [];
       if (!wetBox.width) return;
+      const items = [];
       for (const sp of room.sprites()) {
-        if (occ.length >= MAX_CLONES) break;
-        const t = sp.tag;
-        if (t && t.startsWith('plane')) continue;
         const p = sp.pixi;
         if (!p || p.destroyed || p.visible === false || !p.texture || !p.anchor) continue;
-        if (P.wantsClone(sp.bounds, wetBox, minKey, geo)) occ.push(p);
+        items.push({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: p });
+      }
+      let count = 0;
+      for (const g of P.groupByObject(items)) {
+        if (count + g.items.length > MAX_CLONES) continue;
+        if (P.wantsObject(g, wetBox, geo)) { occ.push(g); count += g.items.length; }
       }
     }
 
@@ -1073,26 +1201,37 @@ const FLUIDOS_DEF = {
     function syncClones(layer) {
       const used = new Set();
       const inv = P.invMat(layer.worldTransform);
-      for (const p of occ) {
-        if (p.destroyed || !p.parent || p.visible === false) continue;
-        const wa = p.groupAlpha ?? p.worldAlpha ?? p.alpha;
-        if (wa <= 0) continue;
-        let c = clones.get(p);
-        if (!c) {
-          c = clonePool.pop();
-          if (!c) { c = new Sprite(p.texture); c.eventMode = 'none'; }
-          clones.set(p, c);
-          root.addChild(c);
+      let rank = 0;
+      for (const g of occ) {
+        // UNA clave por objeto: el borde inferior más bajo de todas sus piezas; las piezas conservan su orden relativo.
+        let key = -Infinity;
+        for (const it of g.items) {
+          const p = it.pixi;
+          if (p.destroyed || !p.parent) continue;
+          const bb = p.getBounds(); if (bb.y + bb.height > key) key = bb.y + bb.height;
         }
-        used.add(p);
-        if (c.texture !== p.texture) c.texture = p.texture;
-        c.anchor.set(p.anchor.x, p.anchor.y);
-        c.tint = p.tint; c.alpha = wa; c.blendMode = p.blendMode;
-        P.mulMat(inv, p.worldTransform, MAT);
-        setClone(c, MAT);
-        const bb = p.getBounds();
-        c.zIndex = bb.y + bb.height;
-        c.visible = true;
+        if (key === -Infinity) continue;
+        for (const it of g.items) {
+          const p = it.pixi;
+          if (p.destroyed || !p.parent || p.visible === false) continue;
+          const wa = p.groupAlpha ?? p.worldAlpha ?? p.alpha;
+          if (wa <= 0) continue;
+          let c = clones.get(p);
+          if (!c) {
+            c = clonePool.pop();
+            if (!c) { c = new Sprite(p.texture); c.eventMode = 'none'; }
+            clones.set(p, c);
+            root.addChild(c);
+          }
+          used.add(p);
+          if (c.texture !== p.texture) c.texture = p.texture;
+          c.anchor.set(p.anchor.x, p.anchor.y);
+          c.tint = p.tint; c.alpha = wa; c.blendMode = p.blendMode;
+          P.mulMat(inv, p.worldTransform, MAT);
+          setClone(c, MAT);
+          c.zIndex = key + (rank++) * 1e-4;
+          c.visible = true;
+        }
       }
       for (const [p, c] of clones) if (!used.has(p)) { clones.delete(p); root.removeChild(c); clonePool.push(c); }
     }
@@ -1113,137 +1252,97 @@ const FLUIDOS_DEF = {
 
     function drawGrid() {
       gridG.clear();
-      if (!fl) return;
+      if (!wt) return;
       const { ox, oy, s } = view, Ws = P.TW * s, Hs = P.TH * s, Zs = geo.zk * s;
       if (cfg.grid) {
-        for (let y = 0; y < fl.H; y++) for (let x = 0; x < fl.W; x++) {
-          const g0 = fl.groundAt(x, y);
-          if (!(g0 >= 0)) continue;
-          diamond(gridG, ox + (x - y) * Ws, oy + (x + y) * Hs - g0 * Zs, Ws, Hs);
+        for (let y = 0; y < wt.H; y++) for (let x = 0; x < wt.W; x++) {
+          const t = wt.floor[y * wt.W + x];
+          if (!(t >= 0)) continue;
+          diamond(gridG, ox + (x - y) * Ws, oy + (x + y) * Hs - wt.top[y * wt.W + x] * Zs, Ws, Hs);
         }
         gridG.stroke({ width: 1, color: 0xffffff, alpha: 0.4 });
       }
       const mark = (list, color, fill) => {
-        for (const it of list.values()) {
-          const cx = ox + (it.x - it.y) * Ws, ty = oy + (it.x + it.y) * Hs - fl.levelAt(it.x, it.y) * Zs, k = 0.45;
-          diamond(gridG, cx, ty + Hs * (1 - k), Ws * k, Hs * k);
+        for (const it of list) {
+          const tx = Math.floor(it.x), ty = Math.floor(it.y), cx = ox + (tx - ty) * Ws, top = wt.topAt(tx, ty), k = 0.45;
+          if (!(top < Infinity)) continue;
+          diamond(gridG, cx, oy + (tx + ty) * Hs - top * Zs + Hs * (1 - k), Ws * k, Hs * k);
           gridG.fill({ color: fill(it), alpha: 0.9 }); gridG.stroke({ width: 1.5, color, alpha: 1 });
         }
       };
-      mark(fl.srcTiles, 0xffffff, (it) => TYPES[it.kind].top);
-      mark(fl.drainTiles, 0xff5a5a, () => 0x14161c);
+      mark(wt.sources, 0xffffff, (it) => TYPES[it.kind].top);
+      mark(wt.drains, 0xff5a5a, () => 0x14161c);
     }
 
     let hoverTile = null, hoverKey = '';
     function drawHover() {
       hoverG.clear();
-      if (!hoverTile || !shift || !fl) return;
+      if (!hoverTile || !shift || !wt) return;
       const { ox, oy, s } = view, Ws = P.TW * s, Hs = P.TH * s, Zs = geo.zk * s;
-      diamond(hoverG, ox + (hoverTile.x - hoverTile.y) * Ws, oy + (hoverTile.x + hoverTile.y) * Hs - fl.levelAt(hoverTile.x, hoverTile.y) * Zs, Ws, Hs);
+      const top = wt.topAt(hoverTile.x, hoverTile.y);
+      if (!(top < Infinity)) return;
+      diamond(hoverG, ox + (hoverTile.x - hoverTile.y) * Ws, oy + (hoverTile.x + hoverTile.y) * Hs - top * Zs, Ws, Hs);
       const col = cfg.mode === 'desague' ? 0xff5a5a : TYPES[cfg.type].top;
       hoverG.fill({ color: col, alpha: 0.25 }); hoverG.stroke({ width: 2, color: col, alpha: 0.95 });
     }
 
-    // ---------------------------------------------------------------- partículas (píxeles enteros): gotas, salpicaduras, espuma
-    const MAXP = 320;
-    const particles = { n: 0, x: new Float32Array(MAXP), y: new Float32Array(MAXP), vx: new Float32Array(MAXP), vy: new Float32Array(MAXP),
-      life: new Float32Array(MAXP), type: new Uint8Array(MAXP), kind: new Uint8Array(MAXP), tx: new Int16Array(MAXP), ty: new Int16Array(MAXP), floorY: new Float32Array(MAXP) };
-    function spawn(type, x, y, vx, vy, life, kind, tx, ty, floorY) {
-      if (particles.n >= MAXP) return;
-      const k = particles.n++;
-      particles.x[k] = x; particles.y[k] = y; particles.vx[k] = vx; particles.vy[k] = vy; particles.life[k] = life;
-      particles.type[k] = type; particles.kind[k] = kind; particles.tx[k] = tx; particles.ty[k] = ty; particles.floorY[k] = floorY;
-    }
-    const tileCenter = (x, y) => ({ x: geo.ox + (x - y) * P.TW * geo.s, y: geo.oy + (x + y + 1) * P.TH * geo.s - fl.levelAt(x, y) * geo.zk * geo.s });
-    /** Pantalla (global) de un punto en baldosas continuas (px, py) sobre la superficie del agua. */
-    const surfaceAt = (px, py) => ({ x: geo.ox + (px - py) * P.TW * geo.s, y: geo.oy + (px + py) * P.TH * geo.s - fl.levelAt(Math.floor(px), Math.floor(py)) * geo.zk * geo.s });
-    function splash(sx, sy, n, kind, power) {
-      for (let q = 0; q < n; q++) spawn(1, sx + (Math.random() - 0.5) * 6, sy, (Math.random() - 0.5) * 90 * power, -(50 + Math.random() * 90) * power, 0.5, kind, 0, 0, sy + 2);
-    }
-    let dropAcc = 0, bubbleAcc = 0;
-    function updateParticles(dt) {
-      const pr = particles;
-      for (let k = 0; k < pr.n; k++) {
-        pr.life[k] -= dt;
-        pr.vy[k] += 700 * dt;
-        pr.x[k] += pr.vx[k] * dt; pr.y[k] += pr.vy[k] * dt;
-        let dead = pr.life[k] <= 0;
-        if (!dead && pr.type[k] === 0 && pr.y[k] >= pr.floorY[k]) {             // gota que llega a la superficie: salpicadura, rocío y ondas
-          fl.ripple(pr.tx[k], pr.ty[k], 0.5);
-          splash(pr.x[k], pr.floorY[k], 7, pr.kind[k], 1);
-          dead = true;
-        } else if (!dead && pr.type[k] === 1 && pr.vy[k] > 0 && pr.y[k] >= pr.floorY[k]) dead = true;
-        if (dead) {
-          const l = --pr.n;
-          if (k !== l) for (const a of [pr.x, pr.y, pr.vx, pr.vy, pr.life, pr.type, pr.kind, pr.tx, pr.ty, pr.floorY]) a[k] = a[l];
-          k--;
-        }
+    // ---------------------------------------------------------------- avatares: cápsulas que apartan las partículas
+    function updateAvatars(now) {
+      const list = [];
+      let moving = false;
+      for (const [, a] of avatars) {
+        if (a.posture) continue;                                      // sentado o tumbado: no aparta el agua
+        const p = P.avatarPos(a, now);
+        list.push({ x: p.x, y: p.y, z: a.z, r: AV_R, h: AV_H });
+        if (a.moving && now - a.t0 < 650) moving = true;
       }
+      wt.setAvatars(list);
+      if (moving && wt.n) wt.wake();
     }
-    function drawParticles() {
-      fxG.clear();
-      const pr = particles;
-      if (!pr.n) return;
-      const sz = Math.max(1, Math.round(geo.s * 2)) * view.ls;
-      for (let k = 0; k < pr.n; k++) {
-        const T = TYPES[pr.kind[k]];
-        const px = Math.round(view.p0x + pr.x[k] * view.ls), py = Math.round(view.p0y + pr.y[k] * view.ls);
-        fxG.rect(px, py, sz, pr.type[k] === 0 ? sz * 2 : sz).fill({ color: pr.type[k] === 0 ? T.top : T.edge, alpha: 1 });
-      }
-    }
-
-    // ---------------------------------------------------------------- avatares: apartan el agua y dejan estela
-    const avObs = new Int32Array(4096);
-    let lastPurge = 0;
+    let purgeAt = 0;
     function purgeAvatars(now) {
-      lastPurge = now;
-      if (!idCheck.ok) return;                      // sin confirmar id = índice no se puede saber quién se ha ido
+      purgeAt = now;
+      if (!idCheck.ok) return;                      // sin confirmar id = índice no se sabe quién se ha ido
       for (const [idx, a] of avatars) {
         if (room.object(idx)) { a.miss = 0; continue; }
         if (++a.miss >= 3) avatars.delete(idx);
       }
     }
-    function updateAvatars(now, wet) {
-      if (!wet) { if (fl.obs.size) fl.setObstacles(avObs, 0); return; }
-      const sim = fl.sim, R = fl.R, W = map.width, ahead = Math.max(1, Math.round(R / 2)), ring = Math.max(1, Math.round(R * 0.75));
-      let n = 0;
-      for (const [, a] of avatars) {
-        if (a.posture) continue;                                              // sentado o tumbado: no aparta el agua del suelo
-        const fh = floorH[a.y * W + a.x];
-        if (a.z - (fh >= 0 ? fh : 0) > 0.45) continue;                         // subido a un mueble
-        const p = P.avatarPos(a, now);
-        n = P.discCells(sim.W, sim.H, R, p.x, p.y, AV_RADIUS, avObs, n);
-        const cx = Math.floor(p.x * R), cy = Math.floor(p.y * R), cell = cy * sim.W + cx;
-        const sdx = Math.sign(a.tx - a.fx), sdy = Math.sign(a.ty - a.fy);
-        if (cell !== a.lastCell) {
-          a.lastCell = cell;
-          if (a.moving && (sdx || sdy)) {
-            if (sdx) fl.pushCell(cx + sdx * ahead, cy + sdy * ahead, sdx, 0, 0.7);             // proa
-            if (sdy) fl.pushCell(cx + sdx * ahead, cy + sdy * ahead, 0, sdy, 0.7);
-            fl.rippleCell(cx - sdx * ahead, cy - sdy * ahead, 0.35);                            // estela
-            if (fl.levelAt(Math.floor(p.x), Math.floor(p.y)) - fl.groundAt(Math.floor(p.x), Math.floor(p.y)) > 0.05) {
-              const sp = surfaceAt(p.x, p.y);
-              splash(sp.x, sp.y, 2, fl.sim.kind[sim.idx(cx, cy)] | 0, 0.5);
-            }
-          }
-        }
-        if (a.arrived) {                                                           // llega y se para: un anillo
-          a.arrived = false;
-          for (const [ox2, oy2] of [[ring, 0], [-ring, 0], [0, ring], [0, -ring]]) fl.rippleCell(cx + ox2, cy + oy2, 0.4);
-        }
-      }
-      fl.setObstacles(avObs, n);
-    }
 
     // ---------------------------------------------------------------- bucle por fotograma
-    let lastT = performance.now(), acc = 0, lastStatus = 0, lastLayerKey = '', hoverDirty = true, gridDirty = true, fxDirty = false;
-    let dragging = false, pourTile = null;
+    let lastT = performance.now(), acc = 0, lastStatus = 0, lastLayerKey = '', hoverDirty = true, gridDirty = true, lastAdapt = 0;
+    let dragging = false, pourTile = null, pourAcc = 0;
+
+    function pourAt(tile, dt) {
+      const top = wt.topAt(tile.x, tile.y);
+      if (!(top < Infinity)) return;
+      pourAcc += dt * cfg.flow * POUR_RATE;
+      while (pourAcc >= 1) {
+        pourAcc -= 1;
+        if (wt.spawn(tile.x + 0.5 + (Math.random() - 0.5) * 0.25, tile.y + 0.5 + (Math.random() - 0.5) * 0.25, top + 1.1 + Math.random() * 0.3, 0, 0, -2.5, cfg.type) < 0) { pourAcc = 0; break; }
+      }
+    }
+
+    /** Calidad adaptativa: si el coste (simulación + dibujo) pasa de ~11 ms se baja iteraciones, resolución o tope de partículas. */
+    function adapt(now) {
+      lastAdapt = now;
+      const total = stepCost + renderCost;
+      if (total > 11) {
+        if (wt.iters > 1) wt.iters--;
+        else if (quality < 2) quality = 2;
+        else wt.cap = Math.max(1200, Math.floor(wt.cap * 0.85));
+      } else if (total < 6) {
+        if (quality > 1 && renderCost < 3) quality = 1;
+        else if (wt.iters < 3) wt.iters++;
+        else if (wt.cap < wt.max) wt.cap = Math.min(wt.max, wt.cap + 250);
+      }
+    }
 
     function frameCb() {
       const now = performance.now();
       const dtReal = Math.min(0.1, (now - lastT) / 1000);
       lastT = now;
-      if (!map || !fl) { status(now); return; }
+      if (!map || !wt) { status(now); return; }
       const layer = room._pixiLayer();
       if (!layer || !ensureGraphics(layer)) { status(now); return; }
       let geoChanged = calibrate(now);
@@ -1255,47 +1354,34 @@ const FLUIDOS_DEF = {
       view = { ox: lo.x, oy: lo.y, s: geo.s * ls, p0x: p0.x, p0y: p0.y, ls };
       const lk = `${view.ox.toFixed(2)},${view.oy.toFixed(2)},${view.s.toFixed(4)}`;
       if (lk !== lastLayerKey) { lastLayerKey = lk; geoChanged = true; }
-      if (now - lastPurge > 2000) purgeAvatars(now);
+      if (now - purgeAt > 2000) purgeAvatars(now);
 
-      // Verter: caudal continuo y gotas que caen del puntero.
-      if (dragging && cfg.mode === 'verter' && pourTile && !cfg.paused) {
-        fl.addVolume(pourTile.x, pourTile.y, cfg.flow * dtReal, cfg.type);
-        dropAcc += dtReal * (14 + cfg.flow * 10);
-        const c = tileCenter(pourTile.x, pourTile.y);
-        while (dropAcc >= 1) { dropAcc -= 1; spawn(0, c.x + (Math.random() - 0.5) * 20 * geo.s, c.y - (60 + Math.random() * 30) * geo.s, 0, 60, 2, cfg.type, pourTile.x, pourTile.y, c.y); }
-      }
-      if (fl.srcTiles.size && !cfg.paused) {
-        bubbleAcc += dtReal * 6;
-        while (bubbleAcc >= 1) {
-          bubbleAcc -= 1;
-          const arr = [...fl.srcTiles.values()], it = arr[(Math.random() * arr.length) | 0], c = tileCenter(it.x, it.y);
-          spawn(1, c.x + (Math.random() - 0.5) * 16 * geo.s, c.y, (Math.random() - 0.5) * 20, -50 - Math.random() * 30, 0.4, it.kind, 0, 0, c.y + 4);
-        }
-      }
-      const wet0 = fl.sim.total > 1e-4;
-      if (!cfg.paused) updateAvatars(now, wet0);
-      if (particles.n) updateParticles(dtReal);
+      if (dragging && cfg.mode === 'verter' && pourTile && !cfg.paused) pourAt(pourTile, dtReal);
+      if (!cfg.paused) updateAvatars(now);
 
-      // Simulación con paso fijo, desacoplada del dibujo.
+      // Simulación con paso fijo, desacoplada del dibujo. Sin partículas (o en reposo y sin fuentes) no hace nada.
       let stepped = false;
-      const active = !cfg.paused && fl.active();
+      const active = !cfg.paused && wt.n + wt.sources.length > 0 && (wt.awake || wt.sources.length > 0);
       if (active) {
         acc += dtReal;
-        let n = 0;
-        while (acc >= DT && n < 3) { for (let k = 0; k < subSteps; k++) fl.step(DT / subSteps); acc -= DT; n++; stepped = true; }
-        if (acc > DT * 3) acc = 0;
+        let k = 0;
+        const t0 = performance.now();
+        while (acc >= DT && k < 2) { wt.step(DT); acc -= DT; k++; stepped = true; }
+        if (stepped) stepCost = stepCost * 0.9 + ((performance.now() - t0) / k) * 0.1;
+        if (acc > DT * 2) acc = 0;
       } else acc = 0;
+      if (now - lastAdapt > 1500) adapt(now);
 
-      const wet = fl.sim.total > 1e-4;
-      const idleTick = wet && now - lastRender > 110;                      // en reposo: ondulación a ~9 fps
-      let need = stepped || geoChanged || terrainDirty || idleTick || (wet && !rendered);
-      if (need && renderCost > 8 && stepped && !geoChanged && !terrainDirty && (renderSkip ^= 1)) need = false;
+      const has = wt.n > 0;
+      const idleTick = has && now - lastRender > 200;                       // en reposo: brillo lento a 5 fps
+      let need = stepped || geoChanged || terrainDirty || idleTick || (has && !rendered);
+      if (need && renderCost > 9 && stepped && !geoChanged && !terrainDirty && (renderSkip ^= 1)) need = false;
       if (need) {
-        if (wet) { const t0 = performance.now(); renderWater(now, renderCost > 14); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; }
+        if (has) { const t0 = performance.now(); renderParticles(now, quality, quality === 1 && renderCost < 6); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; }
         else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; wetBox.width = 0; }
       }
-      root.visible = wet;
-      if (wet) {
+      root.visible = has;
+      if (has) {
         for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.scale.set(ls); b.sprite.position.set(Math.round(p0.x + b.bx * ls), Math.round(p0.y + b.by * ls)); }
         if (now - lastOcc > 120 || geoChanged) pickOccluders(now);
         syncClones(layer);
@@ -1304,8 +1390,7 @@ const FLUIDOS_DEF = {
       if (geoChanged || terrainDirty || gridDirty) { drawGrid(); gridDirty = false; hoverDirty = true; }
       terrainDirty = false;
       const hk = shift && hoverTile ? `${hoverTile.x},${hoverTile.y},${cfg.mode},${cfg.type}` : '';
-      if (hoverDirty || hk !== hoverKey || geoChanged || stepped) { hoverKey = hk; hoverDirty = false; drawHover(); }
-      if (particles.n || fxDirty) { drawParticles(); fxDirty = particles.n > 0; }
+      if (hoverDirty || hk !== hoverKey || geoChanged) { hoverKey = hk; hoverDirty = false; drawHover(); }
       status(now);
     }
     ctx.onCleanup(target.beforeRender(frameCb));
@@ -1315,26 +1400,28 @@ const FLUIDOS_DEF = {
     const BLOCK = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick'];
 
     function pickAt(e) {
-      if (!geo || !fl) return null;
+      if (!geo || !wt) return null;
       const p = target.fromClient({ x: e.clientX, y: e.clientY });
-      return P.pickTile(geo, fl.W, fl.H, heightAt, maxH + 0.5, p.x, p.y);
+      let maxH = 1; for (let k = 0; k < wt.top.length; k++) { const t = wt.top[k]; if (t < Infinity && t > maxH) maxH = t; }
+      return P.pickTile(geo, wt.W, wt.H, heightAt, maxH + 0.5, p.x, p.y);
     }
     function stop(e) { e.stopImmediatePropagation(); e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
 
     function applyTool(t, first) {
-      if (!t || !fl) return;
+      if (!t || !wt) return;
       const cell = `${t.x},${t.y}`;
       if (!first && cell === lastCell) return;
       lastCell = cell;
+      const cx = t.x + 0.5, cy = t.y + 0.5;
       if (cfg.mode === 'verter') { pourTile = t; return; }
       if (cfg.mode === 'fuente') {
-        if (first) dragAction = fl.hasSource(t.x, t.y) ? 'quitar' : 'poner';
-        if (dragAction === 'quitar') fl.removeAt(t.x, t.y); else fl.addSource(t.x, t.y, cfg.flow, cfg.type);
+        if (first) dragAction = wt.hasSource(cx, cy) ? 'quitar' : 'poner';
+        if (dragAction === 'quitar') wt.removeAt(cx, cy); else wt.addSource(cx, cy, cfg.flow * SRC_RATE, cfg.type);
       } else if (cfg.mode === 'desague') {
-        if (first) dragAction = fl.hasDrain(t.x, t.y) ? 'quitar' : 'poner';
-        if (dragAction === 'quitar') fl.removeAt(t.x, t.y); else fl.addDrain(t.x, t.y);
+        if (first) dragAction = wt.hasDrain(cx, cy) ? 'quitar' : 'poner';
+        if (dragAction === 'quitar') wt.removeAt(cx, cy); else wt.addDrain(cx, cy);
       }
-      gridDirty = true; fl.wake();
+      gridDirty = true; wt.wake();
     }
 
     function onPointer(e) {
@@ -1415,7 +1502,7 @@ const FLUIDOS_DEF = {
     const gridIn = h('input', { type: 'checkbox', id: 'fl-grid', checked: cfg.grid,
       onchange: () => { cfg.grid = gridIn.checked; ctx.storage.set('rejilla', cfg.grid); gridDirty = true; } });
     const solidIn = h('input', { type: 'checkbox', id: 'fl-solid', checked: cfg.solid,
-      onchange: () => { cfg.solid = solidIn.checked; ctx.storage.set('solidos', cfg.solid); if (fl) applyGround(); } });
+      onchange: () => { cfg.solid = solidIn.checked; ctx.storage.set('solidos2', cfg.solid); if (wt) { applyGround(); wt.wake(); } } });
     const pauseBtn = h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': 'false', onclick: () => { cfg.paused = !cfg.paused; pauseBtn.setAttribute('aria-pressed', String(cfg.paused)); } }, 'Pausa');
     const nb = (label, dx, dy, tip) => h('button', { class: 'fl-tab', type: 'button', title: tip, 'aria-label': tip, onclick: () => setNudge(dx, dy) }, label);
 
@@ -1426,7 +1513,7 @@ const FLUIDOS_DEF = {
       h('div', { style: 'margin-top:8px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Caudal'), flowVal), flowIn),
       h('div', { style: 'margin-top:4px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Viscosidad'), viscVal), viscIn),
       h('div', { class: 'pi-row', style: 'margin-top:8px' }, h('label', { for: 'fl-grid', class: 'pi-muted' }, 'Ver rejilla'), gridIn, pauseBtn),
-      h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua sube sobre ellos)'), solidIn),
+      h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua los rodea y los salta)'), solidIn),
       h('div', { class: 'fl-tabs', style: 'margin-top:8px' }, h('button', { class: 'fl-tab', type: 'button', onclick: () => recalibrate() }, 'Calibrar'),
         nb('◀', -1, 0, 'Mover 1 px a la izquierda'), nb('▶', 1, 0, 'Mover 1 px a la derecha'), nb('▲', 0, -1, 'Mover 1 px arriba'), nb('▼', 0, 1, 'Mover 1 px abajo'), nb('0', 0, 0, 'Quitar el ajuste manual')),
       h('div', { class: 'pi-muted', style: 'font-size:11.5px;margin-top:8px;line-height:1.45' },
@@ -1437,7 +1524,11 @@ const FLUIDOS_DEF = {
     function renderVals() { flowVal.textContent = cfg.flow.toFixed(1); viscVal.textContent = `${Math.round(cfg.visc * 100)}%`; }
     function setMode(id) { cfg.mode = id; modeDefs.forEach(([m], i) => modeBtns[i].setAttribute('aria-pressed', String(m === id))); hoverDirty = true; }
     function setType(i) { cfg.type = i; ctx.storage.set('tipo', i); typeBtns.forEach((b, k) => b.setAttribute('aria-pressed', String(k === i))); hoverDirty = true; }
-    function clearAll() { if (fl) { fl.clear(); gridDirty = true; terrainDirty = true; particles.n = 0; fxDirty = true; } ctx.ui.toast('Sala vaciada'); }
+    /** Vaciar: fuera todas las partículas, fuentes, desagües y cápsulas de avatares; el tipo de lo que se vierta después no hereda nada. */
+    function clearAll() {
+      if (wt) { wt.clear(); gridDirty = true; terrainDirty = true; pourAcc = 0; pourTile = null; acc = 0; }
+      ctx.ui.toast('Sala vaciada');
+    }
     renderVals();
 
     let lastStatusText = '', lastDiagText = '';
@@ -1448,8 +1539,8 @@ const FLUIDOS_DEF = {
       if (!map) { text = 'Aún no he visto el mapa de la sala. Sal de la sala y vuelve a entrar: el servidor lo manda al entrar.'; warn = true; }
       else if (!geo) { text = `Sala ${map.width}×${map.height}. Calibrando: no encuentro el suelo ni avatares quietos en pantalla.`; warn = true; }
       else {
-        text = `Sala ${map.width}×${map.height} · fluido ${fl.volume().toFixed(1)} · ${fl.srcTiles.size} fuentes · ${fl.drainTiles.size} desagües`
-          + (cfg.paused ? ' · en pausa' : !fl.active() ? ' · en reposo' : '');
+        text = `Sala ${map.width}×${map.height} · ${wt.n} partículas · ${wt.sources.length} fuentes · ${wt.drains.length} desagües`
+          + (cfg.paused ? ' · en pausa' : !wt.awake && !wt.sources.length ? ' · en reposo' : '');
       }
       if (text !== lastStatusText) { lastStatusText = text; statusEl.textContent = text; statusEl.classList.toggle('warn', warn); }
       let dt = '';
@@ -1457,7 +1548,7 @@ const FLUIDOS_DEF = {
         dt = `calibración: ${baseSrc === 'plano' ? 'plano del suelo' : 'avatares'} · zoom ${geo.s.toFixed(2)}`;
         if (Number.isFinite(diag.dOx)) dt += `\nplano vs avatares (${diag.n}): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
         dt += `\najuste: auto ${corr.x},${corr.y} · manual ${nudge.x},${nudge.y} px`;
-        if (fl) dt += `\nrejilla ${fl.R}×${fl.R} · celdas mojadas ${wetCells} · dibujo ${renderCost.toFixed(1)} ms · copias ${clones.size}`;
+        if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · copias ${clones.size}`;
         dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap)'}`;
       }
       if (idCheck.ok + idCheck.bad) dt += `${dt ? '\n' : ''}avatar id = índice: ${idCheck.ok} sí / ${idCheck.bad} no · ${avatars.size} seguidos`;

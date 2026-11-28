@@ -179,202 +179,19 @@ test('selección de baldosa con alturas', () => {
   assert.deepEqual(pick(g2, p2.x, p2.y), { x: 3, y: 2 });
 });
 
-// ------------------------------------------------------------------ simulación
-function flat(W, H, h = 0) { const s = new P.Sim(W, H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) s.setGround(x, y, h); s.clear(); return s; }
+// ------------------------------------------------------------------ partículas
+const { Water } = P;
+function room(W, H, floor = () => 0, top = floor) {
+  const w = new Water(W, H, 4000); w.cap = 4000;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) w.setTile(x, y, floor(x, y), top(x, y));
+  return w;
+}
+function block(w, x0, y0, z0, nx, ny, nz, kind = 0, s = 0.16) {
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) for (let c = 0; c < nz; c++) w.spawn(x0 + a * s + Math.random() * 0.01, y0 + b * s + Math.random() * 0.01, z0 + c * s, 0, 0, 0, kind);
+}
+const run = (w, seconds) => { for (let k = 0; k < Math.round(seconds * 30); k++) w.step(1 / 30); };
+const countWhere = (w, f) => { let c = 0; for (let i = 0; i < w.n; i++) if (f(w.px[i], w.py[i], w.pz[i], i)) c++; return c; };
 
-test('sim: conserva el volumen sin fuentes ni desagües', () => {
-  const s = new P.Sim(9, 7);
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let y = 0; y < 7; y++) for (let x = 0; x < 9; x++) if (!(x === 0 && y === 3)) s.setGround(x, y, Math.round(rnd() * 4) / 4);
-  s.clear();
-  s.addVolume(4, 3, 6); s.addVolume(2, 1, 3, 1);
-  const v0 = s.volume();
-  assert.ok(Math.abs(v0 - 9) < 1e-5);
-  for (let k = 0; k < 40; k++) { s.run(0.5); assert.ok(Math.abs(s.volume() - v0) / v0 < 2e-3, `deriva en k=${k}: ${s.volume()}`); }
-  assert.equal(s.depth[s.idx(0, 3)], 0);                   // la baldosa que no existe nunca recibe agua
-});
-
-test('sim: el agua baja por la pendiente y se aplana', () => {
-  const s = new P.Sim(10, 1);
-  for (let x = 0; x < 10; x++) s.setGround(x, 0, 9 - x);   // desciende de 9 a 0
-  s.clear();
-  s.addVolume(0, 0, 1);
-  s.run(12);
-  assert.ok(s.depthAt(9, 0) > 0.5, `final ${s.depthAt(9, 0)}`);
-  assert.ok(s.depthAt(0, 0) < 0.01, `arriba ${s.depthAt(0, 0)}`);
-  // En una sala plana, el agua se reparte por igual.
-  const f = flat(5, 5);
-  f.addVolume(2, 2, 5);
-  f.run(60);
-  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) assert.ok(Math.abs(f.depthAt(x, y) - 0.2) < 0.01, `${x},${y}: ${f.depthAt(x, y)}`);
-});
-
-test('sim: se queda detrás de un furni más alto y lo salta cuando sube', () => {
-  const W = 7, s = new P.Sim(W, 3);
-  for (let y = 0; y < 3; y++) for (let x = 0; x < W; x++) s.setGround(x, y, x === 3 ? 2 : 0);   // muro de altura 2 en x = 3
-  s.clear();
-  const side = (a, b) => { let v = 0; for (let y = 0; y < 3; y++) for (let x = a; x <= b; x++) v += s.depthAt(x, y); return v; };
-  for (let y = 0; y < 3; y++) s.addVolume(0, y, 0.7);                       // 2.1 de volumen: nivel ~0.7 en 3 columnas, por debajo de 2
-  s.run(20);
-  assert.ok(side(4, 6) < 1e-4, `se ha colado ${side(4, 6)}`);
-  assert.ok(side(0, 2) > 2.0);
-  for (let y = 0; y < 3; y++) assert.ok(s.depthAt(3, y) < 1e-4);             // el furni no se moja
-  // Subimos el nivel por encima del furni: ahora rebosa.
-  for (let y = 0; y < 3; y++) { s.addVolume(0, y, 3.0); s.addVolume(1, y, 3.0); }
-  s.run(40);
-  assert.ok(side(4, 6) > 1.0, `no ha rebosado: ${side(4, 6)}`);
-  // Asentada: la izquierda se queda a la altura del furni y la derecha tiene lo que rebosó.
-  s.run(60);
-  assert.ok(s.levelAt(1, 1) < 2.05 && s.levelAt(1, 1) > 1.5, `izquierda ${s.levelAt(1, 1)}`);
-  assert.ok(side(4, 6) > 1.5, `derecha ${side(4, 6)}`);
-});
-
-test('sim: fuentes añaden volumen y desagües lo quitan', () => {
-  const s = flat(6, 6);
-  s.addSource(1, 1, 2);
-  s.run(3);
-  assert.ok(Math.abs(s.volume() - 6) < 0.05, `fuente: ${s.volume()}`);
-  s.sources = [];
-  const v = s.volume();
-  s.addDrain(4, 4);
-  s.run(40);
-  assert.ok(s.volume() < v * 0.05, `desagüe: ${s.volume()} de ${v}`);
-  // Un desagüe quita agua; sin él el volumen se mantiene.
-  const t = flat(4, 4); t.addVolume(1, 1, 3); t.run(20);
-  assert.ok(Math.abs(t.volume() - 3) < 1e-3);
-});
-
-test('sim: se queda en reposo y no hace trabajo sin fluido', () => {
-  const s = flat(5, 5);
-  assert.equal(s.active(), false);                        // sala seca: no se simula
-  s.addVolume(2, 2, 2);
-  assert.equal(s.active(), true);
-  s.run(60);
-  assert.equal(s.awake, false);                           // asentada
-  assert.equal(s.active(), false);
-  s.setGround(0, 0, 1);                                   // un cambio en el suelo la despierta
-  assert.equal(s.awake, true);
-  s.removeAt(0, 0);
-});
-
-test('sim: la lava fluye más despacio que el agua; quitar una baldosa reparte su agua', () => {
-  const spread = (kind) => { const s = new P.Sim(12, 1); for (let x = 0; x < 12; x++) s.setGround(x, 0, 0); s.clear(); s.addVolume(0, 0, 3, kind); s.run(2); return s.depthAt(11, 0) + s.depthAt(10, 0) + s.depthAt(9, 0) + s.depthAt(8, 0); };
-  assert.ok(spread(0) > spread(1), `${spread(0)} vs ${spread(1)}`);
-  const s = flat(3, 1); s.addVolume(1, 0, 1.5); s.run(10);
-  const v = s.volume();
-  s.setGround(1, 0, NaN);
-  assert.ok(Math.abs(s.volume() - v) < 1e-5);
-  assert.equal(s.depthAt(1, 0), 0);
-});
-
-// ------------------------------------------------------------------ rejilla fina
-function fluid(W, H, R, h = 0) { const f = new P.Fluid(W, H, R); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f.setGround(x, y, h); f.clear(); return f; }
-
-test('rejilla fina: subdivisión según el tamaño de la sala', () => {
-  assert.equal(P.chooseSubdiv(20, 20), 4);          // 6400 celdas
-  assert.equal(P.chooseSubdiv(50, 50), 4);          // 40000 celdas: justo cabe
-  assert.equal(P.chooseSubdiv(60, 60), 2);          // 57600 con 4×4: pasa a 2×2
-  assert.equal(P.chooseSubdiv(120, 120), 1);        // ni 2×2 cabe
-});
-
-test('rejilla fina: conserva el volumen (4×4 y 2×2) y reparte por igual', () => {
-  for (const R of [4, 2]) {
-    const f = fluid(5, 4, R);
-    f.addVolume(1, 1, 2, 0); f.addVolume(3, 2, 1, 0);
-    const v0 = f.volume();
-    assert.ok(Math.abs(v0 - 3) < 1e-5, `volumen inicial ${v0}`);
-    for (let k = 0; k < 30; k++) { f.sim.run(0.5); assert.ok(Math.abs(f.volume() - v0) / v0 < 3e-3, `R=${R} k=${k}: ${f.volume()}`); }
-    // plano: acaba parejo, 3 / 20 baldosas
-    f.sim.run(40);
-    for (let y = 0; y < 4; y++) for (let x = 0; x < 5; x++) assert.ok(Math.abs(f.tileVolume(x, y) - 0.15) < 0.02, `R=${R} ${x},${y}: ${f.tileVolume(x, y)}`);
-  }
-});
-
-test('rejilla fina: la ondulación (impulso) no crea ni destruye volumen', () => {
-  const f = fluid(4, 4, 4);
-  f.addVolume(1, 1, 1);
-  const v0 = f.volume();
-  for (let k = 0; k < 10; k++) { f.ripple(1, 1, 0.4); f.sim.run(0.3); }
-  assert.ok(Math.abs(f.volume() - v0) / v0 < 3e-3);
-});
-
-test('rejilla fina: se mantiene detrás del furni y lo salta; fuentes y desagües por baldosa', () => {
-  const W = 6, f = new P.Fluid(W, 2, 4);
-  for (let y = 0; y < 2; y++) for (let x = 0; x < W; x++) f.setGround(x, y, x === 3 ? 2 : 0);
-  f.clear();
-  f.addVolume(0, 0, 0.8); f.addVolume(0, 1, 0.8);
-  f.sim.run(25);
-  let right = 0; for (let y = 0; y < 2; y++) for (let x = 4; x < W; x++) right += f.tileVolume(x, y);
-  assert.ok(right < 1e-3, `se coló ${right}`);
-  assert.ok(f.tileVolume(3, 0) < 1e-3);
-  // fuente: R² celdas dan el caudal de la baldosa
-  const g = fluid(4, 4, 4);
-  assert.equal(g.addSource(1, 1, 2), true);
-  assert.equal(g.hasSource(1, 1), true);
-  g.sim.run(2);
-  assert.ok(Math.abs(g.volume() - 4) < 0.1, `fuente ${g.volume()}`);
-  assert.equal(g.removeAt(1, 1), true); assert.equal(g.hasSource(1, 1), false);
-  g.addDrain(3, 3); g.sim.run(40);
-  assert.ok(g.volume() < 0.5, `desagüe ${g.volume()}`);
-  assert.equal(g.addSource(9, 9, 1), false);
-});
-
-// ------------------------------------------------------------------ orden de pintado y oclusores
-test('orden de pintado: claves de banda y de sprite', () => {
-  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
-  assert.equal(P.bandOf(0, 0, 4), 0); assert.equal(P.bandOf(3, 0, 4), 0); assert.equal(P.bandOf(2, 2, 4), 1); assert.equal(P.bandOf(7, 7, 4), 3);
-  // Esquina inferior del rombo de la celda (cx, cy) a nivel 0: oy + (cx+cy+2)·4 (R = 4, s = 1)
-  assert.equal(P.cellKey(g, 4, 0, 0, 0), 40 + 8);
-  assert.equal(P.cellKey(g, 4, 4, 4, 0), 40 + 10 * 4);
-  assert.equal(P.cellKey(g, 4, 4, 4, 1), 40 + 40 - 32);         // subir 1 de altura = 32 px más arriba
-  assert.equal(P.cellKey({ ...g, s: 0.5 }, 4, 4, 4, 0), 40 + 10 * 2);
-  assert.equal(P.spriteKey({ x: 0, y: 100, width: 10, height: 50 }), 150);
-  // Una baldosa delante (mayor x+y) de un mueble tiene clave mayor que el mueble: el agua lo tapa; una de atrás, menor.
-  const tileBottom = (x, y) => P.cellKey(g, 1, x, y, 0);          // R = 1: la baldosa entera
-  const furniBottom = (x, y) => P.project(g, x + 1, y + 1, 0).y;  // pie del mueble = esquina inferior de su baldosa
-  assert.ok(tileBottom(3, 4) > furniBottom(3, 3));                // delante
-  assert.ok(tileBottom(2, 2) < furniBottom(3, 3));                // detrás
-  assert.equal(tileBottom(3, 3), furniBottom(3, 3));              // misma baldosa: empate
-});
-
-test('oclusores: selección de sprites y paredes', () => {
-  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
-  const wet = { x: 400, y: 100, width: 200, height: 120 };
-  const box = (x, y, w, h) => ({ x, y, width: w, height: h });
-  // un mueble de suelo cuyo pie cae sobre el agua
-  const foot = P.project(g, 4, 4, 0);                               // esquina inferior de la baldosa (3,3)
-  const furni = box(foot.x - 32, foot.y - 60, 64, 62);
-  assert.equal(P.isWallSprite(furni, g), false);
-  assert.equal(P.wantsClone(furni, wet, 100, g), true);
-  // fuera de la caja del agua
-  assert.equal(P.wantsClone(box(0, 0, 50, 50), wet, 100, g), false);
-  // del todo por detrás del agua (su pie está por encima de la banda más alta)
-  assert.equal(P.wantsClone(box(450, 105, 40, 20), wet, 200, g), false);
-  // delante de toda el agua: sí
-  assert.equal(P.wantsClone(box(450, 200, 40, 60), wet, 100, g), true);
-  // un cuadro en la pared de atrás (y = 0, altura 2): su pie proyectado al suelo cae en y < 0
-  const wallPt = P.project(g, 3, 0, 2);
-  const picture = box(wallPt.x - 10, wallPt.y - 20, 20, 20 + 0);
-  assert.equal(P.isWallSprite(picture, g), true);
-  assert.equal(P.wantsClone(picture, { x: picture.x - 5, y: picture.y - 5, width: 40, height: 40 }, 0, g), false);
-  // un mueble sobre una pila alta sigue siendo de suelo
-  const high = P.project(g, 3.5, 3.5, 3);
-  assert.equal(P.isWallSprite(box(high.x - 20, high.y - 30, 40, 30), g), false);
-  assert.equal(P.wantsClone(box(0, 0, 0, 0), wet, 0, g), false);
-});
-
-test('matrices: inversa y composición', () => {
-  const m = { a: 1.5, b: 0.2, c: -0.3, d: 1.1, tx: 40, ty: -12 };
-  const i = P.invMat(m), out = {};
-  P.mulMat(i, m, out);
-  for (const [k, v] of Object.entries({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 })) assert.ok(Math.abs(out[k] - v) < 1e-9, k);
-  // inv(capa) ∘ mundo(sprite): un punto del sprite acaba en coordenadas de la capa
-  const layer = { a: 1, b: 0, c: 0, d: 1, tx: 30, ty: 5 }, world = { a: -1, b: 0, c: 0, d: 1, tx: 130, ty: 55 };
-  const loc = P.mulMat(P.invMat(layer), world, {});
-  assert.deepEqual([loc.a, loc.d, loc.tx, loc.ty], [-1, 1, 100, 50]);
-});
-
-// ------------------------------------------------------------------ v1.2: suelo real, paredes, avatares
 test('UserUpdate: lee la baldosa de destino del movimiento', () => {
   const map = { width: 10, height: 10 };
   const us = P.detectUserUpdate(userUpdate([ent(1, 2, 3, '0.0', '/mv 3,3,0.0/'), ent(2, 4, 4, '0.0', '/flatctrl 4/')]), map);
@@ -382,95 +199,198 @@ test('UserUpdate: lee la baldosa de destino del movimiento', () => {
   assert.deepEqual([us[1].mvx, us[1].mvy, us[1].moving], [4, 4, false]);
 });
 
-test('paredes de agua: nunca por debajo del suelo ni hacia fuera de la sala', () => {
-  // superficie 1.5, suelo propio 0 (profundidad 1.5)
-  assert.equal(P.faceHeight(1.5, 1.5, 1.5, true), 0);         // vecina al mismo nivel
-  assert.equal(P.faceHeight(1.5, 1.5, 0.5, true), 1.0);       // vecina más baja: hasta su superficie
-  assert.equal(P.faceHeight(1.5, 1.5, -3, true), 1.5);        // vecina muy baja: solo hasta el suelo propio (la profundidad)
-  assert.equal(P.faceHeight(1.5, 1.5, 0, false), 0);          // fuera de la sala o bloqueada: sin pared
-  assert.equal(P.faceHeight(0.2, 2.2, 0.5, true), 0.2);       // sobre un escalón: no baja del suelo propio
-  assert.equal(P.faceHeight(1, 3, 5, true), 0);               // vecina más alta: sin pared
+test('rejilla espacial: las vecinas coinciden con la fuerza bruta', () => {
+  const w = room(4, 4);
+  for (let i = 0; i < 300; i++) w.spawn(Math.random() * 4, Math.random() * 4, 0.1 + Math.random() * 1.5, 0, 0, 0, 0);
+  for (let i = 0; i < w.n; i++) { w.qx[i] = w.px[i]; w.qy[i] = w.py[i]; w.qz[i] = w.pz[i]; }
+  w._neighbors();
+  for (let i = 0; i < w.n; i += 7) {
+    const brute = [];
+    for (let j = 0; j < w.n; j++) if (j !== i && Math.hypot(w.qx[i] - w.qx[j], w.qy[i] - w.qy[j], w.qz[i] - w.qz[j]) < P.PH) brute.push(j);
+    assert.deepEqual(w.neighborsOf(i).sort((a, b) => a - b), brute.sort((a, b) => a - b), `partícula ${i}`);
+  }
 });
 
-test('suelo real: el agua pasa por donde hay furnis; con furnis sólidos no', () => {
-  const run = (solid) => {
-    const f = new P.Fluid(6, 2, 4);
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 6; x++) f.setGround(x, y, solid && x === 3 ? 2 : 0);     // x = 3: un mueble de altura 2
-    f.clear(); f.addVolume(0, 0, 0.6); f.addVolume(0, 1, 0.6);
-    f.sim.run(25);
-    let right = 0; for (let y = 0; y < 2; y++) for (let x = 4; x < 6; x++) right += f.tileVolume(x, y);
-    return right;
-  };
-  assert.ok(run(false) > 0.3, `suelo real: ${run(false)}`);
-  assert.ok(run(true) < 1e-3, `sólidos: ${run(true)}`);
+test('partículas: se asientan planas en una caja', () => {
+  const w = room(3, 3);
+  block(w, 0.6, 0.6, 0.05, 12, 12, 8);
+  run(w, 8);
+  assert.equal(w.awake, false, 'debería haber llegado al reposo');
+  const cols = new Map();
+  for (let i = 0; i < w.n; i++) { const k = `${Math.floor(w.px[i] / 0.5)},${Math.floor(w.py[i] / 0.5)}`; (cols.get(k) ?? cols.set(k, []).get(k)).push(w.pz[i]); }
+  const tops = [...cols.values()].map((a) => a.sort((p, q) => q - p).slice(0, 3).reduce((s, v) => s + v, 0) / Math.min(3, a.length));
+  const mean = tops.reduce((s, v) => s + v, 0) / tops.length, sd = Math.sqrt(tops.reduce((s, v) => s + (v - mean) ** 2, 0) / tops.length);
+  assert.ok(sd < 0.05, `superficie irregular: sd ${sd}`);
+  const expect = w.n * P.REST.volume / 9;
+  assert.ok(mean > 0.6 * expect && mean < 1.1 * expect, `profundidad ${mean} frente a ${expect}`);
+  assert.equal(countWhere(w, (x, y, z) => z < -1e-6 || x < 0 || y < 0 || x > 3 || y > 3), 0, 'nada atraviesa suelo ni paredes');
 });
 
-test('avatares: posición interpolada y celdas ocupadas', () => {
+test('partículas: caen por un escalón al nivel de abajo', () => {
+  const w = room(6, 2, (x) => (x < 2 ? 1 : 0));
+  block(w, 0.1, 0.1, 1.05, 11, 11, 5);
+  run(w, 20);
+  assert.ok(countWhere(w, (x) => x > 2.2) > 150, 'debe haber agua abajo');
+  assert.equal(countWhere(w, (x, y, z) => z < (x < 2 ? 1 : 0) - 1e-6), 0, 'ninguna por debajo de su suelo');
+});
+
+test('partículas: llenan detrás de un mueble y rebosan al pasar de su altura', () => {
+  const w = room(5, 1, () => 0, (x) => (x === 2 ? 1.0 : 0));
+  block(w, 0.05, 0.05, 0.05, 12, 5, 3);
+  run(w, 12);
+  assert.equal(countWhere(w, (x) => x > 3), 0);
+  assert.equal(countWhere(w, (x, y, z) => x > 2 && x < 3 && z > 0.5), 0, 'nada sobre el mueble todavía');
+  block(w, 0.05, 0.05, 0.6, 12, 5, 12);
+  run(w, 30);
+  assert.ok(countWhere(w, (x) => x > 3) > 40, 'tiene que haber rebosado');
+  assert.ok(w.maxZ() < 3.5);
+});
+
+test('avatar: una cápsula que cruza el agua no levanta partículas (regresión del huracán)', () => {
+  const w = room(8, 3);
+  block(w, 0.1, 0.1, 0.05, 48, 18, 2);
+  run(w, 8);
+  const rest = w.maxZ();
+  let peak = 0, vmax = 0;
+  for (let k = 0; k < 150; k++) {
+    w.setAvatars([{ x: 0.8 + k * 0.04, y: 1.5, z: 0, r: 0.22, h: 1.6 }]);
+    w.step(1 / 30);
+    peak = Math.max(peak, w.maxZ()); vmax = Math.max(vmax, w.maxV);
+  }
+  assert.ok(peak < rest + 0.25, `pico ${peak} sobre el reposo ${rest}`);
+  assert.ok(vmax <= 4 + 1e-6, `velocidad máxima ${vmax}`);
+  w.setAvatars([{ x: 4, y: 1.5, z: 0, r: 0.22, h: 1.6 }]);
+  run(w, 3);
+  assert.equal(countWhere(w, (x, y, z) => Math.hypot(x - 4, y - 1.5) < 0.18 && z < 1.5), 0, 'la cápsula aparta el agua');
+});
+
+test('limo: no se apila por encima de 1,2 baldosas desde una fuente', () => {
+  const w = room(10, 10);
+  w.addSource(5.5, 5.5, 60, 2);
+  let peak = 0;
+  for (let k = 0; k < 30 * 24; k++) { w.step(1 / 30); if (w.n >= 1300) w.sources = []; if (k % 15 === 0) peak = Math.max(peak, w.maxZ()); }
+  assert.ok(w.n > 500);
+  assert.ok(peak < 1.2, `pico ${peak}`);
+  assert.equal(w.countKind(0) + w.countKind(1), 0);
+});
+
+test('conservación: el número de partículas solo cambia al crear o drenar', () => {
+  const w = room(5, 5);
+  block(w, 0.5, 0.5, 0.05, 10, 10, 3);
+  const n0 = w.n;
+  run(w, 10);
+  assert.equal(w.n, n0);
+  assert.equal(w.countKind(0), n0);
+  w.addDrain(2.5, 2.5);
+  run(w, 20);
+  assert.ok(w.n < n0, 'el desagüe quita partículas');
+  const n1 = w.n;
+  w.drains = [];
+  run(w, 5);
+  assert.equal(w.n, n1);
+});
+
+test('tipo: cada partícula conserva el suyo; vaciar y verter otro no hereda nada', () => {
+  const w = room(6, 6);
+  block(w, 0.5, 0.5, 0.05, 10, 10, 3, 0);
+  run(w, 3);
+  w.setAvatars([{ x: 3, y: 3, z: 0, r: 0.22, h: 1.6 }]);
+  run(w, 2);
+  assert.equal(w.countKind(0), w.n);
+  w.addSource(3.5, 3.5, 40, 1); w.addDrain(1.5, 1.5);
+  w.clear();
+  assert.equal(w.n, 0); assert.equal(w.sources.length, 0); assert.equal(w.drains.length, 0); assert.equal(w.av.length, 0);
+  assert.equal(w.slimeCount, 0);
+  block(w, 1, 1, 0.05, 10, 10, 3, 2);
+  const n = w.n;
+  for (let k = 0; k < 10; k++) {
+    for (let s = 0; s < 40; s++) { w.setAvatars([{ x: 1 + s * 0.08, y: 2.2, z: 0, r: 0.22, h: 1.6 }]); w.step(1 / 30); }
+  }
+  assert.equal(w.n, n);
+  assert.equal(w.countKind(2), n, 'todas siguen siendo limo');
+  assert.equal(w.countKind(0), 0);
+});
+
+test('muelles del limo: se compactan al borrar partículas sin romper referencias', () => {
+  const w = room(4, 4);
+  block(w, 1, 1, 0.05, 6, 6, 3, 2);
+  run(w, 2);
+  w.drainAt(1.4, 1.4, 0.5, 1);
+  run(w, 1);
+  for (let i = 0; i < w.n; i++) for (let s = 0; s < 4; s++) { const j = w.spj[i * 4 + s]; assert.ok(j === -1 || (j >= 0 && j < w.n), `muelle roto ${i}->${j}`); }
+});
+
+// ------------------------------------------------------------------ pintado: densidad, objetos y oclusores
+test('splat y desenfoque: peso conservado y simetría', () => {
+  const buf = new Float32Array(40 * 40);
+  P.splat(buf, 40, 40, 20, 20, 6, 1);
+  const sum = buf.reduce((a, b) => a + b, 0);
+  assert.ok(sum > 5 && buf[20 * 40 + 20] > 0.5);
+  assert.ok(Math.abs(buf[19 * 40 + 19] - buf[20 * 40 + 20]) < 1e-6);
+  P.blur121(buf, 40, 40, new Float32Array(40));
+  assert.ok(Math.abs(buf.reduce((a, b) => a + b, 0) - sum) / sum < 0.01);
+});
+
+test('orden de pintado: clave de partícula frente al pie de un mueble', () => {
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const furniBottom = (x, y, fl = 0) => P.project(g, x + 1, y + 1, fl).y;
+  assert.ok(P.particleKey(g, 4.5, 3.5, 0, false) > furniBottom(3, 3));              // delante: después
+  assert.ok(P.particleKey(g, 2.5, 2.5, 0, false) < furniBottom(3, 3));              // detrás: antes
+  assert.ok(P.particleKey(g, 3.5, 3.5, 0, true) > furniBottom(3, 3));               // encima del mueble: después
+  assert.equal(P.particleKey(g, 3.5, 3.5, 1, false), P.particleKey(g, 3.5, 3.5, 0, false) - 32);   // un escalón más arriba: 32 px menos
+  assert.ok(P.particleKey({ ...g, s: 0.5 }, 4.5, 3.5, 0, false) > P.project({ ...g, s: 0.5 }, 4, 4, 0).y);
+});
+
+test('oclusores: una clave por objeto (máximo de sus piezas), orden conservado', () => {
+  const b = (x, y, w, h) => ({ x, y, width: w, height: h });
+  const items = [
+    { id: 'cama', tag: '', bounds: b(100, 100, 60, 30) }, { id: 'armario', tag: '', bounds: b(300, 20, 60, 90) },
+    { id: 'cama', tag: '', bounds: b(130, 120, 60, 50) }, { id: 'suelo', tag: 'plane.floor@1', bounds: b(0, 0, 900, 600) },
+    { id: 'cama', tag: '', bounds: b(90, 90, 40, 20) }, { id: 'vacio', tag: '', bounds: b(0, 0, 0, 0) },
+  ];
+  const groups = P.groupByObject(items);
+  assert.deepEqual(groups.map((g) => g.id), ['cama', 'armario']);
+  const cama = groups[0];
+  assert.equal(cama.items.length, 3);
+  assert.equal(cama.key, 170);
+  assert.deepEqual(cama.items.map((i) => i.bounds.x), [100, 130, 90]);
+  assert.deepEqual(cama.bounds, b(90, 90, 100, 80));
+  assert.equal(groups[1].key, 110);
+});
+
+test('oclusores: objetos de suelo (también de varias piezas) se copian; los de pared, nunca', () => {
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 };
+  const wet = { x: 400, y: 100, width: 300, height: 200 };
+  const b = (x, y, w, h) => ({ x, y, width: w, height: h });
+  const foot = P.project(g, 4, 4, 0);
+  const upperAlone = b(foot.x - 20, foot.y - 220, 40, 40);
+  assert.equal(P.isWallSprite(upperAlone, g), true, 'la pieza suelta engaña');
+  const armario = P.groupByObject([
+    { id: 'a', tag: '', bounds: b(foot.x - 20, foot.y - 80, 40, 80) }, { id: 'a', tag: '', bounds: upperAlone },
+  ])[0];
+  assert.equal(P.isWallSprite(armario.bounds, g), false);
+  assert.equal(P.wantsObject(armario, wet, g), true);
+  const w0 = P.project(g, 3, 0, 2);
+  const cuadro = P.groupByObject([{ id: 'c', tag: '', bounds: b(w0.x - 10, w0.y - 20, 20, 20) }])[0];
+  assert.equal(P.wantsObject(cuadro, { x: w0.x - 50, y: w0.y - 50, width: 100, height: 100 }, g), false);
+  assert.equal(P.wantsObject(P.groupByObject([{ id: 'z', tag: '', bounds: b(0, 0, 30, 30) }])[0], wet, g), false);
+  assert.equal(P.wantsObject(armario, { x: 0, y: 0, width: 0, height: 0 }, g), false);
+});
+
+test('matrices: inversa y composición', () => {
+  const m = { a: 1.5, b: 0.2, c: -0.3, d: 1.1, tx: 40, ty: -12 };
+  const i = P.invMat(m), out = {};
+  P.mulMat(i, m, out);
+  for (const [k, v] of Object.entries({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 })) assert.ok(Math.abs(out[k] - v) < 1e-9, k);
+  const layer = { a: 1, b: 0, c: 0, d: 1, tx: 30, ty: 5 }, world = { a: -1, b: 0, c: 0, d: 1, tx: 130, ty: 55 };
+  const loc = P.mulMat(P.invMat(layer), world, {});
+  assert.deepEqual([loc.a, loc.d, loc.tx, loc.ty], [-1, 1, 100, 50]);
+});
+
+test('avatares: posición interpolada entre pasos', () => {
   const a = { fx: 2, fy: 3, tx: 3, ty: 3, t0: 1000, moving: true };
   assert.deepEqual(P.avatarPos(a, 1000), { x: 2.5, y: 3.5 });
   assert.deepEqual(P.avatarPos(a, 1250), { x: 3, y: 3.5 });
   assert.deepEqual(P.avatarPos(a, 5000), { x: 3.5, y: 3.5 });
   assert.deepEqual(P.avatarPos({ ...a, moving: false, tx: 2 }, 1100), { x: 2.5, y: 3.5 });
-  const out = new Int32Array(64), WR = 16, HR = 16;
-  const n = P.discCells(WR, HR, 4, 2.5, 3.5, 0.26, out);
-  assert.ok(n >= 2 && n <= 9, `celdas ${n}`);
-  const S = WR + 2;
-  for (let k = 0; k < n; k++) {
-    const cx = (out[k] % S) - 1, cy = Math.floor(out[k] / S) - 1;
-    assert.ok(Math.hypot((cx + 0.5) / 4 - 2.5, (cy + 0.5) / 4 - 3.5) <= 0.26 + 1e-9);
-  }
-  assert.equal(P.discCells(WR, HR, 4, -5, -5, 0.26, out), 0);             // fuera de la rejilla
-  assert.equal(P.discCells(WR, HR, 4, 2.5, 3.5, 0.26, new Int32Array(1)), 1);   // respeta el tamaño del búfer
-});
-
-test('avatares: el agua se aparta sin perderse y vuelve al irse', () => {
-  const f = fluid(6, 6, 4);
-  f.addVolume(0, 0, 1.5); f.addVolume(5, 5, 1.5);
-  f.sim.run(20);
-  const v0 = f.volume(), S = f.sim.S, out = new Int32Array(64);
-  const idxs = (px, py) => P.discCells(f.sim.W, f.sim.H, 4, px, py, 0.26, out);
-  let n = idxs(3.5, 3.5);
-  const before = f.tileVolume(3, 3);
-  f.setObstacles(out, n);
-  assert.equal(f.obs.size, n);
-  for (const i of f.obs) assert.equal(f.sim.depth[i], 0);                        // ni una gota bajo el avatar
-  assert.ok(Math.abs(f.volume() - v0) / v0 < 1e-4, `al bloquear: ${f.volume()} vs ${v0}`);
-  // el avatar camina de una baldosa a otra moviendo el obstáculo
-  for (let k = 0; k < 30; k++) {
-    n = idxs(3.5 + k * 0.05, 3.5); f.setObstacles(out, n);
-    f.rippleCell(8 + k % 3, 14, 0.3); f.pushCell(10, 14, 1, 0, 0.7);
-    f.sim.run(0.1);
-    assert.ok(Math.abs(f.volume() - v0) / v0 < 3e-3, `k=${k}: ${f.volume()} vs ${v0}`);
-  }
-  for (const i of f.obs) assert.equal(f.sim.depth[i], 0);
-  f.setObstacles(out, 0);
-  assert.equal(f.obs.size, 0);
-  f.sim.run(30);
-  assert.ok(Math.abs(f.volume() - v0) / v0 < 3e-3);
-  assert.ok(f.tileVolume(3, 3) > 0.5 * before || f.tileVolume(3, 3) > 0.05, 'el agua vuelve a ocupar el hueco');
-  assert.ok(S > 0);
-});
-
-test('estela: los empujones de flujo conservan el volumen y mueven el agua', () => {
-  const f = fluid(8, 3, 4);
-  f.addVolume(2, 1, 1);
-  f.sim.run(0.5);
-  const v0 = f.volume();
-  const lvl = (x) => f.tileVolume(x, 1);
-  const right0 = lvl(5) + lvl(6) + lvl(7);
-  for (let k = 0; k < 12; k++) { f.pushCell(12 + k % 4, 6, 1, 0, 1.2); f.sim.run(0.1); }
-  assert.ok(Math.abs(f.volume() - v0) / v0 < 3e-3, `${f.volume()} vs ${v0}`);
-  // sin depth no hay impulso (no se inventa agua)
-  const g = fluid(4, 4, 4);
-  g.pushCell(8, 8, 1, 0, 5); g.rippleCell(8, 8, 5);
-  g.sim.run(2);
-  assert.equal(g.volume(), 0);
-  assert.ok(right0 >= 0);
-});
-
-test('bloquear una celda sin sitio donde mandar el agua se rechaza', () => {
-  const s = new P.Sim(1, 1);
-  s.setGround(0, 0, 0); s.clear(); s.addVolume(0, 0, 1);
-  assert.equal(s.blockIdx(s.idx(0, 0), true), false);
-  assert.equal(s.depthAt(0, 0), 1);
 });
