@@ -563,3 +563,146 @@ test('dibujo: un charco de ~1000 partículas se ve como un charco (cobertura ≈
   const c2 = P.liquidCoverage(tp.map(([x, y]) => [x - tx0 + 20, y - ty0 + 20]), bw, bh, rpx);
   assert.ok(c2 > 0.7 * thinCells.size * 0.0625 * 1024, `capa fina: ${c2}`);
 });
+
+// ------------------------------------------------------------------ 2.0.2
+test('espuma y espray: una película fina en reposo es agua; solo lo rápido o lo que va por el aire es espuma', () => {
+  assert.equal(P.foamWeight(0.1, 7, 0.02), 0);
+  assert.equal(P.isSpray(2, 0.05, 0.01), false);                 // aislada pero en reposo sobre el suelo
+  assert.equal(P.foamWeight(0.2, 3, 0.02), 0);
+  assert.ok(P.foamWeight(2.5, 20, 0) > 0.5);                      // rápida: espuma aunque esté rodeada
+  assert.ok(P.foamWeight(2.5, 20, 0) <= 1.5);
+  assert.equal(P.isSpray(3, 0.2, 0.6), true);                     // suelta y en el aire
+  assert.equal(P.isSpray(3, 1.8, 0), true);                       // suelta y rápida
+  assert.equal(P.isSpray(12, 3, 0.8), false);                     // rodeada: no es una gota suelta
+  assert.equal(P.foamWeight(0.2, 3, 0.6), 0.5);                   // en el aire y poco densa
+  assert.equal(P.foamWeight(0.2, 12, 0.6), 0);
+  // de extremo a extremo: una capa fina asentada no produce nada de espuma ni espray
+  const w = room(8, 8);
+  block(w, 2, 2, 0.05, 14, 14, 1);
+  run(w, 8);
+  let bad = 0;
+  for (let i = 0; i < w.n; i++) {
+    const sp = Math.hypot(w.vx[i], w.vy[i], w.vz[i]), air = w.pz[i] - w.top[Math.floor(w.py[i]) * 8 + Math.floor(w.px[i])];
+    if (P.foamWeight(sp, w.nbc[i], air) > 0 || P.isSpray(w.nbc[i], sp, air)) bad++;
+  }
+  assert.equal(bad, 0, `${bad} de ${w.n} clasificadas como espuma/espray`);
+});
+
+test('avatares: relación id de objeto <-> índice / usuario / posición', () => {
+  const recs = [{ index: 7, uid: 1001 }, { index: 8, uid: 1002 }];
+  assert.deepEqual(P.chooseIdMode(recs, new Set(['7', '8', 'f9'])).mode, 'index');
+  assert.deepEqual(P.chooseIdMode(recs, new Set(['1001', 'x'])).mode, 'uid');
+  assert.equal(P.chooseIdMode(recs, new Set(['55', '56'])).mode, null);
+  assert.equal(P.chooseIdMode([{ index: 7, uid: null }], new Set(['9'])).mode, null);
+  // por posición: cada avatar con el objeto cuyo pie está más cerca, sin repetir
+  const g = { ox: 500, oy: 60, s: 1, zk: 32 };
+  const foot = (x, y, z, dy = 0) => { const p = P.project(g, x + 0.5, y + 0.5, z); return { cx: p.x + 2, bottom: p.y + P.FOOT_DY + dy }; };
+  const a = foot(3, 3, 0), b = foot(5, 2, 0, 3);
+  const m = P.matchByPosition([{ key: 'A', x: 3, y: 3, z: 0 }, { key: 'B', x: 5, y: 2, z: 0 }], [{ id: 'oB', ...b }, { id: 'oA', ...a }, { id: 'lejos', cx: 0, bottom: 0 }], g);
+  assert.equal(m.get('A'), 'oA'); assert.equal(m.get('B'), 'oB'); assert.equal(m.size, 2);
+  assert.equal(P.matchByPosition([{ key: 'A', x: 3, y: 3, z: 0 }], [{ id: 'z', cx: 900, bottom: 900 }], g).size, 0);          // demasiado lejos
+  // dos avatares y un solo objeto cerca: el objeto se asigna a uno solo
+  const one = P.matchByPosition([{ key: 'A', x: 3, y: 3, z: 0 }, { key: 'C', x: 3, y: 3, z: 0 }], [{ id: 'oA', ...a }], g);
+  assert.equal(one.size, 1);
+});
+
+test('puntero: Mayús armada por pointerdown (sin keydown) y suelta al llegar un evento sin Mayús', () => {
+  const down = (o) => ({ type: 'pointerdown', button: 0, shiftKey: true, ...o });
+  assert.equal(P.pointerArm(down({}), true), true);
+  assert.equal(P.pointerArm(down({ shiftKey: false }), true), false);
+  assert.equal(P.pointerArm(down({ button: 2 }), true), false);
+  assert.equal(P.pointerArm(down({}), false), false);                           // fuera del lienzo: el juego lo recibe
+  assert.equal(P.pointerArm({ type: 'pointermove', button: 0, shiftKey: true }, true), false);
+  assert.equal(P.shiftRelease({ shiftKey: false }, true, false), true);
+  assert.equal(P.shiftRelease({ shiftKey: true }, true, false), false);
+  assert.equal(P.shiftRelease({ shiftKey: false }, true, true), false);          // gesto en curso: no se suelta
+  assert.equal(P.shiftRelease({ shiftKey: false }, false, false), false);        // armada con el teclado: la suelta el keyup
+});
+
+test('tapa de un mueble: un poco de líquido suelto resbala y se va', () => {
+  const w = room(3, 3, () => 0, (x, y) => (x === 1 && y === 1 ? 0.5 : 0));
+  for (let k = 0; k < 4; k++) w.spawn(1.2 + (k % 2) * 0.5, 1.2 + Math.floor(k / 2) * 0.5, 0.56, 0, 0, 0, 0);   // gotas sueltas, sin vecinas
+  run(w, 1);
+  const onTop = () => countWhere(w, (x, y, z) => x >= 1 && x < 2 && y >= 1 && y < 2 && z > 0.45);
+  run(w, 5);
+  assert.equal(onTop(), 0, `quedan ${onTop()} sobre la tapa`);
+  // pero una piscina grande sigue sobre un mueble ancho (solo resbalan las partículas sueltas, no se vacía)
+  const big = room(6, 6, () => 0, (x, y) => (x >= 1 && x <= 4 && y >= 1 && y <= 4 ? 0.5 : 0));
+  block(big, 1.2, 1.2, 0.6, 18, 18, 2);
+  run(big, 4);
+  assert.ok(countWhere(big, (x, y, z) => x >= 1 && x < 5 && y >= 1 && y < 5 && z > 0.45) > 150);
+});
+
+// ------------------------------------------------------------------ 2.0.3
+function tileBoxes(g, W, H, hs, extraH = 0, skip = () => false) {
+  const out = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const h = hs(x, y);
+    if (!(h >= 0) || skip(x, y)) continue;
+    const t = P.project(g, x, y, h);
+    out.push({ x: t.x - 32 * g.s, y: t.y, width: 64 * g.s, height: 32 * g.s + extraH });
+  }
+  return out;
+}
+
+test('calibración por baldosas: recupera el origen exacto (con plataforma, zoom 1 y 0,5, piezas ajenas) y no se deja corregir por avatares', () => {
+  const W = 9, H = 7, hs = (x, y) => (x + y >= 9 ? 0.5 : x === 0 && y === 0 ? NaN : 0);       // escalón y una esquina sin baldosa
+  for (const g of [{ ox: 612.5, oy: 87, s: 1, zk: 32 }, { ox: 301, oy: -14, s: 0.5, zk: 32 }]) {
+    const boxes = tileBoxes(g, W, H, hs, 0, (x, y) => (x * 7 + y * 3) % 11 === 0);            // algunas baldosas fuera de pantalla
+    boxes.push({ x: 5, y: 5, width: 64 * g.s, height: 32 * g.s }, { x: 400.3, y: 20, width: 90, height: 12 });   // sprites ajenos
+    const f = P.fitFloorTiles(boxes, W, H, hs);
+    assert.ok(f, 'debe ajustar');
+    assert.ok(Math.abs(f.s - g.s) < 1e-9 && Math.abs(f.ox - g.ox) < 1e-6 && Math.abs(f.oy - g.oy) < 1e-6, JSON.stringify(f));
+    assert.ok(f.n >= boxes.length - 4);
+    // una estimación de avatares equivocada (pie a 12 px) está presente, pero NO corrige nada: solo se informa
+    const wrong = { s: g.s, ox: g.ox, oy: g.oy + 12, zk: 32 };
+    const pick = P.pickCalibration(f, null, wrong);
+    assert.equal(pick.src, 'tiles');
+    assert.equal(pick.geo.oy, f.oy); assert.equal(pick.geo.ox, f.ox);                          // sin auto-corrección
+    assert.ok(Math.abs(pick.delta.dy - 12) < 1e-6 && Math.abs(pick.delta.dx) < 1e-6);
+    // sin baldosas, con la caja del plano: tampoco la corrigen los avatares
+    const plane = { s: g.s, ox: g.ox + 1, oy: g.oy - 1, zk: 32 };
+    assert.equal(P.pickCalibration(null, plane, wrong).geo, plane);
+    // solo sin suelo se usan los avatares
+    assert.equal(P.pickCalibration(null, null, wrong).src, 'avatares');
+    assert.equal(P.pickCalibration(null, null, null).geo, null);
+  }
+});
+
+test('calibración por baldosas: casos difíciles', () => {
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 }, W = 6, H = 6, flat = () => 0;
+  assert.equal(P.fitFloorTiles(tileBoxes(g, W, H, flat).slice(0, 3), W, H, flat), null);        // muy pocos sprites
+  assert.equal(P.fitFloorTiles([{ x: 1, y: 1, width: 10, height: 10 }, ...tileBoxes(g, 1, 1, flat)], W, H, flat), null);
+  // un error de 16 px en el origen aproximado no importa: el ajuste no parte de ninguno
+  const f = P.fitFloorTiles(tileBoxes(g, W, H, flat), W, H, flat);
+  assert.ok(Math.abs(f.oy - 40) < 1e-6);
+  // con alturas equivocadas en algunas baldosas, el consenso de las demás gana
+  const lying = (x, y) => (x === 2 && y === 2 ? 1 : 0);
+  const f2 = P.fitFloorTiles(tileBoxes(g, W, H, flat), W, H, lying);
+  assert.ok(Math.abs(f2.ox - 500) < 1e-6 && Math.abs(f2.oy - 40) < 1e-6);
+});
+
+test('clave de banda: sale de los sprites de suelo (keyDy) y el orden tiene margen de seguridad', () => {
+  const g = { ox: 500, oy: 40, s: 1, zk: 32 }, W = 6, H = 6, flat = () => 0;
+  // los sprites del cliente miden 3 px más por abajo que el rombo proyectado: keyDy lo recoge
+  const f = P.fitFloorTiles(tileBoxes(g, W, H, flat, 3), W, H, flat);
+  assert.ok(Math.abs(f.keyDy - 3) < 1e-6, `keyDy ${f.keyDy}`);
+  assert.ok(Math.abs(f.oy - 40) < 1e-6);                                                          // el origen no se contamina con el grosor
+  const g2 = { ...g, keyDy: f.keyDy };
+  assert.equal(P.bandKeyY(g2, -2, 5) - P.bandKeyY(g, -2, 5), 3);
+  const g0 = P.fitFloorTiles(tileBoxes(g, W, H, flat), W, H, flat);
+  assert.ok(Math.abs(g0.keyDy) < 1e-6);
+  // margen: el agua solo va delante si su clave supera la del objeto en más de ORDER_MARGIN
+  assert.equal(P.ORDER_MARGIN, 4);
+  const foot = P.project(g, 4, 4, 0);
+  const tv = P.groupByObject([{ id: 'tv', tag: '', bounds: { x: foot.x - 20, y: foot.y - 60, width: 40, height: 60 } }])[0];
+  const band = (key) => [{ x: foot.x - 100, y: foot.y - 40, width: 200, height: 80, key, colW: 64, cols: new Uint8Array(5).fill(1) }];
+  assert.equal(P.wantsObject(tv, band(tv.key + 3), g), true);          // casi empate: gana el objeto (se copia)
+  assert.equal(P.wantsObject(tv, band(tv.key + 4), g), true);
+  assert.equal(P.wantsObject(tv, band(tv.key + 5), g), false);         // claramente delante
+  assert.equal(P.wantsObject(tv, band(tv.key - 20), g), true);
+});
+
+test('pie de avatar medido en vivo: ~16 px', () => {
+  assert.equal(P.FOOT_DY, 16);
+});

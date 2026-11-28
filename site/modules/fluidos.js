@@ -138,7 +138,7 @@ const Pure = (function () {
       if (n < 1 || n > 300) return null;
       const out = [];
       for (let k = 0; k < n; k++) {
-        i32(); const name = str(); str(); str();
+        const uid = i32(), name = str(); str(); str();
         const index = i32(), x = i32(), y = i32(), zs = str();
         if (index < 0 || x < 0 || y < 0 || x >= (map ? map.width : MAX_DIM) || y >= (map ? map.height : MAX_DIM) || !/^-?\d{1,3}(\.\d{1,4})?$/.test(zs)) return null;
         const face = i32(), type = i32();
@@ -147,7 +147,7 @@ const Pure = (function () {
         else if (type === 2) { i32(); i32(); str(); i32(); for (let q = 0; q < 6; q++) u8(); i32(); str(); }
         else if (type === 4) { str(); i32(); str(); const m = i32(); if (m < 0 || m > 200 || p + 2 * m > end) return null; p += 2 * m; }
         else return null;
-        out.push({ index, x, y, z: parseFloat(zs), name });
+        out.push({ index, x, y, z: parseFloat(zs), name, id: uid });
       }
       return p === end ? out : null;
     } catch { return null; }
@@ -278,8 +278,8 @@ const Pure = (function () {
 
   const median = (a) => { const v = [...a].sort((p, q) => p - q), n = v.length; return n ? (n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2) : NaN; };
 
-  // Distancia constante (px a zoom 1) del centro de la baldosa al borde inferior de la caja del avatar. Hay que verlo en vivo.
-  const FOOT_DY = 4;
+  // Distancia (px a zoom 1) del centro de la baldosa al borde inferior de la caja del avatar; medida en vivo (~16). Solo informativa.
+  const FOOT_DY = 16;
 
   /**
    * Ajuste con avatares quietos: muestras { x, y, z, cx, bottom } (baldosa de UserUpdate y pie de la caja en pantalla).
@@ -348,6 +348,7 @@ const Pure = (function () {
   const MAXN = 48;                    // vecinas guardadas por partícula
   const NS = 4;                       // muelles por partícula (limo)
   const VMAX = 4;                     // velocidad máxima (baldosas/s)
+  const SLIDE_V = 1.0;                // velocidad (baldosas/s) a la que resbala el líquido suelto de la tapa de un mueble
   const AV_PUSH = 0.06;               // empuje máximo de un avatar por iteración
   const KIND_PARAMS = [
     // xsph: viscosidad; tens: tensión superficial; fric: rozamiento con el suelo (1/s); drag: arrastre (1/s)
@@ -654,7 +655,7 @@ const Pure = (function () {
         }
         const cx = Math.min(1, P.xsph * this.visc);
         ux += cx * ax; uy += cx * ay; uz += cx * az;
-        if (this.contact[i]) { const f = Math.max(0, 1 - P.fric * this.visc * dt); ux *= f; uy *= f; }
+        if (this.contact[i]) { const f = Math.max(0, 1 - P.fric * this.visc * dt); ux *= f; uy *= f; if (nbc[i] < 3 && this._slideOff(i)) { ux = this._sx; uy = this._sy; } }
         let sp = Math.hypot(ux, uy, uz);
         const lim = this.pushed[i] ? 1.5 : VMAX;
         if (sp > lim) { const s = lim / sp; ux *= s; uy *= s; uz *= s; sp = lim; }
@@ -666,6 +667,22 @@ const Pure = (function () {
       if (maxV < 0.35 && this.avgV < 0.08 && !this.sources.length) { if (++this.quiet >= 45) this.awake = false; } else { this.quiet = 0; this.awake = true; }
     }
 
+    /**
+     * Un poco de líquido suelto sobre la tapa de un mueble no se queda ahí: resbala hacia el borde más bajo.
+     * Devuelve true y deja la velocidad horizontal deseada en _sx/_sy; false si no es la tapa de un mueble o no hay hacia dónde.
+     */
+    _slideOff(i) {
+      const tx = Math.floor(this.qx[i]), ty = Math.floor(this.qy[i]);
+      if (tx < 0 || ty < 0 || tx >= this.W || ty >= this.H) return false;
+      const k = ty * this.W + tx, top = this.top[k];
+      if (!(top > this.floor[k] + 0.05) || this.qz[i] > top + 0.12) return false;
+      let best = -1, low = top - 0.02;
+      for (let d = 0; d < 4; d++) { const t = this.topAt(tx + DX4[d], ty + DY4[d]); if (t < low) { low = t; best = d; } }
+      if (best < 0) return false;
+      this._sx = DX4[best] * SLIDE_V; this._sy = DY4[best] * SLIDE_V;
+      return true;
+    }
+
     _spawnAndDrain(dt) {
       for (const s of this.sources) {
         s.acc += s.rate * dt;
@@ -673,7 +690,7 @@ const Pure = (function () {
           s.acc -= 1;
           const t = this.topAt(Math.floor(s.x), Math.floor(s.y));
           if (!(t < Infinity)) break;
-          if (this.spawn(s.x + (Math.random() - 0.5) * 0.25, s.y + (Math.random() - 0.5) * 0.25, t + 0.5 + Math.random() * 0.2, 0, 0, -0.8, s.kind) < 0) { s.acc = 0; break; }
+          if (this.spawn(s.x + (Math.random() - 0.5) * 0.25, s.y + (Math.random() - 0.5) * 0.25, t + 0.35 + Math.random() * 0.15, 0, 0, -0.5, s.kind) < 0) { s.acc = 0; break; }
         }
       }
       for (const d of this.drains) { const t = this.topAt(Math.floor(d.x), Math.floor(d.y)); this.drainAt(d.x, d.y, 0.55, (t < Infinity ? t : 0) + 0.5); }
@@ -767,7 +784,7 @@ const Pure = (function () {
     if (isWallSprite(b, geo)) return false;
     for (const bd of bands) {
       if (b.x >= bd.x + bd.width || b.x + b.width <= bd.x || b.y >= bd.y + bd.height || b.y + b.height <= bd.y) continue;
-      if (bd.key > g.key + 1) continue;
+      if (bd.key - ORDER_MARGIN > g.key) continue;
       if (bd.cols) {
         const c0 = Math.max(0, Math.floor((b.x - bd.x) / bd.colW)), c1 = Math.min(bd.cols.length - 1, Math.floor((b.x + b.width - bd.x) / bd.colW));
         let hit = false;
@@ -812,6 +829,71 @@ const Pure = (function () {
     get size() { return this.m.size; }
   }
 
+  /**
+   * Ajuste EXACTO con los sprites de suelo del cliente: cada `plane.floor@N` es el rombo de UNA baldosa (caja de 64×32 a zoom 1).
+   * `boxes` = cajas globales { x, y, width, height }. La escala sale del ancho mediano; el origen, de buscar la traslación en la que
+   * más sprites caen justo sobre el vértice superior de una baldosa a su altura (`heightAt(x, y)` = suelo real, NaN si no hay baldosa).
+   * Sin heurísticas de bordes, ni de grosor del suelo, ni de avatares. Devuelve { s, ox, oy, zk, keyDy, n, total, used } o null.
+   *   keyDy: diferencia mediana entre el borde inferior REAL de los sprites y el proyectado (0 si coinciden).
+   *   used: índices de `boxes` que han casado.
+   */
+  function fitFloorTiles(boxes, W, H, heightAt, zk = ZK) {
+    const idx = [];
+    boxes.forEach((b, i) => { if (b && b.width > 8 && b.height > 4 && Math.abs(b.width / b.height - 2) < 0.35) idx.push(i); });
+    if (idx.length < 4) return null;
+    const s = median(idx.map((i) => boxes[i].width)) / 64;
+    const good = idx.filter((i) => Math.abs(boxes[i].width - s * 64) <= 1.5);
+    if (good.length < 4 || !(s > 0.2 && s < 4)) return null;
+    const rel = [], map = new Map();
+    const key = (a, b) => Math.round(a) * 100003 + Math.round(b);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const h = heightAt(x, y);
+      if (!(h >= 0)) continue;
+      const r = { x: (x - y) * TW * s, y: (x + y) * TH * s - h * zk * s, bottom: (x + y + 2) * TH * s - h * zk * s };
+      rel.push(r);
+      map.set(key(r.x, r.y), r);
+    }
+    if (rel.length < 4) return null;
+    const pts = good.map((i) => ({ i, x: boxes[i].x + boxes[i].width / 2, y: boxes[i].y, bottom: boxes[i].y + boxes[i].height }));
+    const find = (px, py) => {
+      let r = map.get(key(px, py));
+      if (r) return r;
+      for (let dx = -1; dx <= 1 && !r; dx++) for (let dy = -1; dy <= 1 && !r; dy++) { const c = map.get(key(px, py) + dx * 100003 + dy); if (c && Math.abs(c.x - px) <= 1.5 && Math.abs(c.y - py) <= 1.5) r = c; }
+      return r;
+    };
+    const topPts = [...pts].sort((a, b) => a.y - b.y).slice(0, 6), topTiles = [...rel].sort((a, b) => a.y - b.y).slice(0, 12);
+    let best = null, bestScore = 0;
+    for (const a of topPts) for (const t of topTiles) {
+      const ox = a.x - t.x, oy = a.y - t.y;
+      let score = 0;
+      for (const p of pts) if (find(p.x - ox, p.y - oy)) score++;
+      if (score > bestScore) { bestScore = score; best = { ox, oy }; }
+    }
+    if (!best || bestScore < Math.max(4, 0.6 * pts.length)) return null;
+    const xs = [], ys = [], dys = [], used = [];
+    for (const p of pts) {
+      const r = find(p.x - best.ox, p.y - best.oy);
+      if (!r) continue;
+      xs.push(p.x - r.x); ys.push(p.y - r.y); used.push(p.i);
+    }
+    const ox = median(xs), oy = median(ys);
+    for (const p of pts) { const r = find(p.x - ox, p.y - oy); if (r) dys.push(p.bottom - (oy + r.bottom)); }
+    return { s, ox, oy, zk, keyDy: median(dys), n: used.length, total: pts.length, used };
+  }
+
+  /**
+   * Qué geometría se usa. Con sprites de baldosa o con plano de suelo, esa es SIEMPRE la elegida; los avatares solo dan una
+   * diferencia informativa (`delta`) y nunca la corrigen (su desfase de pie no es fiable). Solo si no hay suelo se usan los avatares.
+   */
+  function pickCalibration(tiles, plane, avatars) {
+    const geo = tiles || plane || avatars || null;
+    const src = tiles ? 'tiles' : plane ? 'plano' : avatars ? 'avatares' : null;
+    const delta = geo && avatars && geo !== avatars ? { dx: avatars.ox - geo.ox, dy: avatars.oy - geo.oy } : null;
+    return { geo, src, delta };
+  }
+  /** Margen de seguridad (px): una banda de agua solo se pinta delante de un objeto si su clave lo supera en más de esto. */
+  const ORDER_MARGIN = 4;
+
   // Bandas de profundidad: fijas por sala. u = (x + y) + c - 2·suelo, en "diagonales"; cada banda mide BAND_U diagonales.
   const BAND_U = 0.5;
   function particleU(x, y, floor, onTop) { return (x + y) + (onTop ? 3.4 : 0.98) - 2 * floor; }
@@ -823,10 +905,45 @@ const Pure = (function () {
     return b < 0 ? 0 : b >= nb ? nb - 1 : b;
   }
   /** Y de pantalla del borde inferior de la banda b (su clave de orden, la misma escala que el borde inferior de un sprite). */
-  const bandKeyY = (g, U0, b) => g.oy + (U0 + (b + 1) * BAND_U) * TH * g.s;
+  const bandKeyY = (g, U0, b) => g.oy + (U0 + (b + 1) * BAND_U) * TH * g.s + (g.keyDy || 0);
 
   // Parámetros de dibujo (en el módulo y en las pruebas).
-  const RENDER = { SPLAT_R: 0.2, T0: 0.5, THICK_K: 0.28 };
+  const RENDER = { SPLAT_R: 0.2, T0: 0.5, THICK_K: 0.28, THIN: 2.0 };
+  const FOAM_V = 1.4, AIR_H = 0.3;
+  /** Espuma: solo lo que va rápido o lo que va por el aire y está suelto. Una película fina en reposo es agua, no espuma. */
+  function foamWeight(speed, nbc, aboveGround) {
+    if (speed > FOAM_V) return Math.min(1.5, (speed - FOAM_V) * 0.8);
+    if (aboveGround > AIR_H && nbc < 9) return 0.5;
+    return 0;
+  }
+  /** Gota suelta (un píxel brillante): pocas vecinas Y rápida o en el aire; una partícula aislada en reposo se pinta como agua. */
+  const isSpray = (nbc, speed, aboveGround) => nbc < 4 && (speed > 1.0 || aboveGround > 0.25);
+
+  /** ¿Con qué campo coincide el id del objeto de sala de los avatares: el índice de UserUpdate o el id de usuario? */
+  function chooseIdMode(recs, objIds) {
+    let index = 0, uid = 0;
+    for (const r of recs) { if (objIds.has(String(r.index))) index++; if (r.uid != null && objIds.has(String(r.uid))) uid++; }
+    return { mode: index > 0 && index >= uid ? 'index' : uid > 0 ? 'uid' : null, index, uid };
+  }
+  /**
+   * Emparejado por posición cuando ningún id coincide: cada avatar (x, y, z de baldosa) con el objeto de sala cuyo pie
+   * (cx, bottom) esté más cerca del pie predicho, a menos de maxDist px, sin repetir objeto. Devuelve Map clave -> id de objeto.
+   */
+  function matchByPosition(recs, objs, geo, maxDist = 48) {
+    const pairs = [];
+    for (const r of recs) {
+      const p = project(geo, r.x + 0.5, r.y + 0.5, r.z);
+      for (const o of objs) { const d = Math.hypot(o.cx - p.x, o.bottom - (p.y + FOOT_DY * geo.s)); if (d <= maxDist) pairs.push([d, r.key, o.id]); }
+    }
+    pairs.sort((a, b) => a[0] - b[0]);
+    const usedK = new Set(), usedO = new Set(), out = new Map();
+    for (const [, k, o] of pairs) { if (usedK.has(k) || usedO.has(o)) continue; usedK.add(k); usedO.add(o); out.set(k, o); }
+    return out;
+  }
+  /** Un pointerdown con Mayús sobre el lienzo arma la herramienta aunque no haya llegado el keydown de Mayús. */
+  const pointerArm = (e, onCanvas) => e.type === 'pointerdown' && e.button === 0 && !!onCanvas && e.shiftKey === true;
+  /** Si Mayús se armó por puntero, se suelta en cuanto un evento llega sin shiftKey (y no hay gesto en curso). */
+  const shiftRelease = (e, byPointer, busy) => !!byPointer && !busy && !e.shiftKey;
   /** Píxeles de líquido (grosor ≥ T0 tras el desenfoque) de un conjunto de puntos de pantalla; para calibrar y probar. */
   function liquidCoverage(points, bw, bh, rpx) {
     const buf = new Float32Array(bw * bh);
@@ -871,7 +988,7 @@ const Pure = (function () {
   }
 
   return {
-    splat, blur121, detectUsers, tileContains, estimateFloor, Membership, Hider, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    fitFloorTiles, pickCalibration, ORDER_MARGIN, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, Membership, Hider, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
     groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
@@ -883,7 +1000,7 @@ const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.1',
+  version: '2.0.3',
   author: 'Habbui',
 
   setup(ctx) {
@@ -902,14 +1019,14 @@ const FLUIDOS_DEF = {
     // shades[0] = lo más grueso y oscuro ... shades[6] = lo más fino y transparente.
     const TYPES = [
       { id: 'agua', name: 'Agua', dot: 0x3aa7ff, top: 0x3aa7ff, edge: 0xcdeaff,
-        shades: [rgba(0x12408a, .93), rgba(0x1c5aa8, .87), rgba(0x2c78c8, .79), rgba(0x4a98e0, .69), rgba(0x78bdf0, .57), rgba(0xa8d8f8, .43), rgba(0xcfeaff, .28)],
-        rim: rgba(0xd8f1ff, .95), foam: rgba(0xeaf8ff, .95), spec: rgba(0xffffff, .95) },
+        shades: [rgba(0x0b2f8f, .95), rgba(0x1247b8, .9), rgba(0x1b63dc, .85), rgba(0x2b83f0, .78), rgba(0x45a0ff, .68), rgba(0x5fb4ff, .55), rgba(0x4fa9ff, .42)],
+        rim: rgba(0xa6d9ff, .9), foam: rgba(0xeaf8ff, .95), spec: rgba(0xffffff, .95) },
       { id: 'lava', name: 'Lava', dot: 0xff6a1a, top: 0xff6a1a, edge: 0xffd27a,
-        shades: [rgba(0x4a0f04, 1), rgba(0x7a1a06, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff7a24, 1), rgba(0xffa63a, 1), rgba(0xffd66a, 1)],
+        shades: [rgba(0x4a0f04, 1), rgba(0x7a1a06, 1), rgba(0xb02a08, 1), rgba(0xe8541a, 1), rgba(0xff7a24, 1), rgba(0xff9430, 1), rgba(0xff8a2a, .88)],
         rim: rgba(0xffe9a0, 1), foam: rgba(0xfff0b0, 1), spec: rgba(0xfff6c8, 1) },
       { id: 'limo', name: 'Limo', dot: 0x7be04a, top: 0x7be04a, edge: 0xd8ff9e,
-        shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x9ae86a, .84), rgba(0xc2f89a, .78)],
-        rim: rgba(0xe2ffb8, .97), foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95) },
+        shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x6cd03c, .8), rgba(0x7ee04e, .62)],
+        rim: rgba(0xb4f080, .95), foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95) },
     ];
     const SIN = new Uint8Array(64);
     for (let i = 0; i < 64; i++) SIN[i] = Math.round(7.5 + 7.5 * Math.sin((i / 64) * Math.PI * 2));
@@ -920,7 +1037,6 @@ const FLUIDOS_DEF = {
     const AV_R = 0.22, AV_H = 1.6;      // cápsula de un avatar
     const POUR_RATE = 60;               // partículas por segundo y unidad de caudal al verter
     const SRC_RATE = 30;                // ídem para una fuente
-    const VERSION = '2.0.1';
 
     // ---------------------------------------------------------------- estado
     const cfg = {
@@ -936,9 +1052,9 @@ const FLUIDOS_DEF = {
     if (!Number.isFinite(cfg.visc)) cfg.visc = 0.5;
     const nudge = { x: Number(ctx.storage.get('nx', 0)) | 0, y: Number(ctx.storage.get('ny', 0)) | 0 };
     let notice = '';
-    if (ctx.storage.get('ver', '') !== VERSION) {      // el ajuste manual de versiones anteriores compensaba un error que ya se corrige solo
+    if (!ctx.storage.get('nudge201', false)) {        // una sola vez: el ajuste manual antiguo compensaba un error que ya se corrige solo
       if (nudge.x || nudge.y) notice = 'ajuste manual reiniciado (2.0.1)';
-      nudge.x = nudge.y = 0; ctx.storage.set('nx', 0); ctx.storage.set('ny', 0); ctx.storage.set('ver', VERSION);
+      nudge.x = nudge.y = 0; ctx.storage.set('nx', 0); ctx.storage.set('ny', 0); ctx.storage.set('nudge201', true);
     }
 
     let map = null;                 // { width, height, raw, at }
@@ -947,12 +1063,14 @@ const FLUIDOS_DEF = {
     let floorH = null;              // alturas del suelo (sin furnis) por baldosa
     let fitH = null;                // alturas para ajustar el plano del suelo (el suelo, o una estimación si no hay FloorHeightMap)
     let bandU0 = 0, bandN = 1, bandCnt = new Int32Array(2), bandCur = new Int32Array(2);
+    let spdA = null, airA = null;
     let sxA = null, syA = null, keyA = null, bandA = null, sortA = null, onTopA = null;
     const avatars = new Map();      // índice -> { x, y, z, since, moving, posture, fx, fy, tx, ty, t0, miss }
     const badHeaders = new Set();
     let loggedUpd = 0, loggedUsers = 0;
     let terrainDirty = true;
-    const idCheck = { ok: 0, bad: 0 };
+    let idMode = null;                  // cómo se empareja un avatar con su objeto de sala: 'index' | 'uid' | 'pos' | null (sin emparejar)
+    let posMap = new Map(), lastIdTry = -1e9, idLogged = false;
 
     const heightAt = (x, y) => { const t = wt ? wt.topAt(x, y) : Infinity; return t < Infinity ? t : NaN; };
 
@@ -990,12 +1108,12 @@ const FLUIDOS_DEF = {
       applyGround();
       applyViscosity();
       const N = wt.max;
-      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
+      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); spdA = new Float32Array(N); airA = new Float32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
       if (typeof dropClones === 'function') dropClones();
       disposeBands();
       bandA.fill(-1);
       avatars.clear();
-      geo = null; base = null; corr.x = corr.y = 0; corrCand = null; floorNodes = []; geoKey = '';
+      geo = null; base = null; tileFit = null; corr.x = corr.y = 0; corrCand = null; floorNodes = []; geoKey = '';
       terrainDirty = true;
       ctx.log(`sala ${m.width}×${m.height}: partículas listas (máx. ${wt.max})`);
     }
@@ -1049,7 +1167,11 @@ const FLUIDOS_DEF = {
       if (map) {
         const ents = P.detectUsers(b, map);
         if (ents) {
-          for (const u of ents) if (!avatars.has(u.index)) avatars.set(u.index, { x: u.x, y: u.y, z: u.z, since: now, moving: false, posture: false, fx: u.x, fy: u.y, tx: u.x, ty: u.y, t0: now, miss: 0 });
+          for (const u of ents) {
+            const a = avatars.get(u.index);
+            if (a) a.uid = u.id;
+            else avatars.set(u.index, { uid: u.id, x: u.x, y: u.y, z: u.z, since: now, moving: false, posture: false, fx: u.x, fy: u.y, tx: u.x, ty: u.y, t0: now, miss: 0 });
+          }
           if (loggedUsers++ < 3) ctx.log(`entidades (cabecera ${id}): ${ents.length}`);
           return;
         }
@@ -1058,7 +1180,7 @@ const FLUIDOS_DEF = {
           for (const u of us) {
             const a = avatars.get(u.index);
             if (a && a.x === u.x && a.y === u.y && a.z === u.z && a.moving === u.moving && a.tx === u.mvx && a.ty === u.mvy) { a.posture = u.posture; continue; }
-            avatars.set(u.index, { x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture, fx: u.x, fy: u.y, tx: u.mvx, ty: u.mvy, t0: now, miss: 0 });
+            avatars.set(u.index, { uid: a ? a.uid : null, x: u.x, y: u.y, z: u.z, since: now, moving: u.moving, posture: u.posture, fx: u.x, fy: u.y, tx: u.mvx, ty: u.mvy, t0: now, miss: 0 });
           }
         }
       }
@@ -1087,7 +1209,9 @@ const FLUIDOS_DEF = {
         tmpMat = new (layer.worldTransform.constructor)();
         terrainDirty = true;
       }
-      if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(gridG, 1); layer.addChildAt(fxG, 2); layer.addChildAt(hoverG, 3); }
+      if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(fxG, 1); }
+      // rejilla y cursor de depuración dentro de la raíz con zIndex muy bajo: quedan por debajo del agua y de las copias de muebles
+      if (gridG.parent !== root) { gridG.zIndex = -1e9; hoverG.zIndex = -1e9 + 1; root.addChild(gridG); root.addChild(hoverG); }
       return true;
     }
 
@@ -1128,14 +1252,35 @@ const FLUIDOS_DEF = {
       try { const n = room.pixiOf(room.mainScene()); const a = n?.worldTransform?.a; return a > 0.1 && a < 8 ? a : 0; } catch { return 0; }
     }
 
+    /** Averigua qué relaciona al avatar con su objeto de sala: el índice, el id de usuario, o (si nada coincide) la posición. */
+    function discoverIds(now) {
+      lastIdTry = now;
+      const objs = room.objects().filter((o) => o.kind === 'avatar' && o.bounds.width > 0);
+      if (!objs.length) return;
+      const ids = new Set(objs.map((o) => String(o.id)));
+      const recs = [...avatars].map(([index, a]) => ({ index, uid: a.uid }));
+      const r = P.chooseIdMode(recs, ids);
+      if (!idLogged && recs.length) { idLogged = true; ctx.log('avatares: ids de los objetos', [...ids].slice(0, 8), '· entidades (índice, id de usuario)', recs.slice(0, 8).map((q) => [q.index, q.uid]), '· coincidencias', r); }
+      if (r.mode) { idMode = r.mode; return; }
+      if (!geo) return;
+      const cand = [...avatars].filter(([, a]) => !a.moving && !a.posture).map(([index, a]) => ({ key: index, x: a.x, y: a.y, z: a.z }));
+      posMap = P.matchByPosition(cand, objs.map((o) => ({ id: String(o.id), cx: o.bounds.x + o.bounds.width / 2, bottom: o.bounds.y + o.bounds.height })), geo, 48 * geo.s);
+      idMode = posMap.size ? 'pos' : null;
+    }
+    function avObject(index, a) {
+      if (idMode === 'index') return room.object(index);
+      if (idMode === 'uid') return a.uid != null ? room.object(a.uid) : undefined;
+      if (idMode === 'pos') { const id = posMap.get(index); return id != null ? room.object(id) : undefined; }
+      return undefined;
+    }
+
     function avatarFit(now) {
+      if ((idMode === null || idMode === 'pos') ? now - lastIdTry > 1500 : now - lastIdTry > 6000) discoverIds(now);
       const samples = [];
       for (const [idx, a] of avatars) {
         if (a.moving || a.posture || now - a.since < 800) continue;
-        const v = room.object(idx);
-        if (!v) continue;
-        if (v.kind !== 'avatar') { idCheck.bad++; continue; }
-        idCheck.ok++;
+        const v = avObject(idx, a);
+        if (!v || v.kind !== 'avatar') continue;
         const bb = v.bounds;
         if (!(bb.width > 0)) continue;
         samples.push({ x: a.x, y: a.y, z: a.z, cx: bb.x + bb.width / 2, bottom: bb.y + bb.height });
@@ -1151,41 +1296,79 @@ const FLUIDOS_DEF = {
       return changed;
     }
 
+    // Ajuste exacto por baldosas: cada plane.floor@N es el rombo de una baldosa. Una vez ajustado, mientras la cámara solo se
+    // desplace (misma escala, mismas distancias entre piezas de muestra) el origen se mueve con una pieza de referencia: no se
+    // vuelve a buscar. Si cambia el zoom o las piezas, se ajusta de nuevo.
+    let tileFit = null;
+    function tileFitOk() {
+      const t = tileFit;
+      if (!t || t.ref.destroyed || !t.ref.parent) return null;
+      const rb = t.ref.getBounds();
+      if (Math.abs(rb.width - t.w) > 0.5) return null;
+      for (const r of t.rel) {
+        if (r.n.destroyed || !r.n.parent) return null;
+        const b = r.n.getBounds();
+        if (Math.abs(b.x - rb.x - r.dx) > 1.5 || Math.abs(b.y - rb.y - r.dy) > 1.5) return null;
+      }
+      return { ...t.base, ox: rb.x + t.oxr, oy: rb.y + t.oyr };
+    }
+    function refitTiles() {
+      const nodes = floorNodes.filter((n) => n && !n.destroyed && n.parent && n.visible !== false);
+      if (nodes.length < 4) return null;
+      const boxes = nodes.map((n) => { const b = n.getBounds(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
+      const heights = floor && floorH ? floorH : fitH;
+      const f = P.fitFloorTiles(boxes, map.width, map.height, (x, y) => heights[y * map.width + x]);
+      if (!f) return null;
+      const r0 = boxes[f.used[0]];
+      tileFit = {
+        base: f, ref: nodes[f.used[0]], w: r0.width, oxr: f.ox - r0.x, oyr: f.oy - r0.y,
+        rel: f.used.slice(1, 13).map((i) => ({ n: nodes[i], dx: boxes[i].x - r0.x, dy: boxes[i].y - r0.y })),
+      };
+      if (!tileLogged) { tileLogged = true; ctx.log(`calibración por baldosas: ${f.n} de ${f.total} sprites de suelo casan; zoom ${f.s.toFixed(2)}, keyDy ${f.keyDy.toFixed(1)}`); }
+      return f;
+    }
+    let tileLogged = false;
+
     function calibrate(now) {
       if (!floorNodes.length ? now - lastScan > 500 : now - lastScan > 4000) scanFloor(now);
-      const box = floorBox();
-      if (box && fitH) {
-        const key = `${box.left.toFixed(1)},${box.right.toFixed(1)},${box.top.toFixed(1)}`;
-        if (!(key === geoKey && base && baseSrc === 'plano')) {
-          const f = P.fitFloor(P.floorExtents(map.width, map.height, (x, y) => fitH[y * map.width + x]), box);
-          if (f && f.s > 0.2 && f.s < 4) { base = f; baseSrc = 'plano'; geoKey = key; }
+      let src = null;
+      if (fitH && floorNodes.length >= 4) {
+        let fit = tileFitOk();
+        if (!fit) { tileFit = null; fit = refitTiles(); }
+        if (fit) { base = fit; baseSrc = 'tiles'; src = 'tiles'; }
+      }
+      if (!src) {
+        // Sin sprites por baldosa: caja del plano del suelo (izquierda, derecha, arriba).
+        const box = fitH ? floorBox() : null;
+        if (box) {
+          const key = `${box.left.toFixed(1)},${box.right.toFixed(1)},${box.top.toFixed(1)}`;
+          if (!(key === geoKey && base && baseSrc === 'plano')) {
+            const f = P.fitFloor(P.floorExtents(map.width, map.height, (x, y) => fitH[y * map.width + x]), box);
+            if (f && f.s > 0.2 && f.s < 4) { base = f; baseSrc = 'plano'; geoKey = key; }
+          }
+          if (base && baseSrc === 'plano') src = 'plano';
         }
       }
-      if (base && baseSrc === 'plano') {
+      // Los avatares son solo un contraste informativo cuando hay suelo; nunca corrigen la geometría.
+      if (src) {
         if (now - lastAvatarFit > 1500) {
           lastAvatarFit = now;
           const af = avatarFit(now);
-          if (af) {
-            const dx = af.ox - base.ox, dy = af.oy - base.oy;
-            diag.dOx = dx; diag.dOy = dy;
-            if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
-              if (corrCand && Math.abs(dx - corrCand.x) < 1.0 && Math.abs(dy - corrCand.y) < 1.0) { corr.x = Math.round(dx); corr.y = Math.round(dy); }
-              corrCand = { x: dx, y: dy };
-            } else { corr.x = corr.y = 0; corrCand = null; }
-          }
+          if (af) { const c = P.pickCalibration(base, null, af).delta; diag.dOx = c.dx; diag.dOy = c.dy; }
         }
       } else if (now - lastAvatarFit > 500 || !base) {
+        // Sin suelo en pantalla: se usan los avatares quietos.
         lastAvatarFit = now;
         const af = avatarFit(now);
         if (af && (!base || baseSrc !== 'avatares' || Math.abs(base.ox - af.ox) > 0.3 || Math.abs(base.oy - af.oy) > 0.3 || Math.abs(base.s - af.s) > 1e-3)) {
-          base = af; baseSrc = 'avatares'; corr.x = corr.y = 0;
+          base = af; baseSrc = 'avatares';
         }
       }
       return base ? composeGeo() : false;
     }
 
     function recalibrate() {
-      corr.x = corr.y = 0; corrCand = null; base = null; geo = null; geoKey = ''; lastAvatarFit = 0; lastScan = -1e9; floorNodes = [];
+      tileFit = null; corr.x = corr.y = 0; corrCand = null; base = null; geo = null; geoKey = ''; lastAvatarFit = 0; lastScan = -1e9; floorNodes = [];
       diag.dOx = diag.dOy = NaN;
       ctx.ui.toast('Calibrando de nuevo');
     }
@@ -1238,7 +1421,7 @@ const FLUIDOS_DEF = {
       const n = wt.n, W = map.width, s = geo.s, ox = geo.ox, oy = geo.oy;
       const Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
       const rpx = Math.max(4, Math.round(P.RENDER.SPLAT_R * Xs * 1.4142)), rq = rpx / q;
-      const { SPLAT_R: _sr, T0, THICK_K } = P.RENDER;
+      const { T0, THIN } = P.RENDER;
       const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, vx = wt.vx, vy = wt.vy, vz = wt.vz;
       const nbMax = bandN;
       bandCnt.fill(0);
@@ -1248,6 +1431,7 @@ const FLUIDOS_DEF = {
         const fh = floorH[tile] >= 0 ? floorH[tile] : 0, tp = wt.top[tile];
         const onTop = tp > fh + 0.05 && z >= tp - 0.12;
         sxA[i] = ox + (x - y) * Xs; syA[i] = oy + (x + y) * Ys - z * Zs;
+        spdA[i] = Math.hypot(vx[i], vy[i], vz[i]); airA[i] = z - tp;
         const b = P.bandIndex(P.particleU(x, y, fh, onTop), bandU0, P.BAND_U, bandA[i], nbMax);
         bandA[i] = b; bandCnt[b + 1]++;
       }
@@ -1268,7 +1452,7 @@ const FLUIDOS_DEF = {
         // (así el búfer, el patrón de tramado y el suavizado temporal no cambian de un fotograma a otro).
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (let k = a; k < e; k++) {
-          const i = sortA[k], r = nbc[i] < 4 ? 2 : rpx + 1;
+          const i = sortA[k], r = P.isSpray(nbc[i], spdA[i], airA[i]) ? 2 : rpx + 1;
           if (sxA[i] - r < x0) x0 = sxA[i] - r; if (sxA[i] + r > x1) x1 = sxA[i] + r;
           if (syA[i] - r < y0) y0 = syA[i] - r; if (syA[i] + r > y1) y1 = syA[i] + r;
         }
@@ -1292,13 +1476,13 @@ const FLUIDOS_DEF = {
         const present = [false, false, false], sprayList = [];
         for (let k = a; k < e; k++) {
           const i = sortA[k], kd = kindA[i];
-          if (nbc[i] < 4) { sprayList.push(i); continue; }
+          if (P.isSpray(nbc[i], spdA[i], airA[i])) { sprayList.push(i); continue; }
           const cx = (sxA[i] - x0) / q, cy = (syA[i] - y0) / q;
           P.splat(denK[kd], bw, bh, cx, cy, rq, 1);
           present[kd] = true;
           for (let c = Math.max(0, Math.floor((sxA[i] - x0 - rpx) / colW)), c1 = Math.min(cols.length - 1, Math.floor((sxA[i] - x0 + rpx) / colW)); c <= c1; c++) cols[c] = 1;
-          const sp = Math.hypot(vx[i], vy[i], vz[i]);
-          if (sp > 1.4 || nbc[i] < 9) P.splat(denF, bw, bh, cx, cy, rq * 0.8, sp > 1.4 ? Math.min(1.5, (sp - 1.4) * 0.8) : 0.5);
+          const fw = P.foamWeight(spdA[i], nbc[i], airA[i]);
+          if (fw > 0) P.splat(denF, bw, bh, cx, cy, rq * 0.8, fw);
         }
         for (let kd = 0; kd < 3; kd++) if (present[kd] && doBlur) P.blur121(denK[kd], bw, bh, blurTmp);
         const tot = denT;
@@ -1322,15 +1506,17 @@ const FLUIDOS_DEF = {
             let kd = only;
             if (multi) { kd = 0; let m = denK[0][row + x]; if (denK[1][row + x] > m) { kd = 1; m = denK[1][row + x]; } if (denK[2][row + x] > m) kd = 2; }
             const T = TYPES[kd], pal = T.shades;
-            const ta = y > 0 ? tot[row - bw + x] : 0, surface = ta < t * 0.5, rim = ta < T0;
-            // ondulación solo dentro del líquido grueso; en los bordes finos el tono es estático
-            const wv = t > 4 * T0 ? SIN[(gx * 3 + gy * 5 + ph) & 63] : 8;
-            let idx = 4.4 - Math.min(4.4, t * THICK_K) + (surface ? 1.2 : 0) + (wv - 7.5) * 0.03;
-            if (idx < 0) idx = 0;
-            let ix = (idx + (ba + 0.5) * 0.0625) | 0; if (ix > 6) ix = 6;
-            let c = pal[ix];
-            if (rim) c = T.rim;
-            else if (surface && ((gx * 13 + gy * 7) & 31) < 2) c = T.spec;      // destellos fijos en la pantalla
+            const ta = y > 0 ? tot[row - bw + x] : 0, surface = ta < t * 0.5;
+            let c;
+            if (t < THIN) c = pal[6];                                        // película fina: relleno liso y translúcido, sin tramado
+            else {
+              // más grueso = más oscuro, en escalones sin tramado; la ondulación solo en el agua profunda
+              const wv = t > 8 ? SIN[(gx * 3 + gy * 5 + ph) & 63] : 8;
+              let idx = 5 - (t - THIN) * 0.42 + (surface ? 0.8 : 0) + (wv - 7.5) * 0.02;
+              const ix = idx < 0 ? 0 : idx > 5 ? 5 : idx | 0;
+              c = ta < T0 && t > 2.5 ? T.rim : pal[ix];
+              if (surface && t > 6 && ((gx * 13 + gy * 7) & 63) < 2) c = T.spec;   // destellos escasos y fijos, solo en agua gruesa
+            }
             if (denF[row + x] > 0.5 + ba * 0.03) c = T.foam;
             if (q === 1) u32[y * stride + x] = c;
             else for (let dy = 0; dy < q; dy++) for (let dx = 0; dx < q; dx++) { const yy = y * q + dy, xx = x * q + dx; if (yy < ch && xx < stride) u32[yy * stride + xx] = c; }
@@ -1343,7 +1529,7 @@ const FLUIDOS_DEF = {
         bd.c2.putImageData(bd.img, 0, 0);               // el lienzo se rellena entero antes de subirlo: nunca se sube uno a medias
         bd.tex.source.update();
         bd.sprite.visible = true;
-        bd.sprite.zIndex = key + b * 1e-3;                // clave única y estable por banda
+        bd.sprite.zIndex = key - P.ORDER_MARGIN + b * 1e-3;   // clave única y estable; el objeto gana los empates (margen de seguridad)
       }
       bandCount = used;
       rendered = true;
@@ -1456,12 +1642,15 @@ const FLUIDOS_DEF = {
       if (!wt) return;
       const { ox, oy, s } = view, Ws = P.TW * s, Hs = P.TH * s, Zs = geo.zk * s;
       if (cfg.grid) {
-        for (let y = 0; y < wt.H; y++) for (let x = 0; x < wt.W; x++) {
-          const t = wt.floor[y * wt.W + x];
-          if (!(t >= 0)) continue;
-          diamond(gridG, ox + (x - y) * Ws, oy + (x + y) * Hs - wt.top[y * wt.W + x] * Zs, Ws, Hs);
+        // dos pasadas (contorno oscuro y línea magenta) para que se vea sobre suelos blancos y oscuros
+        for (const [w, color, alpha] of [[3, 0x0d1240, 0.55], [1, 0xff2bd6, 1]]) {
+          for (let y = 0; y < wt.H; y++) for (let x = 0; x < wt.W; x++) {
+            const t = wt.floor[y * wt.W + x];
+            if (!(t >= 0)) continue;
+            diamond(gridG, ox + (x - y) * Ws, oy + (x + y) * Hs - wt.top[y * wt.W + x] * Zs, Ws, Hs);
+          }
+          gridG.stroke({ width: w, color, alpha });
         }
-        gridG.stroke({ width: 1, color: 0xffffff, alpha: 0.4 });
       }
       const mark = (list, color, fill) => {
         for (const it of list) {
@@ -1503,9 +1692,9 @@ const FLUIDOS_DEF = {
     let purgeAt = 0;
     function purgeAvatars(now) {
       purgeAt = now;
-      if (!idCheck.ok) return;                      // sin confirmar id = índice no se sabe quién se ha ido
+      if (!idMode || idMode === 'pos') return;      // sin una relación fiable id <-> avatar no se sabe quién se ha ido
       for (const [idx, a] of avatars) {
-        if (room.object(idx)) { a.miss = 0; continue; }
+        if (avObject(idx, a)) { a.miss = 0; continue; }
         if (++a.miss >= 3) avatars.delete(idx);
       }
     }
@@ -1528,14 +1717,17 @@ const FLUIDOS_DEF = {
     function adapt(now) {
       lastAdapt = now;
       const total = stepCost + renderCost;
-      if (total > 11) {
-        if (wt.iters > 1) wt.iters--;
-        else if (quality < 2) quality = 2;
-        else wt.cap = Math.max(1200, Math.floor(wt.cap * 0.85));
-      } else if (total < 6) {
-        if (quality > 1 && renderCost < 3) quality = 1;
-        else if (wt.iters < 3) wt.iters++;
-        else if (wt.cap < wt.max) wt.cap = Math.min(wt.max, wt.cap + 250);
+      if (total > 14) {                                       // solo con mucho coste se pasa a píxeles de 2×2
+        quality = 2;
+        if (wt.iters > 2) wt.iters--;
+        wt.cap = Math.max(1500, Math.floor(wt.cap * 0.9));
+      } else if (total > 10) {                                // primero menos partículas, no menos resolución
+        if (wt.iters > 2) wt.iters--;
+        else wt.cap = Math.max(1500, Math.floor(wt.cap * 0.92));
+      } else if (total < 7) {
+        if (quality > 1 && renderCost * 2.3 + stepCost < 11) quality = 1;
+        else if (quality === 1 && wt.iters < 3) wt.iters++;
+        else if (quality === 1 && wt.cap < wt.max) wt.cap = Math.min(wt.max, wt.cap + 250);
       }
     }
 
@@ -1581,7 +1773,7 @@ const FLUIDOS_DEF = {
         if (has) { const t0 = performance.now(); renderParticles(now, quality, quality === 1 && renderCost < 6); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; }
         else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; bandInfos.length = 0; }
       }
-      root.visible = has;
+      root.visible = true;                                   // la raíz también lleva la rejilla y el cursor; las bandas vacías ya van ocultas
       if (has) {
         for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.scale.set(ls); b.sprite.position.set(Math.round(p0.x + b.bx * ls), Math.round(p0.y + b.by * ls)); }
         try {
@@ -1646,7 +1838,9 @@ const FLUIDOS_DEF = {
       gridDirty = true; wt.wake();
     }
 
+    let shiftByPointer = false;
     function onPointer(e) {
+      if (P.shiftRelease(e, shiftByPointer, dragging || swallowClick)) { shiftByPointer = false; setShift(false); }
       if (e.type === 'pointermove') {
         if (e.target === target.canvas || dragging) hoverTile = pickAt(e);
         if (dragging) { stop(e); applyTool(pickAt(e), false); }
@@ -1676,7 +1870,13 @@ const FLUIDOS_DEF = {
       if (!want) { hoverTile = null; hoverDirty = true; }
     }
     function setShift(v) { if (v === shift) return; shift = v; hoverDirty = true; sync(); }
-    const onKey = (e) => { if (e.key === 'Shift') setShift(e.type === 'keydown'); };
+    const onKey = (e) => { if (e.key === 'Shift') { shiftByPointer = false; setShift(e.type === 'keydown'); } };
+    // Un pointerdown con shiftKey arma la herramienta aunque el keydown de Mayús no haya llegado (entrada enfocada, automatización).
+    const onArm = (e) => {
+      if (listening || !P.pointerArm(e, e.target === target.canvas)) return;
+      shiftByPointer = !shift; setShift(true); onPointer(e);
+    };
+    win.addEventListener('pointerdown', onArm, true);
     const onBlur = () => setShift(false);
     win.addEventListener('keydown', onKey, true);
     win.addEventListener('keyup', onKey, true);
@@ -1684,6 +1884,7 @@ const FLUIDOS_DEF = {
     ctx.onCleanup(() => {
       win.removeEventListener('keydown', onKey, true);
       win.removeEventListener('keyup', onKey, true);
+      win.removeEventListener('pointerdown', onArm, true);
       win.removeEventListener('blur', onBlur);
       shift = false; dragging = false; swallowClick = false; sync();
     });
@@ -1769,14 +1970,14 @@ const FLUIDOS_DEF = {
       if (text !== lastStatusText) { lastStatusText = text; statusEl.textContent = text; statusEl.classList.toggle('warn', warn); }
       let dt = '';
       if (geo) {
-        dt = `calibración: ${baseSrc === 'plano' ? 'plano del suelo' : 'avatares'} · zoom ${geo.s.toFixed(2)}`;
-        if (Number.isFinite(diag.dOx)) dt += `\nplano vs avatares (${diag.n}): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
-        dt += `\najuste: auto ${corr.x},${corr.y} · manual ${nudge.x},${nudge.y} px`;
+        dt = `calibración: ${baseSrc === 'tiles' ? 'baldosas exactas' : baseSrc === 'plano' ? 'caja del plano (aprox.)' : 'avatares (aprox.)'} · zoom ${geo.s.toFixed(2)}`;
+        if (Number.isFinite(diag.dOx)) dt += `\ncontraste con avatares (${diag.n}, solo informativo): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
+        dt += `\najuste manual ${nudge.x},${nudge.y} px`;
         if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · copias ${clones.size}`;
         dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap): ajuste con estimación'}`;
         if (notice) dt += `\n${notice}`;
       }
-      if (idCheck.ok + idCheck.bad) dt += `${dt ? '\n' : ''}avatar id = índice: ${idCheck.ok} sí / ${idCheck.bad} no · ${avatars.size} seguidos`;
+      dt += `${dt ? '\n' : ''}avatares: ${idMode === 'index' ? 'id del objeto = índice' : idMode === 'uid' ? 'id del objeto = id de usuario' : idMode === 'pos' ? 'emparejados por posición (aproximado)' : 'contraste con avatares DESACTIVADO: no encuentro la relación id/índice (mira la consola)'} · ${avatars.size} seguidos`;
       if (dt !== lastDiagText) { lastDiagText = dt; diagEl.textContent = dt; }
     }
 
