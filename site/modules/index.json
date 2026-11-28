@@ -1,0 +1,12 @@
+{
+  "modules": [
+    {
+      "id": "fluidos",
+      "name": "Fluidos",
+      "description": "Agua, lava o limo que corre por la sala según la altura del suelo y de los furnis.",
+      "version": "1.1.0",
+      "author": "Habbui",
+      "url": "https://habbui.deniolabs.dev/modules/fluidos.js"
+    }
+  ]
+}
