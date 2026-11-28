@@ -2,8 +2,33 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import vm from 'node:vm';
+
+/** Worker falso: ejecuta el texto del Worker en un contexto de vm; lo mueve la prueba (tick) en vez de un hilo. */
+export class FakeWorker {
+  constructor(src, clockNow = () => globalThis.performance.now()) {
+    this.out = []; this.terminated = false; this.onmessage = null; this.onerror = null;
+    const self = { postMessage: (m) => { this.out.push(m); }, onmessage: null, close: () => { this.closed = true; } };
+    this.self = self;
+    this.ctx = vm.createContext({ self, performance: { now: clockNow }, console, setTimeout: () => 0, clearTimeout() {} });
+    vm.runInContext(src, this.ctx);
+  }
+  postMessage(m) { if (!this.terminated) this.self.onmessage({ data: m }); }
+  terminate() { this.terminated = true; }
+  /** Un ciclo del bucle del Worker y entrega de lo que haya publicado. */
+  tick() { if (this.terminated) return; this.self.__tick?.(); this.pump(); }
+  pump() { const o = this.out.splice(0); for (const m of o) this.onmessage?.({ data: m }); }
+}
+
 export function setup(opts = {}) {
   const source = readFileSync(opts.src ?? process.env.FLUIDOS_SRC ?? fileURLToPath(new URL('./fluidos.js', import.meta.url)), 'utf8');
+  const workers = [], revoked = [];
+  if (opts.worker) {
+    globalThis.Blob = class { constructor(parts) { this.src = parts.join(''); } };
+    URL.createObjectURL = (b) => ({ src: b.src });
+    URL.revokeObjectURL = (u) => { revoked.push(u); };
+    globalThis.Worker = class { constructor(u) { const w = new FakeWorker(u.src); workers.push(w); return w; } };
+  } else { delete globalThis.Worker; }
   let def = null;
   new Function('Habbui', 'module', 'exports', `"use strict";\n${source}`)({ modules: { register: (d) => { def = d; } }, HDirection: { TOCLIENT: 0 } }, { exports: {} }, {});
 
@@ -59,7 +84,7 @@ export function setup(opts = {}) {
     _pixiLayer: () => layer, sprites, object: () => undefined, objects: () => [], pixiOf: () => null, mainScene: () => null,
   };
   const ctx = { ext: { interceptAll: (d, f) => { pk = f; } }, room: { raw: room },
-    ui: { h: (tag, props, ...ch) => { const e = new El(tag); e.props = props; e.children.push(...ch); return e; }, raw: { dom: { frame: new El('frame') } }, panel: () => { panelBody = new El('b'); return { root: new El('r'), body: panelBody }; }, toast() {} },
+    ui: { h: (tag, props, ...ch) => { const e = new El(tag); e.props = props; if (props && 'checked' in props) e.checked = props.checked; e.children.push(...ch); return e; }, raw: { dom: { frame: new El('frame') } }, panel: () => { panelBody = new El('b'); return { root: new El('r'), body: panelBody }; }, toast() {} },
     storage: { get: (k, f) => (opts.storage && k in opts.storage ? opts.storage[k] : f), set() {} }, log() {}, onCleanup: (f) => cleanups.push(f) };
   floorNodes[0].texture = new Tex();
   writes.length = 0;                                                  // lo anterior es preparación de la prueba
@@ -73,9 +98,12 @@ export function setup(opts = {}) {
   const t0r = Number(process.hrtime.bigint()) / 1e6;                    // con opts.realClock el reloj suma el tiempo real (para medir costes)
   Object.defineProperty(globalThis, 'performance', { value: { now: () => { if (slowMs) now += slowMs; return now + (opts.realClock ? Number(process.hrtime.bigint()) / 1e6 - t0r : 0); } }, configurable: true });
   let frames = 0;
-  const frame = (n = 1) => { for (let i = 0; i < n; i++) { now += 16.7; frames++; frameCb(); } };
+  let mainMs = 0, workerMs = 0;                                       // ms reales del hilo principal (módulo) y del Worker falso (aparte)
+  const hr = () => Number(process.hrtime.bigint()) / 1e6;
+  const frame = (n = 1) => { for (let i = 0; i < n; i++) { now += 16.7; frames++; const a = hr(); for (const w of workers) w.tick(); const b = hr(); frameCb(); mainMs += hr() - b; workerMs += b - a; } };
   const click = (text) => { const find = (n) => { if (!n || typeof n === 'string') return null; if (n.children?.includes?.(text) && n.props?.onclick) return n; for (const c of n.children ?? []) { const r = find(c); if (r) return r; } return null; }; const b = find(panelBody); if (!b) throw new Error(`no hay botón ${text}`); b.props.onclick(); };
   const diag = () => { const f = (n) => { if (!n || typeof n === 'string') return null; if (n.props?.class === 'fl-diag') return n; for (const c of n.children ?? []) { const r = f(c); if (r) return r; } return null; }; return f(panelBody)?.textContent ?? ''; };
-  return { frameCount: () => frames, diag, setSlow: (ms) => { slowMs = ms; }, click, waterScene: () => layer.children[0]?.children, stats, writes, fire, frame, cleanups, layer, CANVAS, g, recycledSet: (id) => { recycledId = id; }, tvA, tvB, wall, recycled, floorNodes, setNow: (v) => { now = v; }, now: () => now };
+  const toggle = (id) => { const find = (n) => { if (!n || typeof n === 'string') return null; if (n.props?.id === id) return n; for (const c of n.children ?? []) { const r = find(c); if (r) return r; } return null; }; const e = find(panelBody); if (!e) throw new Error(`no hay casilla ${id}`); e.checked = !e.checked; e.props.onchange(); };
+  return { toggle, workers, ms: () => ({ main: mainMs, worker: workerMs }), revoked, frameCount: () => frames, diag, setSlow: (ms) => { slowMs = ms; }, click, waterScene: () => layer.children[0]?.children, stats, writes, fire, frame, cleanups, layer, CANVAS, g, recycledSet: (id) => { recycledId = id; }, tvA, tvB, wall, recycled, floorNodes, setNow: (v) => { now = v; }, now: () => now };
 }
 

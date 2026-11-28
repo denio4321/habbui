@@ -11,7 +11,7 @@
 // Estructura: la lógica pura (paquetes, partículas, geometría) está en `Pure` y se exporta para las pruebas
 // (fluidos.test.mjs). El resto de setup() solo une eso con el cliente: Pixi, ratón y panel.
 
-const Pure = (function () {
+function makePure() {
   'use strict';
 
   // ------------------------------------------------------------------ paquetes (detección por estructura)
@@ -388,6 +388,7 @@ const Pure = (function () {
       this.tvx = F(); this.tvy = F(); this.tvz = F();
       this.wr = F(); this.wvx = F(); this.wvy = F(); this.wvz = F();     // aportación de las paredes a la densidad
       this.kind = new Uint8Array(max); this.alive = new Uint8Array(max); this.contact = new Uint8Array(max); this.pushed = new Uint8Array(max);
+      this.pid = new Int32Array(max); this.nextPid = 1;                            // id único de cada partícula (para interpolar sin mezclar)
       this.calm = new Uint8Array(max); this.asleep = new Uint8Array(max);          // pasos seguidos en reposo / dormida (no se resuelve)
       this.nbc = new Uint8Array(max);                          // nº de vecinas (para el spray)
       this.nbl = new Int32Array(max * MAXN);
@@ -434,7 +435,7 @@ const Pure = (function () {
         if (i < 0) return -1;
       }
       this.px[i] = x; this.py[i] = y; this.pz[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
-      this.calm[i] = 0; this.asleep[i] = 0;
+      this.calm[i] = 0; this.asleep[i] = 0; this.pid[i] = this.nextPid++;
       this.kind[i] = kind; this.alive[i] = 1; this.kindCount[kind]++; if (kind === 2) this.slimeCount++;
       const b = i * NS; for (let s = 0; s < NS; s++) { this.spj[b + s] = -1; }
       this.wake();
@@ -817,7 +818,7 @@ const Pure = (function () {
           this.px[w] = this.px[i]; this.py[w] = this.py[i]; this.pz[w] = this.pz[i];
           this.vx[w] = this.vx[i]; this.vy[w] = this.vy[i]; this.vz[w] = this.vz[i];
           this.qx[w] = this.qx[i]; this.qy[w] = this.qy[i]; this.qz[w] = this.qz[i];
-          this.kind[w] = this.kind[i]; this.alive[w] = 1;
+          this.kind[w] = this.kind[i]; this.alive[w] = 1; this.pid[w] = this.pid[i];
           for (let s = 0; s < NS; s++) { this.spj[w * NS + s] = this.spj[i * NS + s]; this.spl[w * NS + s] = this.spl[i * NS + s]; }
         }
         w++;
@@ -1138,6 +1139,283 @@ const Pure = (function () {
     return lut;
   }
 
+  // ------------------------------------------------------------------ simulación en un hilo aparte
+  // Un único código para los dos caminos: el Worker se construye con el texto de esta misma fábrica (makePure) y el camino de
+  // reserva (hilo principal) usa las mismas clases. Protocolo (sin SharedArrayBuffer):
+  //   principal -> worker: { t:'init', W, H, max, cap, iters, visc } | { t:'cmd', cmds:[…], give:[ArrayBuffer…] } | { t:'dispose' }
+  //   worker -> principal: { t:'ready' } | { t:'snap', seq, buf, n, steamN, awake, kc, last, stepMs }   (buf transferido)
+  // Los búferes de instantánea van y vuelven (doble búfer): en régimen estable no se asigna memoria.
+  const SNAP_STEAM = 256;
+  function snapLayout(max) {
+    const pos = 0, spd = pos + 12 * max, pid = spd + 4 * max, kind = pid + 4 * max, nbc = kind + max, steam = (nbc + max + 3) & ~3;
+    return { max, pos, spd, pid, kind, nbc, steam, size: steam + SNAP_STEAM * 16 };
+  }
+  function snapViews(buf, L) {
+    const m = L.max;
+    return {
+      x: new Float32Array(buf, L.pos, m), y: new Float32Array(buf, L.pos + 4 * m, m), z: new Float32Array(buf, L.pos + 8 * m, m),
+      spd: new Float32Array(buf, L.spd, m), pid: new Int32Array(buf, L.pid, m), kind: new Uint8Array(buf, L.kind, m), nbc: new Uint8Array(buf, L.nbc, m),
+      sx: new Float32Array(buf, L.steam, SNAP_STEAM), sy: new Float32Array(buf, L.steam + 4 * SNAP_STEAM, SNAP_STEAM),
+      sz: new Float32Array(buf, L.steam + 8 * SNAP_STEAM, SNAP_STEAM), sl: new Float32Array(buf, L.steam + 12 * SNAP_STEAM, SNAP_STEAM),
+    };
+  }
+  /** Copia el estado de una Water a las vistas de una instantánea (posiciones, velocidad escalar, id de partícula, tipo, vecinas, vapor). */
+  function packSnapshot(w, v) {
+    const n = w.n;
+    for (let i = 0; i < n; i++) {
+      v.x[i] = w.px[i]; v.y[i] = w.py[i]; v.z[i] = w.pz[i];
+      v.spd[i] = Math.hypot(w.vx[i], w.vy[i], w.vz[i]);
+      v.pid[i] = w.pid[i]; v.kind[i] = w.kind[i]; v.nbc[i] = w.nbc[i];
+    }
+    const st = w.steam;
+    for (let k = 0; k < st.n; k++) { v.sx[k] = st.x[k]; v.sy[k] = st.y[k]; v.sz[k] = st.z[k]; v.sl[k] = st.life[k]; }
+  }
+  /**
+   * Interpolación entre dos instantáneas A (anterior) y B (última) con alpha ∈ [0, 1]. Una partícula solo se interpola si en
+   * esa posición del búfer sigue siendo LA MISMA partícula (mismo id y tipo); si el hueco se ha reciclado o la lista se ha
+   * compactado, se usa directamente la posición de B (nunca se mezcla una partícula con otra).
+   * A y B: { n, v }. out: { px, py, pz, spd, kind, nbc }. Devuelve B.n.
+   */
+  function interpSnap(A, B, alpha, out) {
+    const n = B.n, b = B.v, a = A ? A.v : null, an = A ? A.n : 0;
+    for (let i = 0; i < n; i++) {
+      if (a && i < an && a.pid[i] === b.pid[i] && a.kind[i] === b.kind[i]) {
+        out.px[i] = a.x[i] + (b.x[i] - a.x[i]) * alpha; out.py[i] = a.y[i] + (b.y[i] - a.y[i]) * alpha; out.pz[i] = a.z[i] + (b.z[i] - a.z[i]) * alpha;
+      } else { out.px[i] = b.x[i]; out.py[i] = b.y[i]; out.pz[i] = b.z[i]; }
+      out.spd[i] = b.spd[i]; out.kind[i] = b.kind[i]; out.nbc[i] = b.nbc[i];
+    }
+    return n;
+  }
+  /** Aplica una orden a una Water (la misma función para el Worker y para el hilo principal). */
+  function applyCmd(w, c) {
+    switch (c.k) {
+      case 'tiles': for (let i = 0; i < c.a.length; i += 4) w.setTile(c.a[i], c.a[i + 1], c.a[i + 2], c.a[i + 3]); break;
+      case 'spawn': for (let i = 0; i < c.a.length; i += 7) w.spawn(c.a[i], c.a[i + 1], c.a[i + 2], c.a[i + 3], c.a[i + 4], c.a[i + 5], c.a[i + 6] | 0); break;
+      case 'src': w.addSource(c.x, c.y, c.rate, c.kind); break;
+      case 'drain': w.addDrain(c.x, c.y); break;
+      case 'rm': w.removeAt(c.x, c.y); break;
+      case 'av': w.setAvatars(c.list); break;
+      case 'clear': w.clear(); break;
+      case 'params': if (c.cap != null) w.cap = c.cap; if (c.iters != null) w.iters = c.iters; if (c.visc != null) w.visc = c.visc; break;
+      case 'wake': w.wake(); break;
+      default: break;
+    }
+  }
+
+  /** Cuerpo del Worker. Solo usa P (la fábrica ya ejecutada) y self: así se puede serializar con toString(). */
+  function workerMain(P, self) {
+    const DT = 1 / 30;
+    let w = null, L = null, paused = false, last = performance.now(), acc = 0, dirty = false, stepMs = 0, seq = 0, timer = null;
+    const free = [];
+    function snapshot() {
+      const e = free.pop();
+      if (!e) return false;                                       // el principal aún no ha devuelto ningún búfer: se salta esta
+      P.packSnapshot(w, e.v);
+      self.postMessage({ t: 'snap', seq: ++seq, buf: e.buf, n: w.n, steamN: w.steam.n, awake: w.awake, kc: w.kindCount.slice(), last: { hash: w.last.hash, nbr: w.last.nbr, solve: w.last.solve, col: w.last.col, visc: w.last.visc }, stepMs }, [e.buf]);
+      return true;
+    }
+    function tick() {
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (w) {
+        let stepped = false;
+        if (!paused && w.n + w.sources.length > 0 && (w.awake || w.sources.length > 0)) {
+          acc += dt;
+          let k = 0;
+          const t0 = performance.now();
+          while (acc >= DT && k < 2) { w.step(DT); acc -= DT; k++; stepped = true; }
+          if (stepped) stepMs = stepMs ? stepMs * 0.9 + ((performance.now() - t0) / k) * 0.1 : (performance.now() - t0) / k;
+          if (acc > 2 * DT) acc = 0;
+        } else acc = 0;
+        const steaming = w.steam.n > 0;
+        if (steaming && !paused) w.stepSteam(dt);
+        if (stepped || dirty || steaming) { if (snapshot()) dirty = false; }
+      }
+      if (typeof setTimeout === 'function') timer = setTimeout(tick, 6);
+    }
+    self.onmessage = (e) => {
+      const m = e.data;
+      if (m.t === 'init') {
+        w = new P.Water(m.W, m.H, m.max); w.cap = m.cap; w.iters = m.iters; w.visc = m.visc;
+        L = P.snapLayout(m.max);
+        for (let i = 0; i < 3; i++) { const buf = new ArrayBuffer(L.size); free.push({ buf, v: P.snapViews(buf, L) }); }
+        last = performance.now();
+        self.postMessage({ t: 'ready' });
+        tick();
+      } else if (m.t === 'cmd' && w) {
+        for (const c of m.cmds) { if (c.k === 'pause') paused = !!c.v; else P.applyCmd(w, c); }
+        if (m.cmds.length) dirty = true;
+        for (const b of m.give) free.push({ buf: b, v: P.snapViews(b, L) });
+      } else if (m.t === 'dispose') {
+        if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+        w = null;
+        if (typeof self.close === 'function') self.close();
+      }
+    };
+    self.__tick = tick;                                            // gancho para pruebas
+  }
+  /** Texto del Worker: la fábrica serializada + el cuerpo del Worker. `factorySrc` = makePure.toString(). */
+  function workerSource(factorySrc) {
+    return `"use strict";\nconst makePure = ${factorySrc};\nconst P = makePure();\n(${workerMain.toString()})(P, self);\n`;
+  }
+
+  /** Lo común a los dos caminos: el terreno y las listas de fuentes y desagües viven en `terr` (en el principal) para la interfaz. */
+  class SimBase {
+    constructor(W, H, max, terr) {
+      this.W = W; this.H = H; this.max = max; this.terr = terr;
+      this._cap = 4000; this._iters = 3; this._visc = 1; this._paramsDirty = true;
+      this.stepMs = 0; this.last = { hash: 0, nbr: 0, solve: 0, col: 0, visc: 0 };
+    }
+    get top() { return this.terr.top; }
+    get floor() { return this.terr.floor; }
+    get sources() { return this.terr.sources; }
+    get drains() { return this.terr.drains; }
+    topAt(x, y) { return this.terr.topAt(x, y); }
+    hasSource(x, y) { return this.terr.hasSource(x, y); }
+    hasDrain(x, y) { return this.terr.hasDrain(x, y); }
+    get cap() { return this._cap; } set cap(v) { if (v !== this._cap) { this._cap = v; this._paramsDirty = true; this._applyParams(); } }
+    get iters() { return this._iters; } set iters(v) { if (v !== this._iters) { this._iters = v; this._paramsDirty = true; this._applyParams(); } }
+    get visc() { return this._visc; } set visc(v) { if (v !== this._visc) { this._visc = v; this._paramsDirty = true; this._applyParams(); } }
+    _applyParams() {}
+  }
+
+  /** Simulación en el hilo principal (camino de reserva): la Water es a la vez el terreno y las partículas. */
+  class LocalSim extends SimBase {
+    constructor(W, H, max = 8000) {
+      super(W, H, max, new Water(W, H, max));
+      this.mode = 'principal'; this.local = true; this.failed = null; this.w = this.terr;
+      this.spd = new Float32Array(max); this.acc = 0; this.paused = false;
+      this.w.cap = this._cap; this.w.iters = this._iters; this.w.visc = this._visc;
+    }
+    _applyParams() { this.w.cap = this._cap; this.w.iters = this._iters; this.w.visc = this._visc; }
+    get n() { return this.w.n; } get px() { return this.w.px; } get py() { return this.w.py; } get pz() { return this.w.pz; }
+    get kind() { return this.w.kind; } get nbc() { return this.w.nbc; } get awake() { return this.w.awake; } get steam() { return this.w.steam; }
+    get kindCount() { return this.w.kindCount; }
+    setTile(x, y, f, t) { this.w.setTile(x, y, f, t); }
+    spawn(x, y, z, vx, vy, vz, kind) { return this.w.spawn(x, y, z, vx, vy, vz, kind); }
+    addSource(x, y, r, k) { this.w.addSource(x, y, r, k); }
+    addDrain(x, y) { this.w.addDrain(x, y); }
+    removeAt(x, y) { return this.w.removeAt(x, y); }
+    setAvatars(list) { this.w.setAvatars(list); }
+    clear() { this.w.clear(); }
+    wake() { this.w.wake(); }
+    setPaused(v) { this.paused = !!v; }
+    /** Paso fijo de 30 Hz desacoplado del dibujo. Devuelve true si el estado ha cambiado este fotograma. */
+    update(now, dt) {
+      const w = this.w;
+      let stepped = false;
+      if (!this.paused && w.n + w.sources.length > 0 && (w.awake || w.sources.length > 0)) {
+        this.acc += dt;
+        let k = 0;
+        const t0 = performance.now();
+        while (this.acc >= 1 / 30 && k < 2) { w.step(1 / 30); this.acc -= 1 / 30; k++; stepped = true; }
+        if (stepped) { this.stepMs = this.stepMs ? this.stepMs * 0.9 + ((performance.now() - t0) / k) * 0.1 : (performance.now() - t0) / k; Object.assign(this.last, w.last); }
+        if (this.acc > 2 / 30) this.acc = 0;
+      } else this.acc = 0;
+      if (w.steam.n && !this.paused) w.stepSteam(dt);
+      const n = w.n, vx = w.vx, vy = w.vy, vz = w.vz, spd = this.spd;
+      for (let i = 0; i < n; i++) spd[i] = Math.hypot(vx[i], vy[i], vz[i]);
+      return stepped;
+    }
+    dispose() {}
+  }
+
+  /**
+   * Simulación en un Worker. `deps.makeWorker(src)` crea el Worker (Blob URL en el módulo; un falso en las pruebas) y
+   * `deps.src` es el texto del Worker. Si el Worker no existe, falla o no responde en `readyTimeout` ms, `failed` se llena y quien
+   * lo use debe pasar a LocalSim (con la misma interfaz). El estado que se ve es la última instantánea, interpolada en el tiempo.
+   */
+  class WorkerSim extends SimBase {
+    constructor(W, H, max, deps, readyTimeout = 1500) {
+      super(W, H, max, new Water(W, H, 16));                      // espejo mínimo: terreno y listas para la interfaz
+      this.mode = 'worker'; this.local = false; this.failed = null; this.ready = false; this.readyTimeout = readyTimeout;
+      this.L = snapLayout(max); this.q = []; this.tiles = []; this.spawns = []; this.give = []; this.inbox = [];
+      this.A = null; this.B = null; this.tA = 0; this.tB = 0; this.interval = 33; this.paused = false;
+      this.n = 0; this.awake = false; this.kindCount = [0, 0, 0, 0]; this.seqSeen = 0; this.received = 0; this.pending = 0;
+      this.px = new Float32Array(max); this.py = new Float32Array(max); this.pz = new Float32Array(max); this.spd = new Float32Array(max);
+      this.kind = new Uint8Array(max); this.nbc = new Uint8Array(max);
+      this.steam = { n: 0, x: new Float32Array(SNAP_STEAM), y: new Float32Array(SNAP_STEAM), z: new Float32Array(SNAP_STEAM), life: new Float32Array(SNAP_STEAM) };
+      this.deps = deps; this.t0 = performance.now(); this._lastSent = '';
+      try {
+        this.worker = deps.makeWorker(deps.src);
+        this.worker.onmessage = (e) => this._onMessage(e.data);
+        this.worker.onerror = (e) => { this.failed = `error del Worker: ${e?.message ?? e}`; };
+        this.worker.postMessage({ t: 'init', W, H, max, cap: this._cap, iters: this._iters, visc: this._visc });
+        this._paramsDirty = false;
+      } catch (err) { this.failed = `no se pudo crear el Worker: ${err?.message ?? err}`; }
+    }
+    _onMessage(m) { if (m.t === 'ready') this.ready = true; else if (m.t === 'snap') this.inbox.push(m); }
+    _applyParams() {}
+    setTile(x, y, f, t) { this.terr.setTile(x, y, f, t); this.tiles.push(x, y, f, t); }
+    spawn(x, y, z, vx, vy, vz, kind) {
+      if (this.pending > 600) return -1;                          // el Worker va retrasado: no se acumulan órdenes sin fin
+      this.spawns.push(x, y, z, vx, vy, vz, kind); this.pending++;
+      return 0;
+    }
+    addSource(x, y, r, k) { this.terr.addSource(x, y, r, k); this.q.push({ k: 'src', x, y, rate: r, kind: k }); }
+    addDrain(x, y) { this.terr.addDrain(x, y); this.q.push({ k: 'drain', x, y }); }
+    removeAt(x, y) { const r = this.terr.removeAt(x, y); this.q.push({ k: 'rm', x, y }); return r; }
+    setAvatars(list) {
+      const key = list.length ? JSON.stringify(list) : '';
+      if (key === this._lastSent) return;
+      this._lastSent = key;
+      this.q.push({ k: 'av', list: list.map((c) => ({ x: c.x, y: c.y, z: c.z, r: c.r, h: c.h })) });
+    }
+    clear() {
+      this.terr.clear(); this.q.length = 0; this.spawns.length = 0; this.pending = 0; this.q.push({ k: 'clear' }); this._lastSent = '';
+      this.n = 0; this.steam.n = 0;
+      if (this.A) this.give.push(this.A.buf);
+      if (this.B) this.give.push(this.B.buf);
+      this.A = this.B = null;
+    }
+    wake() { if (!this.q.length || this.q[this.q.length - 1].k !== 'wake') this.q.push({ k: 'wake' }); }
+    setPaused(v) { if (!!v !== this.paused) { this.paused = !!v; this.q.push({ k: 'pause', v: this.paused }); } }
+    /** Manda las órdenes acumuladas y devuelve los búferes ya usados. Una sola vez por fotograma. */
+    flush() {
+      if (this.failed || !this.worker) return;
+      const cmds = [];
+      if (this.tiles.length) { cmds.push({ k: 'tiles', a: Float32Array.from(this.tiles) }); this.tiles.length = 0; }
+      if (this._paramsDirty) { cmds.push({ k: 'params', cap: this._cap, iters: this._iters, visc: this._visc }); this._paramsDirty = false; }
+      for (const c of this.q) cmds.push(c);
+      this.q.length = 0;
+      if (this.spawns.length) { cmds.push({ k: 'spawn', a: Float32Array.from(this.spawns) }); this.spawns.length = 0; this.pending = 0; }
+      if (!cmds.length && !this.give.length) return;
+      const give = this.give.splice(0);
+      this.worker.postMessage({ t: 'cmd', cmds, give }, give);
+    }
+    update(now) {
+      if (this.failed) return false;
+      if (!this.ready && now - this.t0 > this.readyTimeout) { this.failed = 'el Worker no responde'; return false; }
+      this.flush();
+      let fresh = false;
+      if (this.inbox.length) {
+        const last = this.inbox[this.inbox.length - 1];
+        for (const m of this.inbox) if (m !== last) this.give.push(m.buf);     // las instantáneas atrasadas se devuelven sin usar
+        this.inbox.length = 0;
+        if (this.A) this.give.push(this.A.buf);
+        this.A = this.B;
+        this.B = { buf: last.buf, v: snapViews(last.buf, this.L), n: last.n };
+        this.tA = this.tB; this.tB = now; this.received++;
+        this.interval = this.A ? Math.min(100, Math.max(16, this.tB - this.tA)) : 33;
+        this.awake = last.awake; this.kindCount = last.kc; this.stepMs = last.stepMs; Object.assign(this.last, last.last);
+        const st = this.steam, v = this.B.v;
+        st.n = last.steamN;
+        for (let k = 0; k < st.n; k++) { st.x[k] = v.sx[k]; st.y[k] = v.sy[k]; st.z[k] = v.sz[k]; st.life[k] = v.sl[k]; }
+        fresh = true;
+      }
+      if (!this.B) return fresh;
+      const alpha = this.A ? Math.min(1, Math.max(0, (now - this.tB) / this.interval)) : 1;
+      this.n = interpSnap(this.A, this.B, alpha, this);
+      return fresh || (alpha < 1 && this.n > 0);
+    }
+    dispose() {
+      try { this.worker?.postMessage({ t: 'dispose' }); } catch { /* ya cerrado */ }
+      try { this.worker?.terminate?.(); } catch { /* ya cerrado */ }
+      try { this.deps?.dispose?.(); } catch { /* sin URL */ }
+      this.worker = null; this.failed = this.failed ?? 'cerrado';
+    }
+  }
+
   /** Un pointerdown con Mayús sobre el lienzo arma la herramienta aunque no haya llegado el keydown de Mayús. */
   const pointerArm = (e, onCanvas) => e.type === 'pointerdown' && e.button === 0 && !!onCanvas && e.shiftKey === true;
   /** Si Mayús se armó por puntero, se suelta en cuanto un evento llega sin shiftKey (y no hay gesto en curso). */
@@ -1225,19 +1503,20 @@ const Pure = (function () {
   }
 
   return {
-    shadeTable, TQN, makeKernel, splatK, STONE, ADAPT, adaptInit, adaptStep, kindField, kindNorms, composeKinds, pickKind, fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    SNAP_STEAM, snapLayout, snapViews, packSnapshot, interpSnap, applyCmd, workerMain, workerSource, SimBase, LocalSim, WorkerSim, shadeTable, TQN, makeKernel, splatK, STONE, ADAPT, adaptInit, adaptStep, kindField, kindNorms, composeKinds, pickKind, fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
     selectErasers, sceneSignature, groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
   };
-})();
+}
+const Pure = makePure();
 
 // ------------------------------------------------------------------ módulo
 const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.8',
+  version: '2.0.9',
   author: 'Habbui',
 
   setup(ctx) {
@@ -1287,6 +1566,7 @@ const FLUIDOS_DEF = {
       visc: Number(ctx.storage.get('visc', 0.5)),
       grid: !!ctx.storage.get('rejilla', false),
       solid: !!ctx.storage.get('solidos2', true),      // los muebles son cajas sólidas (por defecto)
+      thread: ctx.storage.get('hilo', true) !== false,      // simulación en un Worker (por defecto) o en el hilo principal
       dots: false,                                     // depuración: una partícula = un punto de 2×2 px
       mode: 'verter',
       paused: false,
@@ -1301,7 +1581,54 @@ const FLUIDOS_DEF = {
 
     let map = null;                 // { width, height, raw, at }
     let floor = null;               // { width, height, heights, at }
-    let wt = null;                  // Water (partículas)
+    let wt = null;                  // simulación: LocalSim (hilo principal) o WorkerSim (Worker); misma interfaz
+    let simNote = '';               // por qué se usa el hilo principal, si se usa
+    const WORKER_SRC = (() => { try { return P.workerSource(makePure.toString()); } catch { return ''; } })();
+    /** Crea la simulación: en un Worker (Blob URL) si se puede y está activado; si no, en el hilo principal. */
+    function makeSim(W, H) {
+      simNote = '';
+      if (cfg.thread && WORKER_SRC && typeof Worker === 'function' && typeof Blob === 'function' && typeof URL?.createObjectURL === 'function') {
+        let url = null;
+        const deps = {
+          src: WORKER_SRC,
+          makeWorker(src) { url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); return new Worker(url); },
+          dispose() { if (url) { URL.revokeObjectURL(url); url = null; } },     // la URL se libera al apagar el módulo o cambiar de sala
+        };
+        const s = new P.WorkerSim(W, H, 8000, deps);
+        if (!s.failed) return s;
+        simNote = `hilo principal (sin Worker: ${s.failed})`;
+        s.dispose();
+      } else simNote = cfg.thread ? 'hilo principal (sin Worker en este navegador)' : 'hilo principal (elegido)';
+      if (simNote.startsWith('hilo principal (sin')) ctx.log('simulación:', simNote);
+      return new P.LocalSim(W, H, 8000);
+    }
+    /** El Worker ha fallado o no responde: se sigue en el hilo principal con el mismo terreno, fuentes y desagües. */
+    function toLocal(reason) {
+      const old = wt;
+      simNote = `hilo principal (sin Worker: ${reason})`;
+      ctx.log('simulación:', simNote);
+      const nw = new P.LocalSim(old.W, old.H, old.max);
+      const srcs = old.sources.slice(), drs = old.drains.slice();
+      nw.cap = old.cap; nw.iters = old.iters; nw.visc = old.visc;
+      old.dispose();
+      wt = nw;
+      applyGround();
+      for (const s of srcs) nw.addSource(s.x, s.y, s.rate, s.kind);
+      for (const d of drs) nw.addDrain(d.x, d.y);
+      terrainDirty = true; gridDirty = true;
+    }
+    /** Cambia entre Worker e hilo principal (se pierden las partículas; se conserva el terreno, las fuentes y los desagües). */
+    function rebuildSim() {
+      if (!wt) return;
+      const old = wt, srcs = old.sources.slice(), drs = old.drains.slice(), cap = old.cap, iters = old.iters, visc = old.visc;
+      old.dispose();
+      wt = makeSim(map.width, map.height);
+      wt.cap = cap; wt.iters = iters; wt.visc = visc;
+      applyGround();
+      for (const s of srcs) wt.addSource(s.x, s.y, s.rate, s.kind);
+      for (const d of drs) wt.addDrain(d.x, d.y);
+      pourAcc = 0; pourTile = null; terrainDirty = true; gridDirty = true; rendered = false;
+    }
     let floorH = null;              // alturas del suelo (sin furnis) por baldosa
     let fitH = null;                // alturas para ajustar el plano del suelo (el suelo, o una estimación si no hay FloorHeightMap)
     let bandU0 = 0, bandN = 1, bandCnt = new Int32Array(2), bandCur = new Int32Array(2);
@@ -1344,7 +1671,8 @@ const FLUIDOS_DEF = {
 
     function newRoom(m) {
       map = m;
-      wt = new P.Water(m.width, m.height, 8000);
+      wt?.dispose();
+      wt = makeSim(m.width, m.height);
       resetAdaptive();
       buildFloorH();
       applyGround();
@@ -1703,7 +2031,7 @@ const FLUIDOS_DEF = {
       const Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
       const rpx = Math.max(4, Math.round(P.RENDER.SPLAT_R * Xs * 1.4142)), rq = rpx / q;
       const { T0, THIN } = P.RENDER;
-      const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, vx = wt.vx, vy = wt.vy, vz = wt.vz;
+      const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, spdIn = wt.spd;
       const nbMax = bandN;
       if (bandSig.length < nbMax + 1) bandSig = new Int32Array(nbMax + 1);
       bandSig.fill(0, 0, nbMax);
@@ -1717,7 +2045,7 @@ const FLUIDOS_DEF = {
         const onTop = tp > fh + 0.05 && z >= tp - 0.12;
         const sx = ox + (x - y) * Xs, sy = oy + (x + y) * Ys - z * Zs;
         sxA[i] = sx; syA[i] = sy;
-        spdA[i] = Math.hypot(vx[i], vy[i], vz[i]); airA[i] = z - tp;
+        spdA[i] = spdIn[i]; airA[i] = z - tp;
         const b = P.bandIndex(P.particleU(x, y, fh, onTop), bandU0, P.BAND_U, bandA[i], nbMax);
         bandA[i] = b; bandCnt[b + 1]++;
         // firma de la banda: posiciones a 0,5 px y tipo; si no cambia, la banda no se vuelve a pintar
@@ -1984,6 +2312,7 @@ const FLUIDOS_DEF = {
     }
 
     ctx.onCleanup(() => {
+      wt?.dispose();                                                  // termina el Worker y libera la URL del Blob
       // Solo se destruye lo nuestro: no se ha escrito nada en ningún sprite del cliente, así que no hay nada que restaurar.
       for (const c of eraserPool) c.destroy();
       eraserPool.length = 0;
@@ -2078,7 +2407,7 @@ const FLUIDOS_DEF = {
     /** Vuelve a los valores de partida: tope, iteraciones, resolución y la historia de costes. */
     function resetAdaptive() {
       const d = P.adaptInit();
-      if (wt) { wt.cap = Number(ctx.storage.get('tope', d.cap)) || d.cap; wt.iters = d.iters; }
+      if (wt) { wt.cap = Number(ctx.storage.get('tope', d.cap)) || d.cap; wt.iters = d.iters; wt.stepMs = 0; }
       quality = d.quality; lowRuns = 0; stepCost = 0; renderCost = 0; renderSkip = 0; steppedWin = renderedWin = false;
     }
     const adaptOn = ctx.storage.get('adaptativo', true) !== false;          // desactivable solo para medir (banco de pruebas)
@@ -2089,7 +2418,9 @@ const FLUIDOS_DEF = {
       if (!steppedWin || !wt.n) stepCost *= 0.5;
       if (!renderedWin || !wt.n) renderCost *= 0.5;
       steppedWin = renderedWin = false;
-      const r = P.adaptStep({ cap: wt.cap, iters: wt.iters, quality, low: lowRuns }, stepCost + renderCost, renderCost, stepCost);
+      // en un Worker la simulación no bloquea el hilo principal: solo cuenta si no llega a 30 Hz (un paso de más de ~24 ms)
+      const simCost = wt.mode === 'worker' ? (stepCost > 24 ? stepCost : 0) : stepCost;
+      const r = P.adaptStep({ cap: wt.cap, iters: wt.iters, quality, low: lowRuns }, simCost + renderCost, renderCost, simCost);
       wt.cap = r.cap; wt.iters = r.iters; quality = r.quality; lowRuns = r.low;
     }
 
@@ -2114,17 +2445,13 @@ const FLUIDOS_DEF = {
       if (dragging && cfg.mode === 'verter' && pourTile && !cfg.paused) pourAt(pourTile, dtReal);
       if (!cfg.paused) updateAvatars(now);
 
-      // Simulación con paso fijo, desacoplada del dibujo. Sin partículas (o en reposo y sin fuentes) no hace nada.
-      let stepped = false;
-      const active = !cfg.paused && wt.n + wt.sources.length > 0 && (wt.awake || wt.sources.length > 0);
-      if (active) {
-        acc += dtReal;
-        let k = 0;
-        const t0 = performance.now();
-        while (acc >= DT && k < 2) { wt.step(DT); acc -= DT; k++; stepped = true; }
-        if (stepped) { stepCost = stepCost * 0.9 + ((performance.now() - t0) / k) * 0.1; steppedWin = true; for (const kk in SPavg) SPavg[kk] = SPavg[kk] * 0.9 + wt.last[kk] * 0.1; }
-        if (acc > DT * 2) acc = 0;
-      } else acc = 0;
+      // Simulación: en un Worker (a 30 Hz, con su propio reloj) o en el hilo principal. Aquí solo se recoge la última instantánea,
+      // interpolada en el tiempo, o se da el paso fijo si es el camino de reserva.
+      if (wt.failed && wt.mode === 'worker') toLocal(wt.failed);
+      wt.setPaused(cfg.paused);
+      const stepped = wt.update(now, dtReal);
+      if (wt.stepMs) stepCost = wt.stepMs;
+      if (stepped) { steppedWin = true; for (const kk in SPavg) SPavg[kk] = SPavg[kk] * 0.9 + wt.last[kk] * 0.1; }
       if (now - lastAdapt > 1500) adapt(now);
 
       const has = wt.n > 0;
@@ -2148,7 +2475,6 @@ const FLUIDOS_DEF = {
       const hk = shift && hoverTile ? `${hoverTile.x},${hoverTile.y},${cfg.mode},${cfg.type}` : '';
       if (hoverDirty || hk !== hoverKey || geoChanged) { hoverKey = hk; hoverDirty = false; drawHover(); }
       if (cfg.dots) { drawDots(); dotsShown = true; } else if (dotsShown) { fxG.clear(); dotsShown = false; }
-      if (wt.steam.n && !cfg.paused) wt.stepSteam(dtReal);
       drawSteam();
       status(now);
     }
@@ -2297,6 +2623,7 @@ const FLUIDOS_DEF = {
     const solidIn = h('input', { type: 'checkbox', id: 'fl-solid', checked: cfg.solid,
       onchange: () => { cfg.solid = solidIn.checked; ctx.storage.set('solidos2', cfg.solid); if (wt) { applyGround(); wt.wake(); } } });
     const dotsIn = h('input', { type: 'checkbox', id: 'fl-dots', onchange: () => { cfg.dots = dotsIn.checked; } });
+    const threadIn = h('input', { type: 'checkbox', id: 'fl-thread', checked: cfg.thread, onchange: () => { cfg.thread = threadIn.checked; ctx.storage.set('hilo', cfg.thread); rebuildSim(); } });
     const pauseBtn = h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': 'false', onclick: () => { cfg.paused = !cfg.paused; pauseBtn.setAttribute('aria-pressed', String(cfg.paused)); } }, 'Pausa');
     const nb = (label, dx, dy, tip) => h('button', { class: 'fl-tab', type: 'button', title: tip, 'aria-label': tip, onclick: () => setNudge(dx, dy) }, label);
 
@@ -2307,6 +2634,7 @@ const FLUIDOS_DEF = {
       h('div', { style: 'margin-top:8px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Caudal'), flowVal), flowIn),
       h('div', { style: 'margin-top:4px' }, h('div', { class: 'fl-lab' }, h('span', null, 'Viscosidad'), viscVal), viscIn),
       h('div', { class: 'pi-row', style: 'margin-top:8px' }, h('label', { for: 'fl-grid', class: 'pi-muted' }, 'Ver rejilla'), gridIn, pauseBtn),
+      h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-thread', class: 'pi-muted' }, 'Simulación en hilo aparte'), threadIn),
       h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-dots', class: 'pi-muted' }, 'Ver partículas (depuración)'), dotsIn),
       h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua los rodea y los salta)'), solidIn),
       h('div', { class: 'fl-tabs', style: 'margin-top:8px' }, h('button', { class: 'fl-tab', type: 'button', onclick: () => recalibrate() }, 'Calibrar'),
@@ -2345,6 +2673,7 @@ const FLUIDOS_DEF = {
         if (Number.isFinite(diag.dOx)) dt += `\ncontraste con avatares (${diag.n}, solo informativo): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
         dt += `\najuste manual ${nudge.x},${nudge.y} px`;
         if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · borradores ${erasersUsed}${rtMode ? '' : ' (SIN oclusión: no hay render a textura)'}`;
+        dt += `\nsimulación: ${wt.mode === 'worker' ? 'hilo aparte' : simNote || 'hilo principal'}`;
         { const f = (o) => Object.entries(o).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · '); dt += `\nsim ms: ${f(SPavg)}\ndibujo ms: ${f(RPavg)}`; }
         dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap): ajuste con estimación'}`;
         if (notice) dt += `\n${notice}`;
@@ -2358,4 +2687,4 @@ const FLUIDOS_DEF = {
 };
 
 if (typeof Habbui !== 'undefined' && Habbui.modules) Habbui.modules.register(FLUIDOS_DEF);
-if (typeof module !== 'undefined' && module.exports) module.exports.Pure = Pure;
+if (typeof module !== 'undefined' && module.exports) { module.exports.Pure = Pure; module.exports.makePure = makePure; }
