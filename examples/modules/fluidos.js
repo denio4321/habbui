@@ -340,13 +340,15 @@ const Pure = (function () {
   // ------------------------------------------------------------------ partículas: fluido por posiciones (PBF)
   // Unidades: baldosas (x, y en el suelo, z hacia arriba, mismo valor que las alturas de Habbo). Cada partícula lleva su propio
   // tipo (Uint8) y NUNCA cambia: ni por fluir, ni por verter otra cosa encima, ni por un avatar.
-  const KINDS = 3;                    // 0 agua, 1 lava, 2 limo
+  const KINDS = 4;                    // 0 agua, 1 lava, 2 limo, 3 piedra (solo nace de la lava al tocar el agua)
+  const STONE = 3;
   const PH = 0.30;                    // radio de interacción h
   const PS = 0.16;                    // separación de reposo aproximada (fija la densidad de reposo)
   const RP = 0.04;                    // radio de colisión con el terreno
   const GRAV = 9.8;
   const MAXN = 48;                    // vecinas guardadas por partícula
   const NS = 4;                       // muelles por partícula (limo)
+  const SLEEP_V = 0.09, SLEEP_N = 20;     // una partícula duerme tras SLEEP_N pasos por debajo de SLEEP_V (baldosas/s)
   const VMAX = 4;                     // velocidad máxima (baldosas/s)
   const SLIDE_V = 1.0;                // velocidad (baldosas/s) a la que resbala el líquido suelto de la tapa de un mueble
   const AV_PUSH = 0.06;               // empuje máximo de un avatar por iteración
@@ -355,6 +357,7 @@ const Pure = (function () {
     { xsph: 0.05, tens: 3e-4, fric: 0.7, drag: 0.02 },
     { xsph: 0.30, tens: 0, fric: 4, drag: 0.25 },
     { xsph: 0.40, tens: 0, fric: 3, drag: 0.12, spring: true },
+    { xsph: 0, tens: 0, fric: 60, drag: 1 },                          // piedra: no se mueve
   ];
   const H2 = PH * PH;
   const POLY = 315 / (64 * Math.PI * Math.pow(PH, 9));
@@ -385,11 +388,15 @@ const Pure = (function () {
       this.tvx = F(); this.tvy = F(); this.tvz = F();
       this.wr = F(); this.wvx = F(); this.wvy = F(); this.wvz = F();     // aportación de las paredes a la densidad
       this.kind = new Uint8Array(max); this.alive = new Uint8Array(max); this.contact = new Uint8Array(max); this.pushed = new Uint8Array(max);
+      this.calm = new Uint8Array(max); this.asleep = new Uint8Array(max);          // pasos seguidos en reposo / dormida (no se resuelve)
       this.nbc = new Uint8Array(max);                          // nº de vecinas (para el spray)
       this.nbl = new Int32Array(max * MAXN);
       this.spj = new Int32Array(max * NS).fill(-1); this.spl = new Float32Array(max * NS);
       this.remap = new Int32Array(max);
-      this.n = 0; this.removed = false; this.slimeCount = 0;
+      this.n = 0; this.removed = false; this.slimeCount = 0; this.kindCount = [0, 0, 0, 0]; this._rp = 0;
+      this._tHash = 0;
+      this.last = { hash: 0, nbr: 0, solve: 0, col: 0, visc: 0 };      // ms de cada etapa en el último paso
+      this.steam = { n: 0, x: new Float32Array(256), y: new Float32Array(256), z: new Float32Array(256), vz: new Float32Array(256), life: new Float32Array(256) };
       this.sources = []; this.drains = [];                     // { x, y, rate, kind, acc } / { x, y }
       this.av = [];                                            // cápsulas: { x, y, z, r, h }
       this.visc = 1;                                           // multiplicador de viscosidad
@@ -407,20 +414,48 @@ const Pure = (function () {
       const k = y * this.W + x;
       if (!(floor >= 0)) { this.floor[k] = NaN; this.top[k] = Infinity; }
       else { this.floor[k] = floor; this.top[k] = Math.max(floor, top >= 0 ? top : floor); }
-      this.gridDirty = true; this.wake();
+      this.gridDirty = true; this.calm.fill(0); this.asleep.fill(0); this.wake();
     }
     topAt(x, y) { return x < 0 || y < 0 || x >= this.W || y >= this.H ? Infinity : this.top[y * this.W + x]; }
     wake() { this.quiet = 0; this.awake = true; }
 
     // ---- partículas
+    /**
+     * Crea una partícula. Con la sala llena (tope `cap`) un fluido del MISMO tipo que domina no entra, pero:
+     *  - hay un 15 % de margen sobre el tope para cualquier tipo, y
+     *  - pasado ese margen, un tipo que no es el más abundante entra RECICLANDO la partícula más antigua del tipo dominante
+     * (así una sala llena de agua siempre puede recibir lava). Devuelve el índice o -1.
+     */
     spawn(x, y, z, vx, vy, vz, kind) {
-      if (this.n >= this.max || this.n >= this.cap) return -1;
-      const i = this.n++;
+      let i;
+      if (this.n < this.max && this.n < Math.floor(this.cap * 1.15)) i = this.n++;
+      else {
+        i = this._recycle(kind);
+        if (i < 0) return -1;
+      }
       this.px[i] = x; this.py[i] = y; this.pz[i] = z; this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz;
-      this.kind[i] = kind; this.alive[i] = 1; if (kind === 2) this.slimeCount++;
+      this.calm[i] = 0; this.asleep[i] = 0;
+      this.kind[i] = kind; this.alive[i] = 1; this.kindCount[kind]++; if (kind === 2) this.slimeCount++;
       const b = i * NS; for (let s = 0; s < NS; s++) { this.spj[b + s] = -1; }
       this.wake();
       return i;
+    }
+    /** Hueco para un tipo que no es el dominante: la partícula viva más antigua del tipo más abundante. -1 si no procede. */
+    _recycle(kind) {
+      let dom = 0;
+      for (let k = 1; k < 3; k++) if (this.kindCount[k] > this.kindCount[dom]) dom = k;
+      if (dom === kind || this.kindCount[dom] === 0 || this.kindCount[kind] >= this.kindCount[dom]) return -1;
+      const n = this.n;
+      for (let t = 0; t < n; t++) {
+        const j = (this._rp + t) % n;
+        if (this.alive[j] && this.kind[j] === dom) {
+          this._rp = (j + 1) % n;
+          this.kindCount[dom]--; if (dom === 2) this.slimeCount--;
+          for (let s = 0; s < NS; s++) this.spj[j * NS + s] = -1;        // los muelles hacia ella se sueltan solos (la distancia o el tipo no cuadran)
+          return j;
+        }
+      }
+      return -1;
     }
     kill(i) { this.alive[i] = 0; this.removed = true; }
     /** Quita las partículas dentro de un cilindro (desagüe). Devuelve cuántas. */
@@ -436,10 +471,20 @@ const Pure = (function () {
     }
     /** Vacía TODO: partículas, fuentes, desagües y cápsulas de avatares. */
     clear() {
-      this.n = 0; this.removed = false; this.slimeCount = 0; this.sources = []; this.drains = []; this.av = [];
+      this.n = 0; this.removed = false; this.slimeCount = 0; this.kindCount = [0, 0, 0, 0]; this._rp = 0; this.steam.n = 0; this.sources = []; this.drains = []; this.av = [];
       this.awake = false; this.quiet = 0; this.maxV = this.avgV = 0;
     }
     setAvatars(list) { this.av = list; }
+    /** Despierta las dormidas que toca una cápsula de avatar. */
+    _wakeByAvatars(i) {
+      for (const c of this.av) {
+        const z = this.pz[i];
+        if (z < c.z - 0.1 || z > c.z + c.h + 0.1) continue;
+        const dx = this.px[i] - c.x, dy = this.py[i] - c.y, R = c.r + 0.12;
+        if (dx * dx + dy * dy < R * R) { this.calm[i] = 0; this.asleep[i] = 0; return true; }
+      }
+      return false;
+    }
     addSource(x, y, rate, kind) { this.sources = this.sources.filter((s) => s.x !== x || s.y !== y); this.sources.push({ x, y, rate, kind, acc: 0 }); this.wake(); }
     addDrain(x, y) { if (!this.drains.some((d) => d.x === x && d.y === y)) this.drains.push({ x, y }); this.wake(); }
     removeAt(x, y) {
@@ -455,6 +500,7 @@ const Pure = (function () {
     // ---- colisiones
     /** Saca la partícula i (posición q) del terreno y de los avatares. */
     _col(i) {
+      if (this.kind[i] === STONE) return;
       let x = this.qx[i], y = this.qy[i], z = this.qz[i];
       const rp = RP;
       this.contact[i] = 0;
@@ -547,13 +593,17 @@ const Pure = (function () {
       if (this.gridDirty) this._prepGrid();
       const n = this.n, nc = this.gx * this.gy * this.gz, st = this.cellStart, cur = this.cur, cellOf = this.cellOf, order = this.order;
       const { qx, qy, qz, nbl, nbc } = this;
+      const th0 = performance.now();
       st.fill(0, 0, nc + 1);
       for (let i = 0; i < n; i++) { const c = this.cellIndex(qx[i], qy[i], qz[i]); cellOf[i] = c; st[c + 1]++; }
       for (let c = 0; c < nc; c++) st[c + 1] += st[c];
       for (let c = 0; c < nc; c++) cur[c] = st[c];
       for (let i = 0; i < n; i++) order[cur[cellOf[i]]++] = i;
+      this._tHash = performance.now() - th0;
       const gx = this.gx, gy = this.gy, gz = this.gz;
+      const asleep = this.asleep;
       for (let i = 0; i < n; i++) {
+        if (asleep[i]) continue;                         // dormida: su lista sigue valiendo (no se ha movido ni ha entrado nadie)
         const c = cellOf[i], cx = c % gx, cy = ((c / gx) | 0) % gy, cz = (c / (gx * gy)) | 0;
         const x = qx[i], y = qy[i], z = qz[i], xl = Math.max(0, cx - 1), xr = Math.min(gx - 1, cx + 1);
         let cnt = 0;
@@ -584,9 +634,13 @@ const Pure = (function () {
       const n = this.n;
       if (!n) { this.awake = false; return; }
       const { px, py, pz, qx, qy, qz, vx, vy, vz, kind, nbl, nbc, lam, dx, dy, dz } = this;
-      const iters = this.iters;
+      const iters = this.iters, asleepA = this.asleep;
       this.pushed.fill(0, 0, n);
+      const L = this.last, T0 = performance.now();
+      let tc = 0;
       for (let i = 0; i < n; i++) {
+        if (kind[i] === STONE) { vx[i] = vy[i] = vz[i] = 0; qx[i] = px[i]; qy[i] = py[i]; qz[i] = pz[i]; this.contact[i] = 1; continue; }
+        if (this.asleep[i] && !(this.av.length && this._wakeByAvatars(i))) { vx[i] = vy[i] = vz[i] = 0; qx[i] = px[i]; qy[i] = py[i]; qz[i] = pz[i]; continue; }
         const P = KIND_PARAMS[kind[i]], dr = 1 - P.drag * dt;
         vx[i] *= dr; vy[i] *= dr; vz[i] = vz[i] * dr - GRAV * dt;
         qx[i] = px[i] + vx[i] * dt; qy[i] = py[i] + vy[i] * dt; qz[i] = pz[i] + vz[i] * dt;
@@ -594,10 +648,13 @@ const Pure = (function () {
       }
       if (this.removed) this._compact();
       const m = this.n;
+      const T1 = performance.now();
       this._neighbors();
+      const T2 = performance.now();
       const rho0 = REST.rho0, inv0 = 1 / rho0, inv02 = inv0 * inv0;
       for (let it = 0; it < iters; it++) {
         for (let i = 0; i < m; i++) {
+          if (asleepA[i]) continue;
           this._wall(i);
           let rho = POLY * H2 * H2 * H2 + this.wr[i], sx = this.wvx[i], sy = this.wvy[i], sz = this.wvz[i], s2 = sx * sx + sy * sy + sz * sz;
           const xi = qx[i], yi = qy[i], zi = qz[i], base = i * MAXN, c = nbc[i];
@@ -613,6 +670,7 @@ const Pure = (function () {
           lam[i] = C > 0 ? -C / ((s2 + sx * sx + sy * sy + sz * sz) * inv02 + EPS_RELAX) : 0;
         }
         for (let i = 0; i < m; i++) {
+          if (asleepA[i]) continue;
           const li = lam[i], ki = li * inv0;
           let ax = -ki * this.wvx[i], ay = -ki * this.wvy[i], az = -ki * this.wvz[i];
           const xi = qx[i], yi = qy[i], zi = qz[i], base = i * MAXN, c = nbc[i], tens = KIND_PARAMS[kind[i]].tens;
@@ -627,13 +685,18 @@ const Pure = (function () {
           }
           dx[i] = ax; dy[i] = ay; dz[i] = az;
         }
-        for (let i = 0; i < m; i++) { qx[i] += dx[i]; qy[i] += dy[i]; qz[i] += dz[i]; }
+        for (let i = 0; i < m; i++) { if (kind[i] !== STONE && !asleepA[i]) { qx[i] += dx[i]; qy[i] += dy[i]; qz[i] += dz[i]; } }
         if (this.hasSprings) this._springs(dt, it === 0);
-        for (let i = 0; i < m; i++) this._col(i);
+        const tcc = performance.now();
+        for (let i = 0; i < m; i++) if (!asleepA[i]) this._col(i);
+        tc += performance.now() - tcc;
         if (this.removed) break;
       }
+      const T3 = performance.now();
+      L.col = T1 - T0 + tc; L.hash = this._tHash; L.nbr = T2 - T1 - this._tHash; L.solve = T3 - T2 - tc;
       if (this.removed) { this._compact(); return this._finish(dt, true); }
       this._finish(dt, false);
+      L.visc = performance.now() - T3;
     }
 
     _finish(dt, skipVisc) {
@@ -644,7 +707,10 @@ const Pure = (function () {
         tvx[i] = ux; tvy[i] = uy; tvz[i] = uz;
       }
       const inv0 = 1 / REST.rho0;
+      const calm = this.calm, asleepA = this.asleep;
       for (let i = 0; i < m; i++) {
+        if (kind[i] === STONE) { vx[i] = vy[i] = vz[i] = 0; qx[i] = px[i]; qy[i] = py[i]; qz[i] = pz[i]; continue; }
+        if (asleepA[i]) { vx[i] = vy[i] = vz[i] = 0; if (calm[i] < 255) calm[i]++; continue; }
         const P = KIND_PARAMS[kind[i]], c = skipVisc ? 0 : nbc[i], base = i * MAXN, xi = qx[i], yi = qy[i], zi = qz[i];
         let ux = tvx[i], uy = tvy[i], uz = tvz[i], ax = 0, ay = 0, az = 0;
         for (let k = 0; k < c; k++) {
@@ -662,8 +728,13 @@ const Pure = (function () {
         vx[i] = ux; vy[i] = uy; vz[i] = uz;
         px[i] = qx[i]; py[i] = qy[i]; pz[i] = qz[i];
         if (sp > maxV) maxV = sp; sum += sp;
+        // sueño: una partícula quieta durante SLEEP_N pasos se duerme; una que se mueve despierta a sus vecinas
+        if (sp < SLEEP_V) { if (calm[i] < 255) calm[i]++; }
+        else { calm[i] = 0; for (let k = 0; k < c; k++) { const j = nbl[base + k]; calm[j] = 0; asleepA[j] = 0; } }
       }
+      if (!skipVisc) for (let i = 0; i < m; i++) { if (calm[i] >= SLEEP_N && kind[i] !== STONE) asleepA[i] = 1; }
       this.maxV = maxV; this.avgV = m ? sum / m : 0;
+      if (!skipVisc) this._react();
       if (maxV < 0.35 && this.avgV < 0.08 && !this.sources.length) { if (++this.quiet >= 45) this.awake = false; } else { this.quiet = 0; this.awake = true; }
     }
 
@@ -681,6 +752,42 @@ const Pure = (function () {
       if (best < 0) return false;
       this._sx = DX4[best] * SLIDE_V; this._sy = DY4[best] * SLIDE_V;
       return true;
+    }
+
+    /**
+     * ÚNICA reacción: una partícula de lava con 2 o más de agua a su alcance se enfría y pasa a PIEDRA (queda quieta);
+     * algunas de las de agua que la tocan se evaporan (se quitan y dejan un poco de vapor que sube). Nada más cambia de tipo.
+     */
+    _react() {
+      if (!this.kindCount[1] || !this.kindCount[0]) return;
+      const { kind, nbl, nbc, alive, vx, vy, vz, px, py, pz } = this, n = this.n;
+      for (let i = 0; i < n; i++) {
+        if (kind[i] !== 1 || !alive[i]) continue;
+        let w = 0;
+        const base = i * MAXN;
+        for (let k = 0, c = nbc[i]; k < c; k++) { const j = nbl[base + k]; if (kind[j] === 0 && alive[j]) w++; }
+        if (w < 2) continue;
+        kind[i] = STONE; vx[i] = vy[i] = vz[i] = 0;
+        this.kindCount[1]--; this.kindCount[STONE]++;
+        for (let k = 0, c = nbc[i]; k < c; k++) {
+          const j = nbl[base + k];
+          if (kind[j] === 0 && alive[j] && Math.random() < 0.1) { this._steamAt(px[j], py[j], pz[j]); this.kill(j); }
+        }
+      }
+    }
+    _steamAt(x, y, z) {
+      const st = this.steam;
+      if (st.n >= 256) return;
+      const k = st.n++;
+      st.x[k] = x; st.y[k] = y; st.z[k] = z; st.vz[k] = 0.7 + Math.random() * 0.5; st.life[k] = 0.9 + Math.random() * 0.6;
+    }
+    /** El vapor sube y se apaga solo (no interactúa con nada). */
+    stepSteam(dt) {
+      const st = this.steam;
+      for (let k = 0; k < st.n; k++) {
+        st.z[k] += st.vz[k] * dt; st.x[k] += (Math.random() - 0.5) * 0.4 * dt; st.y[k] += (Math.random() - 0.5) * 0.4 * dt; st.life[k] -= dt;
+        if (st.life[k] <= 0) { const l = --st.n; st.x[k] = st.x[l]; st.y[k] = st.y[l]; st.z[k] = st.z[l]; st.vz[k] = st.vz[l]; st.life[k] = st.life[l]; k--; }
+      }
     }
 
     _spawnAndDrain(dt) {
@@ -717,8 +824,9 @@ const Pure = (function () {
       }
       for (let i = 0; i < w; i++) for (let s = 0; s < NS; s++) { const j = this.spj[i * NS + s]; if (j >= 0) this.spj[i * NS + s] = remap[j]; }
       this.n = w; this.removed = false;
-      let sc = 0; for (let i = 0; i < w; i++) if (this.kind[i] === 2) sc++;
-      this.slimeCount = sc;
+      this.calm.fill(0, 0, w); this.asleep.fill(0, 0, w);               // los índices han cambiado: se rehacen todas las listas
+      const kc = [0, 0, 0, 0]; for (let i = 0; i < w; i++) kc[this.kind[i]]++;
+      this.kindCount = kc; this.slimeCount = kc[2]; this._rp = 0;
     }
 
     // ---- limo: muelles viscoelásticos (Clavet et al. 2005, versión mínima con plasticidad)
@@ -742,7 +850,7 @@ const Pure = (function () {
           const j = spj[b + s]; if (j < 0) continue;
           const ex = qx[i] - qx[j], ey = qy[i] - qy[j], ez = qz[i] - qz[j], r = Math.sqrt(ex * ex + ey * ey + ez * ez) + 1e-9;
           let L = spl[b + s];
-          if (r > PH || !this.alive[j]) { spj[b + s] = -1; continue; }
+          if (r > PH || !this.alive[j] || kind[j] !== 2) { spj[b + s] = -1; continue; }
           const tol = 0.1 * L;
           if (r > L + tol) L += dt * 0.3 * (r - L - tol); else if (r < L - tol) L -= dt * 0.3 * (L - tol - r);
           spl[b + s] = L;
@@ -870,14 +978,32 @@ const Pure = (function () {
    * Entran los objetos que se solapan con agua real, no son de pared y no tienen el agua claramente delante. Cada pieza conserva el
    * orden de escena y todas comparten la clave del objeto. Devuelve [{ id, key, items }]; no modifica nada.
    */
-  function eraserObjects(items, bandInfos, geo, maxPieces = 240) {
+  function eraserObjects(items, bandInfos, geo, maxPieces = 240) { return selectErasers(groupByObject(items), bandInfos, geo, maxPieces); }
+  /** Segunda mitad de eraserObjects: con los grupos ya hechos (cacheables mientras la escena no cambie) solo se filtra. */
+  function selectErasers(groups, bandInfos, geo, maxPieces = 240) {
     const out = [];
     let n = 0;
-    for (const g of groupByObject(items)) {
+    for (const g of groups) {
       if (n + g.items.length > maxPieces) continue;
       if (wantsObject(g, bandInfos, geo)) { out.push({ id: g.id, key: g.key, items: g.items }); n += g.items.length; }
     }
     return out;
+  }
+  /**
+   * Firma barata de la escena de sala: cuántas piezas hay y, por pieza, su objeto, su textura y su posición en pantalla
+   * (a 1/4 de píxel). Si no cambia, los grupos de borradores del fotograma anterior siguen valiendo.
+   * pieces: [{ id, tex, tx, ty, a, d }]; texId(tex) da un número estable por textura.
+   */
+  function sceneSignature(pieces, texId, idHash) {
+    let h = pieces.length | 0;
+    for (const p of pieces) {
+      h = Math.imul(h ^ idHash(p.id), 16777619);
+      h = Math.imul(h ^ texId(p.tex), 16777619);
+      h = Math.imul(h ^ ((p.tx * 4) | 0), 16777619);
+      h = Math.imul(h ^ ((p.ty * 4) | 0), 16777619);
+      h = Math.imul(h ^ ((p.a * 64) | 0) ^ (((p.d * 64) | 0) << 11), 16777619);
+    }
+    return h | 0;
   }
   /** Orden de dibujo de una lista [{ z, … }]: por z ascendente y estable. */
   const drawOrder = (list) => list.map((v, i) => [v, i]).sort((a, b) => a[0].z - b[0].z || a[1] - b[1]).map((p) => p[0]);
@@ -928,6 +1054,90 @@ const Pure = (function () {
     for (const [, k, o] of pairs) { if (usedK.has(k) || usedO.has(o)) continue; usedK.add(k); usedO.add(o); out.set(k, o); }
     return out;
   }
+  /**
+   * Campo de tipos GLOBAL (no por banda): para cada tipo, una densidad suave de todas sus partículas en el mismo búfer
+   * (xs, ys en píxeles del búfer). Rellena bufs[0..3] (Float32Array ≥ bw·bh) y devuelve qué tipos hay.
+   */
+  function kindField(xs, ys, kinds, n, bw, bh, r, bufs, doBlur, tmp, kern) {
+    const NK = bufs.length, present = new Array(NK).fill(false), len = bw * bh;
+    for (let k = 0; k < NK; k++) bufs[k].fill(0, 0, len);
+    for (let i = 0; i < n; i++) { const k = kinds[i]; if (kern) splatK(bufs[k], bw, bh, xs[i], ys[i], kern, 1); else splat(bufs[k], bw, bh, xs[i], ys[i], r, 1); present[k] = true; }
+    if (doBlur && !kern) for (let k = 0; k < NK; k++) if (present[k]) blur121(bufs[k], bw, bh, tmp);
+    return present;
+  }
+  /** Densidad típica de cada tipo: la media de su propio campo justo donde están SUS partículas. */
+  function kindNorms(bufs, xs, ys, kinds, n, bw, bh) {
+    const NK = bufs.length, sum = new Float64Array(NK), cnt = new Int32Array(NK);
+    for (let i = 0; i < n; i++) {
+      const x = Math.min(bw - 1, Math.max(0, xs[i] | 0)), y = Math.min(bh - 1, Math.max(0, ys[i] | 0)), k = kinds[i];
+      sum[k] += bufs[k][y * bw + x]; cnt[k]++;
+    }
+    return Array.from({ length: NK }, (_, k) => (cnt[k] ? Math.max(1e-3, sum[k] / cnt[k]) : 1));
+  }
+  /**
+   * Tipo de cada píxel por CONCENTRACIÓN RELATIVA: la densidad de cada tipo entre su densidad típica (norms), de modo que un
+   * tipo escaso pero concentrado gana donde de verdad está y no lo borra el dominante. Con histéresis: se conserva el ganador
+   * del fotograma anterior (prev) mientras llegue al 85 % del mejor. out[i] = tipo (255 = sin líquido); trace[i] = otro tipo que
+   * pierde pero tiene concentración > 0,35 (se mezcla al 50 % por encima), o 255.
+   */
+  function composeKinds(bufs, len, norms, prev, out, trace, minSum = 0.15) {
+    const NK = bufs.length, c = new Float64Array(NK);
+    for (let i = 0; i < len; i++) {
+      let sum = 0, best = 0;
+      for (let k = 0; k < NK; k++) { const v = bufs[k][i]; sum += v; c[k] = v / norms[k]; if (c[k] > c[best]) best = k; }
+      if (sum < minSum) { out[i] = 255; trace[i] = 255; continue; }
+      let w = best;
+      if (prev) { const p = prev[i]; if (p !== 255 && p < NK && c[p] >= 0.85 * c[best]) w = p; }
+      out[i] = w;
+      let tk = 255, tb = 0.35;
+      for (let k = 0; k < NK; k++) if (k !== w && c[k] > tb) { tb = c[k]; tk = k; }
+      trace[i] = tk;
+    }
+  }
+  /** Tipo con más densidad absoluta (empate: el de menor número). */
+  const pickKind = (a, b, c) => (b > a ? (c > b ? 2 : 1) : (c > a ? 2 : 0));
+
+  /**
+   * Calidad adaptativa (pura, para poder probarla). st = { cap, iters, quality, low }; total = coste de simulación + dibujo (ms).
+   * Por encima del presupuesto actúa sobre lo que domina (dibujo: resolución; simulación: iteraciones) y luego sobre el tope de
+   * partículas (2×2 también con mucho coste). Por debajo de 8 ms
+   * RECUPERA de forma constante: iteraciones, píxeles 1× y +10 % de tope por ventana hasta el máximo.
+   */
+  const ADAPT = { DEFAULT_CAP: 4000, MAX_CAP: 8000, MIN_CAP: 1500, OK_MS: 8 };
+  const adaptInit = () => ({ cap: ADAPT.DEFAULT_CAP, iters: 3, quality: 1, low: 0 });
+  function adaptStep(st, total, render, step) {
+    let { cap, iters, quality, low } = st;
+    if (total > 14) { quality = 2; if (iters > 2) iters--; cap = Math.max(ADAPT.MIN_CAP, Math.floor(cap * 0.9)); low = 0; }
+    else if (total > 10) {
+      // según el desglose: si manda el dibujo, primero menos resolución; si manda la simulación, primero iteraciones; luego, tope
+      if (render > step && quality === 1) quality = 2;
+      else if (step >= render && iters > 2) iters--;
+      else cap = Math.max(ADAPT.MIN_CAP, Math.floor(cap * 0.92));
+      low = 0;
+    }
+    else if (total < ADAPT.OK_MS) {
+      low++;
+      if (quality > 1 && (render * 2.3 + step < 12 || low >= 4)) { quality = 1; low = 0; }
+      if (iters < 3) iters++;
+      if (cap < ADAPT.MAX_CAP) cap = Math.min(ADAPT.MAX_CAP, Math.max(cap + 100, Math.ceil(cap * 1.1)));
+    } else low = 0;
+    return { cap, iters, quality, low };
+  }
+
+  /**
+   * Tabla de color por grosor para una paleta de 7 tonos: índice ((superficie ? 3 : 0) + ondulación) * TQN + grosor·16, con la
+   * ondulación en 3 niveles (agua profunda). Sustituye la cuenta en coma flotante de cada píxel por una lectura.
+   */
+  const TQN = 1024, RIPPLE = [-0.09, 0.01, 0.11];
+  function shadeTable(pal, THIN) {
+    const lut = new Uint32Array(6 * TQN);
+    for (let sfc = 0; sfc < 2; sfc++) for (let r = 0; r < 3; r++) for (let tq = 0; tq < TQN; tq++) {
+      const t = tq / 16, idx = 5 - (t - THIN) * 0.42 + (sfc ? 0.8 : 0) + RIPPLE[r];
+      lut[(sfc * 3 + r) * TQN + tq] = t < THIN ? pal[6] : pal[idx < 0 ? 0 : idx > 5 ? 5 : idx | 0];
+    }
+    return lut;
+  }
+
   /** Un pointerdown con Mayús sobre el lienzo arma la herramienta aunque no haya llegado el keydown de Mayús. */
   const pointerArm = (e, onCanvas) => e.type === 'pointerdown' && e.button === 0 && !!onCanvas && e.shiftKey === true;
   /** Si Mayús se armó por puntero, se suelta en cuanto un evento llega sin shiftKey (y no hay gesto en curso). */
@@ -962,6 +1172,45 @@ const Pure = (function () {
       }
     }
   }
+  /**
+   * Núcleo de splat precalculado: 16 tablas (desplazamientos subpíxel de 1/4) del disco suave de radio r. Con `blur`, el
+   * desenfoque [1 2 1]² va ya dentro del núcleo (splat y desenfoque son lineales: es lo mismo que desenfocar después) y se
+   * ahorra recorrer el búfer. Sin sqrt ni redondeos por píxel al pintar.
+   */
+  function makeKernel(r, blur) {
+    const R = Math.ceil(r) + (blur ? 1 : 0) + 1, size = 2 * R + 2, tables = [];
+    for (let oy = 0; oy < 4; oy++) for (let ox = 0; ox < 4; ox++) {
+      const buf = new Float32Array(size * size);
+      splat(buf, size, size, R + ox / 4, R + oy / 4, r, 1);
+      if (blur) blur121(buf, size, size, new Float32Array(size));
+      tables.push(buf);
+    }
+    // límites no nulos por fila de cada tabla: el núcleo es un disco y las esquinas del cuadrado no se recorren
+    const lo = [], hi = [];
+    for (const t of tables) {
+      const l = new Int16Array(size), h = new Int16Array(size);
+      for (let y = 0; y < size; y++) {
+        let a = size, b = -1;
+        for (let x = 0; x < size; x++) if (t[y * size + x] > 1e-6) { if (x < a) a = x; b = x; }
+        l[y] = a; h[y] = b + 1;
+      }
+      lo.push(l); hi.push(h);
+    }
+    return { R, size, tables, lo, hi };
+  }
+  function splatK(buf, bw, bh, cx, cy, k, w, rmin, rmax) {
+    let ix = Math.floor(cx), iy = Math.floor(cy), fx = Math.round((cx - ix) * 4), fy = Math.round((cy - iy) * 4);
+    if (fx === 4) { fx = 0; ix++; } if (fy === 4) { fy = 0; iy++; }
+    const ti = fy * 4 + fx, t = k.tables[ti], lo = k.lo[ti], hi = k.hi[ti], size = k.size, x0 = ix - k.R, y0 = iy - k.R;
+    const ky0 = y0 < 0 ? -y0 : 0, ky1 = y0 + size > bh ? bh - y0 : size, kxmin = x0 < 0 ? -x0 : 0, kxmax = x0 + size > bw ? bw - x0 : size;
+    for (let ky = ky0; ky < ky1; ky++) {
+      const d = (y0 + ky) * bw + x0, sidx = ky * size;
+      const a = lo[ky] > kxmin ? lo[ky] : kxmin, b = hi[ky] < kxmax ? hi[ky] : kxmax;
+      for (let kx = a; kx < b; kx++) buf[d + kx] += w * t[sidx + kx];
+      if (rmin && a < b) { const yy = y0 + ky; if (x0 + a < rmin[yy]) rmin[yy] = x0 + a; if (x0 + b > rmax[yy]) rmax[yy] = x0 + b; }
+    }
+  }
+
   /** Desenfoque [1 2 1] separable en el sitio (suaviza el borde del líquido antes de umbralizar). `tmp` ≥ bw floats. */
   function blur121(buf, bw, bh, tmp) {
     for (let y = 0; y < bh; y++) {
@@ -976,10 +1225,10 @@ const Pure = (function () {
   }
 
   return {
-    fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    shadeTable, TQN, makeKernel, splatK, STONE, ADAPT, adaptInit, adaptStep, kindField, kindNorms, composeKinds, pickKind, fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
-    groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
+    selectErasers, sceneSignature, groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
   };
 })();
 
@@ -988,7 +1237,7 @@ const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y limo hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.4',
+  version: '2.0.8',
   author: 'Habbui',
 
   setup(ctx) {
@@ -1015,7 +1264,12 @@ const FLUIDOS_DEF = {
       { id: 'limo', name: 'Limo', dot: 0x7be04a, top: 0x7be04a, edge: 0xd8ff9e,
         shades: [rgba(0x255f16, .97), rgba(0x2f7d1c, .95), rgba(0x47a52a, .93), rgba(0x5cbf36, .91), rgba(0x78d84a, .88), rgba(0x6cd03c, .8), rgba(0x7ee04e, .62)],
         rim: rgba(0xb4f080, .95), foam: rgba(0xe6ffc0, .97), spec: rgba(0xf4ffd0, .95) },
+      // 3: piedra (lava enfriada por el agua); no se puede verter, solo nace de la reacción
+      { id: 'piedra', name: 'Piedra', dot: 0x555a63, top: 0x555a63, edge: 0xaab0bb,
+        shades: [rgba(0x0c0d10, 1), rgba(0x16181d, 1), rgba(0x23262d, 1), rgba(0x30343c, 1), rgba(0x434852, 1), rgba(0x575c68, 1), rgba(0x4a4f5a, .95)],
+        rim: rgba(0x8b919e, 1), foam: rgba(0x9aa0ac, 1), spec: rgba(0xb6bcc8, 1) },
     ];
+    const POURABLE = 3;                 // agua, lava y limo
     const SIN = new Uint8Array(64);
     for (let i = 0; i < 64; i++) SIN[i] = Math.round(7.5 + 7.5 * Math.sin((i / 64) * Math.PI * 2));
     const BAYER = new Uint8Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
@@ -1028,7 +1282,7 @@ const FLUIDOS_DEF = {
 
     // ---------------------------------------------------------------- estado
     const cfg = {
-      type: Math.min(TYPES.length - 1, Math.max(0, ctx.storage.get('tipo', 0) | 0)),
+      type: Math.min(2, Math.max(0, ctx.storage.get('tipo', 0) | 0)),
       flow: Number(ctx.storage.get('caudal', 2)) || 2,
       visc: Number(ctx.storage.get('visc', 0.5)),
       grid: !!ctx.storage.get('rejilla', false),
@@ -1091,12 +1345,12 @@ const FLUIDOS_DEF = {
     function newRoom(m) {
       map = m;
       wt = new P.Water(m.width, m.height, 8000);
-      wt.cap = 4000;
+      resetAdaptive();
       buildFloorH();
       applyGround();
       applyViscosity();
       const N = wt.max;
-      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); spdA = new Float32Array(N); airA = new Float32Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
+      sxA = new Float32Array(N); syA = new Float32Array(N); keyA = new Float32Array(N); bandA = new Int32Array(N); spdA = new Float32Array(N); airA = new Float32Array(N); kxA = new Float32Array(N); kyA = new Float32Array(N); kkA = new Uint8Array(N); sortA = new Int32Array(N); onTopA = new Uint8Array(N); bandA.fill(-1);
       disposeBands();
       bandA.fill(-1);
       avatars.clear();
@@ -1174,6 +1428,7 @@ const FLUIDOS_DEF = {
     }
 
     // ---------------------------------------------------------------- Pixi
+    let steamG = null;
     let root = null, gridG = null, hoverG = null, fxG = null, gClassWarn = 0, lastClassTry = 0;
     let waterScene = null, outSprite = null, rt = null, rtMode = false;
     let Sprite = null, Texture = null, tmpMat = null;
@@ -1192,8 +1447,8 @@ const FLUIDOS_DEF = {
         }
         root = new cl.container();
         root.sortableChildren = true;
-        gridG = new cl.graphics(); hoverG = new cl.graphics(); fxG = new cl.graphics();
-        for (const g of [root, gridG, hoverG, fxG]) { g.eventMode = 'none'; g.interactiveChildren = false; g.label = 'habbui:fluidos'; }
+        gridG = new cl.graphics(); hoverG = new cl.graphics(); fxG = new cl.graphics(); steamG = new cl.graphics();
+        for (const g of [root, gridG, hoverG, fxG, steamG]) { g.eventMode = 'none'; g.interactiveChildren = false; g.label = 'habbui:fluidos'; }
         tmpMat = new (layer.worldTransform.constructor)();
         // Escena de agua aparte (no está en el escenario) que se renderiza a una textura con los borradores de los muebles.
         waterScene = new cl.container(); waterScene.sortableChildren = true; waterScene.eventMode = 'none'; waterScene.label = 'habbui:fluidos-agua';
@@ -1209,7 +1464,7 @@ const FLUIDOS_DEF = {
         } catch (err) { rtMode = false; ctx.log('sin render a textura: el agua se pinta sin oclusión por borrado', err); }
         terrainDirty = true;
       }
-      if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(fxG, 1); }
+      if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(fxG, 1); layer.addChildAt(steamG, 2); }
       // rejilla y cursor de depuración dentro de la raíz con zIndex muy bajo: quedan por debajo del agua y de las copias de muebles
       if (gridG.parent !== root) { gridG.zIndex = -1e9; hoverG.zIndex = -1e9 + 1; root.addChild(gridG); root.addChild(hoverG); }
       return true;
@@ -1384,7 +1639,8 @@ const FLUIDOS_DEF = {
     // (absorción) con una paleta de 7 tonos. Los Sprites de las bandas comparten raíz con las copias de los muebles.
     const bands = [];
     const bandInfos = [];                              // cajas de las bandas con líquido real (para elegir las copias)
-    let denK = [new Float32Array(0), new Float32Array(0), new Float32Array(0)], denT = new Float32Array(0), denF = new Float32Array(0), blurTmp = new Float32Array(0);
+    let kw = [new Float32Array(0), new Float32Array(0), new Float32Array(0), new Float32Array(0)], kOut = new Uint8Array(0), kTrace = new Uint8Array(0), kPrev = new Uint8Array(0), kPrevKey = '', denT = new Float32Array(0), denF = new Float32Array(0), blurTmp = new Float32Array(0);
+    let kxA = null, kyA = null, kkA = null;
     let rendered = false, lastRender = 0, renderCost = 0, renderSkip = 0, quality = 1, stepCost = 0, bandCount = 0;
 
     function makeBand() { return { box: null, prev: null, pkey: '', cv: null, c2: null, img: null, u32: null, cw: 0, ch: 0, tex: null, sprite: null, bx: 0, by: 0, key: 0, empty: true }; }
@@ -1411,43 +1667,123 @@ const FLUIDOS_DEF = {
       }
       bands.length = 0; bandInfos.length = 0;
     }
+    function ensureKW(len) {
+      if (kw[0].length >= len) return;
+      const n = Math.ceil(len * 1.25);
+      kw = [new Float32Array(n), new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+    }
+    function ensureKO(len) {
+      if (kOut.length >= len) return;
+      const n = Math.ceil(len * 1.25);
+      kOut = new Uint8Array(n); kTrace = new Uint8Array(n); kPrev = new Uint8Array(n); kPrevKey = '';
+    }
     function ensureDen(len) {
       if (denT.length >= len) return;
       const n = Math.ceil(len * 1.25);
-      denK = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]; denT = new Float32Array(n); denF = new Float32Array(n);
+      denT = new Float32Array(n); denF = new Float32Array(n);
     }
 
+    const RP = { bin: 0, splat: 0, blur: 0, kind: 0, shade: 0, upload: 0, erasers: 0, rt: 0 };      // ms del último dibujo
+    const RPavg = { bin: 0, splat: 0, blur: 0, kind: 0, shade: 0, upload: 0, erasers: 0, rt: 0 };   // medias móviles
+    const SPavg = { hash: 0, nbr: 0, solve: 0, col: 0, visc: 0 };
+    const uploadsStat = { bands: 0, dirty: 0, clean: 0 };                                               // bandas con líquido / repintadas / intactas (último dibujo)
+
+    // Núcleos de splat precalculados (con el desenfoque dentro) y tablas de color por grosor: sin sqrt, exp ni redondeos por píxel.
+    const kernels = new Map();
+    const kernelFor = (r, blur) => { const key = `${r.toFixed(3)}|${blur ? 1 : 0}`; let k = kernels.get(key); if (!k) { k = P.makeKernel(r, blur); kernels.set(key, k); if (kernels.size > 12) kernels.delete(kernels.keys().next().value); } return k; };
+    const TQN = P.TQN;                                                                                   // grosor en pasos de 1/16 (hasta 64)
+    const shadeLUT = TYPES.map((T) => P.shadeTable(T.shades, P.RENDER.THIN));
+    let bandSig = new Int32Array(2), sigAllPrev = 0, fieldKey = '', fieldOk = false;
+    let rowMin = new Int32Array(0), rowMax = new Int32Array(0);                                          // extensión del líquido por fila (solo se sombrea lo que hay)
+
     function renderParticles(now, q, doBlur) {
+      const tA = performance.now(); let tm = tA; const lap = (k) => { const t = performance.now(); RP[k] += t - tm; tm = t; };
+      for (const k in RP) RP[k] = 0;
       const n = wt.n, W = map.width, s = geo.s, ox = geo.ox, oy = geo.oy;
       const Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
       const rpx = Math.max(4, Math.round(P.RENDER.SPLAT_R * Xs * 1.4142)), rq = rpx / q;
       const { T0, THIN } = P.RENDER;
       const px = wt.px, py = wt.py, pz = wt.pz, nbc = wt.nbc, kindA = wt.kind, vx = wt.vx, vy = wt.vy, vz = wt.vz;
       const nbMax = bandN;
+      if (bandSig.length < nbMax + 1) bandSig = new Int32Array(nbMax + 1);
+      bandSig.fill(0, 0, nbMax);
       bandCnt.fill(0);
+      const kc = [0, 0, 0, 0];
+      let kx0 = Infinity, ky0 = Infinity, kx1 = -Infinity, ky1 = -Infinity, sigAll = 0;
       for (let i = 0; i < n; i++) {
         const x = px[i], y = py[i], z = pz[i];
         const tile = Math.floor(y) * W + Math.floor(x);
         const fh = floorH[tile] >= 0 ? floorH[tile] : 0, tp = wt.top[tile];
         const onTop = tp > fh + 0.05 && z >= tp - 0.12;
-        sxA[i] = ox + (x - y) * Xs; syA[i] = oy + (x + y) * Ys - z * Zs;
+        const sx = ox + (x - y) * Xs, sy = oy + (x + y) * Ys - z * Zs;
+        sxA[i] = sx; syA[i] = sy;
         spdA[i] = Math.hypot(vx[i], vy[i], vz[i]); airA[i] = z - tp;
         const b = P.bandIndex(P.particleU(x, y, fh, onTop), bandU0, P.BAND_U, bandA[i], nbMax);
         bandA[i] = b; bandCnt[b + 1]++;
+        // firma de la banda: posiciones a 0,5 px y tipo; si no cambia, la banda no se vuelve a pintar
+        const hsh = Math.imul((sx * 2 + 0.5) | 0, 73856093) ^ Math.imul((sy * 2 + 0.5) | 0, 19349663) ^ Math.imul(kindA[i] + 1, 83492791);
+        bandSig[b] = (bandSig[b] + hsh) | 0; sigAll = (sigAll + hsh) | 0;
+        if (!P.isSpray(nbc[i], spdA[i], airA[i])) {
+          kc[kindA[i]]++;
+          if (sx < kx0) kx0 = sx; if (sx > kx1) kx1 = sx; if (sy < ky0) ky0 = sy; if (sy > ky1) ky1 = sy;
+        }
       }
       for (let b = 0; b < nbMax; b++) bandCnt[b + 1] += bandCnt[b];
       for (let b = 0; b < nbMax; b++) bandCur[b] = bandCnt[b];
       for (let i = 0; i < n; i++) sortA[bandCur[bandA[i]]++] = i;
+      lap('bin');
       bandInfos.length = 0;
-      let used = 0;
+      let used = 0, nDirty = 0;
+
+      // Tipo de fluido por píxel: un campo GLOBAL (todas las bandas juntas), no el de cada banda; por concentración relativa.
+      let mixed = (kc[0] > 0) + (kc[1] > 0) + (kc[2] > 0) + (kc[3] > 0) > 1;
+      let only = 0; for (let k = 1; k < 4; k++) if (kc[k] > kc[only]) only = k;
+      let Kx0 = 0, Ky0 = 0, bwK = 0, bhK = 0, fieldChanged = false;
+      if (mixed) {
+        Kx0 = Math.floor((kx0 - rpx - 1) / 32) * 32 - 64; Ky0 = Math.floor((ky0 - rpx - 1) / 16) * 16 - 32;
+        const Kx1 = Math.ceil((kx1 + rpx + 1) / 32) * 32 + 64, Ky1 = Math.ceil((ky1 + rpx + 1) / 16) * 16 + 32;
+        bwK = (Kx1 - Kx0) / q; bhK = (Ky1 - Ky0) / q;
+        if (bwK * bhK > 3000000) mixed = false;
+        else {
+          const kkey = `${Kx0},${Ky0},${bwK},${bhK},${q},${doBlur ? 1 : 0}`;
+          if (!fieldOk || kkey !== fieldKey || sigAll !== sigAllPrev) {              // el campo solo se rehace si algo ha cambiado
+            fieldChanged = true;
+            ensureKW(bwK * bhK); if (blurTmp.length < bwK) blurTmp = new Float32Array(bwK + 64);
+            let m = 0;
+            for (let i = 0; i < n; i++) {
+              if (P.isSpray(nbc[i], spdA[i], airA[i])) continue;
+              kxA[m] = (sxA[i] - Kx0) / q; kyA[m] = (syA[i] - Ky0) / q; kkA[m] = kindA[i]; m++;
+            }
+            P.kindField(kxA, kyA, kkA, m, bwK, bhK, rq * 1.15, kw, false, blurTmp, kernelFor(rq * 1.15, doBlur));
+            const len = bwK * bhK, norms = P.kindNorms(kw, kxA, kyA, kkA, m, bwK, bhK);
+            ensureKO(len);
+            P.composeKinds(kw, len, norms, kPrevKey === kkey ? kPrev : null, kOut, kTrace);
+            kPrev.set(kOut.subarray(0, len)); kPrevKey = kkey; fieldKey = kkey; fieldOk = true;
+          }
+        }
+      }
+      sigAllPrev = sigAll;
+      lap('kind');
+      const tick = Math.floor(now / 130), ph = tick * 2, kern = kernelFor(rq, doBlur), kernF = kernelFor(rq * 0.8, false);
 
       for (let b = 0; b < nbMax; b++) {
         const bd = bands[b] ?? (bands[b] = makeBand());
         const a = bandCnt[b], e = bandCnt[b + 1];
         if (a === e) {                                  // vacía: el Sprite sigue vivo, solo se oculta
-          if (!bd.empty) { bd.empty = true; bd.box = null; bd.prev = null; if (bd.sprite) bd.sprite.visible = false; }
+          if (!bd.empty) { bd.empty = true; bd.box = null; bd.prev = null; bd.sig = null; if (bd.sprite) bd.sprite.visible = false; }
           continue;
         }
+        const key = P.bandKeyY(geo, bandU0, b);
+        // ¿Hace falta repintar la banda? No si sus partículas siguen donde estaban (a 0,5 px), nada global ha cambiado y ya ha
+        // convergido el suavizado temporal; solo el agua profunda (que ondula) sigue al ritmo de la animación.
+        const sig = bandSig[b];
+        const changed = bd.sig !== sig || bd.cnt !== e - a || bd.q !== q || bd.blur !== doBlur;
+        if (changed) bd.settle = 5;
+        const dirty = changed || bd.settle > 0 || (mixed && fieldChanged) || (bd.deep && bd.tick !== tick) || bd.empty || !bd.info || !bd.sprite;
+        bd.sig = sig; bd.cnt = e - a; bd.q = q; bd.blur = doBlur;
+        if (!dirty) { bd.key = key; bandInfos.push(bd.info); used++; bd.sprite.visible = true; continue; }
+        if (!changed && bd.settle > 0) bd.settle--;       // cada repintado sin cambios acerca el suavizado temporal a su valor final
+        nDirty++;
         // Caja de la banda: ajustada a las partículas, redondeada a 32×16 px y que solo crece mientras la banda está activa
         // (así el búfer, el patrón de tramado y el suavizado temporal no cambian de un fotograma a otro).
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -1464,73 +1800,83 @@ const FLUIDOS_DEF = {
         }
         bd.box = { x0, y0, x1, y1 };
         const w = x1 - x0, hh = y1 - y0, bw = w / q, bh = hh / q, len = bw * bh;
-        if (len > 2500000) { bd.empty = true; if (bd.sprite) bd.sprite.visible = false; continue; }
+        if (len > 2500000) { bd.empty = true; bd.info = null; if (bd.sprite) bd.sprite.visible = false; continue; }
         bd.empty = false; bd.bx = x0; bd.by = y0; used++;
-        const key = P.bandKeyY(geo, bandU0, b);
         bd.key = key;
         const colW = 64, cols = new Uint8Array(Math.ceil(w / colW) + 1);
-        bandInfos.push({ x: x0, y: y0, width: w, height: hh, key, colW, cols });
-        ensureDen(len); if (blurTmp.length < bw) blurTmp = new Float32Array(bw + 64);
-        for (let k = 0; k < 3; k++) denK[k].fill(0, 0, len);
-        denF.fill(0, 0, len);
-        const present = [false, false, false], sprayList = [];
+        bd.info = { x: x0, y: y0, width: w, height: hh, key, colW, cols };
+        bandInfos.push(bd.info);
+        ensureDen(len);
+        denT.fill(0, 0, len);
+        if (rowMin.length < bh) { rowMin = new Int32Array(bh + 64); rowMax = new Int32Array(bh + 64); }
+        rowMin.fill(bw, 0, bh); rowMax.fill(-1, 0, bh);
+        let anyFoam = false;
+        const sprayList = [];
         for (let k = a; k < e; k++) {
-          const i = sortA[k], kd = kindA[i];
+          const i = sortA[k];
           if (P.isSpray(nbc[i], spdA[i], airA[i])) { sprayList.push(i); continue; }
           const cx = (sxA[i] - x0) / q, cy = (syA[i] - y0) / q;
-          P.splat(denK[kd], bw, bh, cx, cy, rq, 1);
-          present[kd] = true;
+          P.splatK(denT, bw, bh, cx, cy, kern, 1, rowMin, rowMax);
           for (let c = Math.max(0, Math.floor((sxA[i] - x0 - rpx) / colW)), c1 = Math.min(cols.length - 1, Math.floor((sxA[i] - x0 + rpx) / colW)); c <= c1; c++) cols[c] = 1;
           const fw = P.foamWeight(spdA[i], nbc[i], airA[i]);
-          if (fw > 0) P.splat(denF, bw, bh, cx, cy, rq * 0.8, fw);
+          if (fw > 0) { if (!anyFoam) { denF.fill(0, 0, len); anyFoam = true; } P.splatK(denF, bw, bh, cx, cy, kernF, fw); }
         }
-        for (let kd = 0; kd < 3; kd++) if (present[kd] && doBlur) P.blur121(denK[kd], bw, bh, blurTmp);
-        const tot = denT;
-        for (let p = 0; p < len; p++) tot[p] = denK[0][p] + denK[1][p] + denK[2][p];
+        lap('splat');
+        const tot = denT;                                 // el desenfoque ya va dentro del núcleo
         // Suavizado temporal por banda y píxel: 60 % del fotograma actual, 40 % del anterior (solo si la caja no ha cambiado).
         const pkey = `${x0},${y0},${bw},${bh},${q}`;
         if (bd.prev && bd.pkey === pkey) { const pv = bd.prev; for (let p = 0; p < len; p++) { const v = tot[p] * 0.6 + pv[p] * 0.4; tot[p] = v; pv[p] = v; } }
         else { if (!bd.prev || bd.prev.length < len) bd.prev = new Float32Array(len); bd.prev.set(tot.subarray(0, len)); bd.pkey = pkey; }
+        // el suavizado temporal arrastra un 40 % de lo anterior: se unen las extensiones del fotograma previo
+        if (bd.rowKey === pkey && bd.rowMin) { for (let y = 0; y < bh; y++) { if (bd.rowMin[y] < rowMin[y]) rowMin[y] = bd.rowMin[y]; if (bd.rowMax[y] > rowMax[y]) rowMax[y] = bd.rowMax[y]; } }
+        if (!bd.rowMin || bd.rowMin.length < bh) { bd.rowMin = new Int32Array(bh); bd.rowMax = new Int32Array(bh); }
+        bd.rowMin.set(rowMin.subarray(0, bh)); bd.rowMax.set(rowMax.subarray(0, bh)); bd.rowKey = pkey;
+        lap('blur');
 
         ensureBand(bd, w, hh);
-        const u32 = bd.u32, stride = bd.cw, ch = bd.ch, ph = Math.floor(now / 130) * 2;
+        const u32 = bd.u32, stride = bd.cw, ch = bd.ch;
         u32.fill(0);
-        const multi = (present[0] ? 1 : 0) + (present[1] ? 1 : 0) + (present[2] ? 1 : 0) > 1;
-        const only = present[0] ? 0 : present[1] ? 1 : 2;
+        const kOffX = (x0 - Kx0) / q, kOffY = (y0 - Ky0) / q;
         const bx0 = x0 / q, by0 = y0 / q;                 // para el tramado anclado a la pantalla (no al búfer)
+        let deep = false;
         for (let y = 0; y < bh; y++) {
           const row = y * bw, gy = y0 + y * q;
-          for (let x = 0; x < bw; x++) {
-            const t = tot[row + x], gx = x0 + x * q, ba = BAYER[((bx0 + x) & 3) | (((by0 + y) & 3) << 2)];
+          const xa = rowMin[y] > 0 ? rowMin[y] : 0, xb = rowMax[y] < bw ? rowMax[y] : bw;       // fila sin líquido: nada que sombrear
+          for (let x = xa; x < xb; x++) {
+            const t = tot[row + x], ba = BAYER[((bx0 + x) & 3) | (((by0 + y) & 3) << 2)];
             if (t < T0 + ba * 0.02) continue;
-            let kd = only;
-            if (multi) { kd = 0; let m = denK[0][row + x]; if (denK[1][row + x] > m) { kd = 1; m = denK[1][row + x]; } if (denK[2][row + x] > m) kd = 2; }
-            const T = TYPES[kd], pal = T.shades;
+            const gx = x0 + x * q;
+            let kd = only, tk = 255;
+            if (mixed) { const kx = kOffX + x, ky = kOffY + y; if (kx >= 0 && kx < bwK && ky >= 0 && ky < bhK) { const ki = ky * bwK + kx; if (kOut[ki] !== 255) kd = kOut[ki]; tk = kTrace[ki]; } }
+            const T = TYPES[kd];
             const ta = y > 0 ? tot[row - bw + x] : 0, surface = ta < t * 0.5;
-            let c;
-            if (t < THIN) c = pal[6];                                        // película fina: relleno liso y translúcido, sin tramado
-            else {
-              // más grueso = más oscuro, en escalones sin tramado; la ondulación solo en el agua profunda
-              const wv = t > 8 ? SIN[(gx * 3 + gy * 5 + ph) & 63] : 8;
-              let idx = 5 - (t - THIN) * 0.42 + (surface ? 0.8 : 0) + (wv - 7.5) * 0.02;
-              const ix = idx < 0 ? 0 : idx > 5 ? 5 : idx | 0;
-              c = ta < T0 && t > 2.5 ? T.rim : pal[ix];
-              if (surface && t > 6 && ((gx * 13 + gy * 7) & 63) < 2) c = T.spec;   // destellos escasos y fijos, solo en agua gruesa
+            const tq = t >= 63.9 ? TQN - 1 : (t * 16) | 0;
+            let rip = 1;
+            if (t > 8) { deep = true; const wv = SIN[(gx * 3 + gy * 5 + ph) & 63]; rip = wv < 5 ? 0 : wv > 10 ? 2 : 1; }
+            let c = shadeLUT[kd][((surface ? 3 : 0) + rip) * TQN + tq];
+            if (t >= THIN) {
+              if (ta < T0 && t > 2.5) c = T.rim;
+              else if (surface && t > 6 && ((gx * 13 + gy * 7) & 63) < 2) c = T.spec;   // destellos escasos y fijos, solo en agua gruesa
             }
-            if (denF[row + x] > 0.5 + ba * 0.03) c = T.foam;
+            if (tk !== 255 && tk !== kd) c = (((c >>> 1) & 0x7f7f7f7f) + ((TYPES[tk].shades[4] >>> 1) & 0x7f7f7f7f)) >>> 0;   // rastro del otro fluido al 50 %
+            if (anyFoam && denF[row + x] > 0.5 + ba * 0.03) c = T.foam;
             if (q === 1) u32[y * stride + x] = c;
             else for (let dy = 0; dy < q; dy++) for (let dx = 0; dx < q; dx++) { const yy = y * q + dy, xx = x * q + dx; if (yy < ch && xx < stride) u32[yy * stride + xx] = c; }
           }
         }
+        bd.deep = deep; bd.tick = tick;
+        lap('shade');
         for (const i of sprayList) {                        // gotas sueltas: un píxel brillante
           const xx = Math.round(sxA[i] - x0), yy = Math.round(syA[i] - y0), T = TYPES[kindA[i]];
           for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const px2 = xx + dx, py2 = yy + dy; if (px2 >= 0 && py2 >= 0 && px2 < stride && py2 < ch) u32[py2 * stride + px2] = T.foam; }
         }
         bd.c2.putImageData(bd.img, 0, 0);               // el lienzo se rellena entero antes de subirlo: nunca se sube uno a medias
         bd.tex.source.update();
+        lap('upload');
         bd.sprite.visible = true;
         bd.sprite.zIndex = P.bandZ(key, b);              // clave única y estable; el objeto gana los empates (margen de seguridad)
       }
+      uploadsStat.bands = used; uploadsStat.dirty = nDirty; uploadsStat.clean = used - nDirty;
       bandCount = used;
       rendered = true;
     }
@@ -1559,17 +1905,31 @@ const FLUIDOS_DEF = {
       c.position.set(m.tx, m.ty); c.rotation = Math.atan2(m.b, m.a); c.scale.set(sx, det / sx);
     }
 
-    /** Reconstruye los borradores desde cero con lo que dice el cliente ahora mismo. */
+    /** Reconstruye los borradores. La agrupación por objeto solo se rehace si cambia la firma de la escena (piezas, texturas,
+     *  posiciones); cada fotograma solo se filtra por el agua actual y se actualizan texturas, alpha y transformaciones. */
+    let ersSig = null, ersGroups = null, ersSigs = 0;
+    const texIds = new WeakMap(); let texNext = 1;
+    const texId = (t) => { if (!t || typeof t !== 'object') return 0; let v = texIds.get(t); if (!v) { v = texNext++; texIds.set(t, v); } return v; };
+    const idHashes = new Map();
+    const idHash = (id) => { let v = idHashes.get(id); if (v === undefined) { v = 5381; const str = String(id); for (let i = 0; i < str.length; i++) v = (Math.imul(v, 33) + str.charCodeAt(i)) | 0; idHashes.set(id, v); if (idHashes.size > 4000) idHashes.clear(); } return v; };
     function buildErasers() {
       if (!tmpWorld) tmpWorld = new (tmpMat.constructor)();
-      const items = [];
-      for (const sp of room.sprites()) {
+      const sprites = room.sprites(), pieces = [], live = [];
+      for (const sp of sprites) {
         const p = sp.pixi;
         if (!p || p.destroyed || p.visible === false || !p.texture || !p.anchor) continue;
-        items.push({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: p });
+        const wtf = p.worldTransform;
+        pieces.push({ id: sp.identifier, tex: p.texture, tx: wtf.tx, ty: wtf.ty, a: wtf.a, d: wtf.d });
+        live.push(sp);
+      }
+      const sig = P.sceneSignature(pieces, texId, idHash);
+      if (ersGroups === null || sig !== ersSig) {
+        ersSig = sig; ersSigs++;
+        const items = live.map((sp) => ({ id: sp.identifier, tag: sp.tag, bounds: sp.bounds, pixi: sp.pixi }));
+        ersGroups = P.groupByObject(items);
       }
       let n = 0, rank = 0;
-      for (const o of P.eraserObjects(items, bandInfos, geo, MAX_CLONES)) {
+      for (const o of P.selectErasers(ersGroups, bandInfos, geo, MAX_CLONES)) {
         for (const it of o.items) {
           const p = it.pixi, wa = p.groupAlpha ?? p.worldAlpha ?? p.alpha;
           if (!(wa > 0)) continue;
@@ -1606,8 +1966,11 @@ const FLUIDOS_DEF = {
       }
       waterScene.position.set(-x0, -y0);
       for (const b of bands) if (b.sprite && b.sprite.visible) { b.sprite.position.set(b.bx, b.by); b.sprite.scale.set(1); }
+      const te0 = performance.now();
       buildErasers();
+      const te1 = performance.now();
       target.renderer.render({ container: waterScene, target: rt, clear: true });
+      RPavg.erasers = RPavg.erasers * 0.9 + (te1 - te0) * 0.1; RPavg.rt = RPavg.rt * 0.9 + (performance.now() - te1) * 0.1;
       outSprite.visible = true;
       outSprite.scale.set(ls);
       outSprite.position.set(Math.round(p0.x + x0 * ls), Math.round(p0.y + y0 * ls));
@@ -1626,8 +1989,8 @@ const FLUIDOS_DEF = {
       eraserPool.length = 0;
       disposeBands();
       outSprite?.destroy(); rt?.destroy(true); waterScene?.destroy();
-      for (const g of [root, gridG, hoverG, fxG]) { if (g && !g.destroyed) { g.parent?.removeChild(g); g.destroy(); } }
-      root = gridG = hoverG = fxG = outSprite = rt = waterScene = null;
+      for (const g of [root, gridG, hoverG, fxG, steamG]) { if (g && !g.destroyed) { g.parent?.removeChild(g); g.destroy(); } }
+      root = gridG = hoverG = fxG = steamG = outSprite = rt = waterScene = null;
     });
 
     // ---------------------------------------------------------------- rejilla, marcas y cursor (Graphics planos de depuración)
@@ -1711,21 +2074,23 @@ const FLUIDOS_DEF = {
     }
 
     /** Calidad adaptativa: si el coste (simulación + dibujo) pasa de ~11 ms se baja iteraciones, resolución o tope de partículas. */
+    let steppedWin = false, renderedWin = false, lowRuns = 0;
+    /** Vuelve a los valores de partida: tope, iteraciones, resolución y la historia de costes. */
+    function resetAdaptive() {
+      const d = P.adaptInit();
+      if (wt) { wt.cap = Number(ctx.storage.get('tope', d.cap)) || d.cap; wt.iters = d.iters; }
+      quality = d.quality; lowRuns = 0; stepCost = 0; renderCost = 0; renderSkip = 0; steppedWin = renderedWin = false;
+    }
+    const adaptOn = ctx.storage.get('adaptativo', true) !== false;          // desactivable solo para medir (banco de pruebas)
     function adapt(now) {
       lastAdapt = now;
-      const total = stepCost + renderCost;
-      if (total > 14) {                                       // solo con mucho coste se pasa a píxeles de 2×2
-        quality = 2;
-        if (wt.iters > 2) wt.iters--;
-        wt.cap = Math.max(1500, Math.floor(wt.cap * 0.9));
-      } else if (total > 10) {                                // primero menos partículas, no menos resolución
-        if (wt.iters > 2) wt.iters--;
-        else wt.cap = Math.max(1500, Math.floor(wt.cap * 0.92));
-      } else if (total < 7) {
-        if (quality > 1 && renderCost * 2.3 + stepCost < 11) quality = 1;
-        else if (quality === 1 && wt.iters < 3) wt.iters++;
-        else if (quality === 1 && wt.cap < wt.max) wt.cap = Math.min(wt.max, wt.cap + 250);
-      }
+      if (!adaptOn) return;
+      // sin simulación o sin dibujo en la ventana, esos costes ya no dicen nada: se olvidan poco a poco
+      if (!steppedWin || !wt.n) stepCost *= 0.5;
+      if (!renderedWin || !wt.n) renderCost *= 0.5;
+      steppedWin = renderedWin = false;
+      const r = P.adaptStep({ cap: wt.cap, iters: wt.iters, quality, low: lowRuns }, stepCost + renderCost, renderCost, stepCost);
+      wt.cap = r.cap; wt.iters = r.iters; quality = r.quality; lowRuns = r.low;
     }
 
     function frameCb() {
@@ -1757,7 +2122,7 @@ const FLUIDOS_DEF = {
         let k = 0;
         const t0 = performance.now();
         while (acc >= DT && k < 2) { wt.step(DT); acc -= DT; k++; stepped = true; }
-        if (stepped) stepCost = stepCost * 0.9 + ((performance.now() - t0) / k) * 0.1;
+        if (stepped) { stepCost = stepCost * 0.9 + ((performance.now() - t0) / k) * 0.1; steppedWin = true; for (const kk in SPavg) SPavg[kk] = SPavg[kk] * 0.9 + wt.last[kk] * 0.1; }
         if (acc > DT * 2) acc = 0;
       } else acc = 0;
       if (now - lastAdapt > 1500) adapt(now);
@@ -1767,7 +2132,7 @@ const FLUIDOS_DEF = {
       let need = stepped || geoChanged || terrainDirty || idleTick || (has && !rendered);
       if (need && renderCost > 9 && stepped && !geoChanged && !terrainDirty && (renderSkip ^= 1)) need = false;
       if (need) {
-        if (has) { const t0 = performance.now(); renderParticles(now, quality, quality === 1 && renderCost < 6); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; }
+        if (has) { const t0 = performance.now(); renderParticles(now, quality, quality === 1 && renderCost < 6); renderCost = renderCost * 0.8 + (performance.now() - t0) * 0.2; lastRender = now; renderedWin = true; for (const k of ['bin', 'splat', 'blur', 'kind', 'shade', 'upload']) RPavg[k] = RPavg[k] * 0.8 + RP[k] * 0.2; }
         else if (rendered) { for (const b of bands) if (b.sprite) b.sprite.visible = false; rendered = false; bandInfos.length = 0; }
       }
       root.visible = true;                                   // la raíz también lleva la rejilla y el cursor; las bandas vacías ya van ocultas
@@ -1783,9 +2148,21 @@ const FLUIDOS_DEF = {
       const hk = shift && hoverTile ? `${hoverTile.x},${hoverTile.y},${cfg.mode},${cfg.type}` : '';
       if (hoverDirty || hk !== hoverKey || geoChanged) { hoverKey = hk; hoverDirty = false; drawHover(); }
       if (cfg.dots) { drawDots(); dotsShown = true; } else if (dotsShown) { fxG.clear(); dotsShown = false; }
+      if (wt.steam.n && !cfg.paused) wt.stepSteam(dtReal);
+      drawSteam();
       status(now);
     }
-    let dotsShown = false;
+    let dotsShown = false, steamShown = false;
+    /** Vapor de la reacción lava + agua: píxeles blancos que suben y se apagan. */
+    function drawSteam() {
+      const st = wt.steam;
+      if (!st.n) { if (steamShown) { steamG.clear(); steamShown = false; } return; }
+      steamG.clear(); steamShown = true;
+      const { ox, oy, s } = view, Xs = P.TW * s, Ys = P.TH * s, Zs = geo.zk * s;
+      for (let k = 0; k < st.n; k++) {
+        steamG.rect(Math.round(ox + (st.x[k] - st.y[k]) * Xs), Math.round(oy + (st.x[k] + st.y[k]) * Ys - st.z[k] * Zs), 2, 2).fill({ color: 0xf2f8ff, alpha: Math.min(0.9, st.life[k] * 1.2) });
+      }
+    }
     /** Depuración: cada partícula como un punto de 2×2 px en su posición proyectada (para distinguir simulación de dibujo). */
     function drawDots() {
       fxG.clear();
@@ -1908,7 +2285,7 @@ const FLUIDOS_DEF = {
     const modeDefs = [['verter', 'Verter'], ['fuente', 'Fuente'], ['desague', 'Desagüe']];
     const modeBtns = modeDefs.map(([id, label]) => h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': String(cfg.mode === id), onclick: () => setMode(id) }, label));
     const clearBtn = h('button', { class: 'fl-tab', type: 'button', onclick: () => clearAll() }, 'Vaciar');
-    const typeBtns = TYPES.map((t, i) => h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': String(cfg.type === i), onclick: () => setType(i) },
+    const typeBtns = TYPES.slice(0, POURABLE).map((t, i) => h('button', { class: 'fl-tab', type: 'button', 'aria-pressed': String(cfg.type === i), onclick: () => setType(i) },
       h('span', { class: 'fl-dot', style: `background:#${t.dot.toString(16).padStart(6, '0')}` }), t.name));
     const flowVal = h('span', null), viscVal = h('span', null);
     const flowIn = h('input', { class: 'fl-range', type: 'range', min: 0.2, max: 8, step: 0.1, value: cfg.flow, 'aria-label': 'Caudal',
@@ -1945,6 +2322,7 @@ const FLUIDOS_DEF = {
     /** Vaciar: fuera todas las partículas, fuentes, desagües y cápsulas de avatares; el tipo de lo que se vierta después no hereda nada. */
     function clearAll() {
       if (wt) { wt.clear(); gridDirty = true; terrainDirty = true; pourAcc = 0; pourTile = null; acc = 0; }
+      resetAdaptive();                                          // Vaciar también reinicia la calidad adaptativa
       ctx.ui.toast('Sala vaciada');
     }
     renderVals();
@@ -1967,6 +2345,7 @@ const FLUIDOS_DEF = {
         if (Number.isFinite(diag.dOx)) dt += `\ncontraste con avatares (${diag.n}, solo informativo): Δx ${diag.dOx.toFixed(1)} Δy ${diag.dOy.toFixed(1)} px`;
         dt += `\najuste manual ${nudge.x},${nudge.y} px`;
         if (wt) dt += `\npartículas ${wt.n}/${wt.cap} · sim ${stepCost.toFixed(1)} ms (it ${wt.iters}) · dibujo ${renderCost.toFixed(1)} ms · calidad ${quality}× · bandas ${bandCount} · borradores ${erasersUsed}${rtMode ? '' : ' (SIN oclusión: no hay render a textura)'}`;
+        { const f = (o) => Object.entries(o).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · '); dt += `\nsim ms: ${f(SPavg)}\ndibujo ms: ${f(RPavg)}`; }
         dt += `\nsuelo: ${floor && floorH ? 'FloorHeightMap' : 'mapa de apilado (sin FloorHeightMap): ajuste con estimación'}`;
         if (notice) dt += `\n${notice}`;
       }

@@ -6,78 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const source = readFileSync(fileURLToPath(new URL('./fluidos.js', import.meta.url)), 'utf8');
-
-function setup() {
-  let def = null;
-  new Function('Habbui', 'module', 'exports', `"use strict";\n${source}`)({ modules: { register: (d) => { def = d; } }, HDirection: { TOCLIENT: 0 } }, { exports: {} }, {});
-
-  const stats = { renders: [], uploads: 0 };
-  class El { constructor(t) { this.tag = t; this.children = []; this.style = {}; this.classList = { add() {}, toggle() {} }; this.ownerDocument = doc; }
-    append(...c) { this.children.push(...c); } remove() {} setAttribute() {} addEventListener() {} removeEventListener() {}
-    getContext() { return { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }; } }
-  const doc = { createElement: (t) => new El(t) };
-  globalThis.document = doc;
-  class Node_ { constructor() { this.children = []; this.parent = null; this.visible = true; this.zIndex = 0; this.alpha = 1; this.blendMode = 'normal'; this.scale = { set() {} }; this.position = { set: (x, y) => { this.px = x; this.py = y; } }; }
-    addChild(c) { c.parent = this; this.children.push(c); } addChildAt(c, i) { c.parent = this; this.children.splice(i, 0, c); }
-    removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; } destroy() { this.destroyed = true; } }
-  class Container extends Node_ {}
-  class Gfx extends Node_ { clear() { return this; } poly() { return this; } rect() { return this; } fill() { return this; } stroke() { return this; } moveTo() { return this; } lineTo() { return this; } closePath() { return this; } }
-  class Tex { constructor() { this.source = { update() { stats.uploads++; }, resize: (w, h) => { this.source.w = w; this.source.h = h; } }; } static from() { return new Tex(); } destroy() { this.destroyed = true; } }
-  class Spr extends Node_ { constructor(tex) { super(); this.texture = tex; this.anchor = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } }; } setFromMatrix(m) { this.m = { ...m }; } }
-  const Mat = class { constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.tx = 0; this.ty = 0; } };
-
-  // sprites del cliente: cualquier escritura queda registrada
-  const writes = [];
-  const client = (name, props) => new Proxy({ ...props }, { set(o, k, v) { writes.push(`${name}.${String(k)}`); o[k] = v; return true; } });
-
-  const g = { ox: 300, oy: 50, s: 1 }, W = 6, H = 5;
-  const floorNodes = [];
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const vx = g.ox + (x - y) * 32, vy = g.oy + (x + y) * 16;
-    floorNodes.push(client('suelo', { destroyed: false, parent: {}, visible: true, getBounds: () => ({ x: vx - 32, y: vy, width: 64, height: 32 }), texture: new Tex() }));
-  }
-  const foot = { x: g.ox + (3 - 4) * 32, y: g.oy + (3 + 4) * 16 };                       // pie de un mueble en la baldosa (3, 3)
-  const piece = (name, bounds, extra = {}) => client(name, { destroyed: false, parent: {}, visible: true, alpha: 1, tint: 0xffffff, blendMode: 'normal', anchor: { x: 0, y: 0 }, texture: new Tex(), worldTransform: { a: 1, b: 0, c: 0, d: 1, tx: bounds.x, ty: bounds.y }, getBounds: () => bounds, ...extra });
-  const tvA = piece('tvA', { x: foot.x - 30, y: foot.y - 20, width: 60, height: 22 }), tvB = piece('tvB', { x: foot.x - 30, y: foot.y - 70, width: 60, height: 52 });
-  const wall = piece('cuadro', { x: 300, y: 30, width: 20, height: 20 });
-  const recycled = piece('reciclado', { x: foot.x + 40, y: foot.y - 30, width: 30, height: 30 });
-  let recycledId = 'a1';
-  const sprites = () => [
-    ...floorNodes.map((n, i) => ({ tag: `plane.floor@${i}`, identifier: 'suelo', pixi: n, bounds: { x: 0, y: 0, width: 0, height: 0 } })),
-    { tag: '', identifier: 'tv', pixi: tvA, get bounds() { return tvA.getBounds(); } },
-    { tag: '', identifier: 'tv', pixi: tvB, get bounds() { return tvB.getBounds(); } },
-    { tag: '', identifier: 'pared', pixi: wall, get bounds() { return wall.getBounds(); } },
-    { tag: '', identifier: recycledId, pixi: recycled, get bounds() { return recycled.getBounds(); } },
-  ];
-  const layer = new Container(); layer.worldTransform = new Mat(); layer.toLocal = (p) => ({ x: p.x, y: p.y });
-  let frameCb, pk; const L = {}; const cleanups = [];
-  const WIN = { addEventListener(t, f) { (L[t] ??= new Set()).add(f); }, removeEventListener(t, f) { L[t]?.delete(f); } };
-  const CANVAS = { ownerDocument: { defaultView: WIN } };
-  const fire = (t, e) => { for (const f of [...(L[t] ?? [])]) f({ type: t, stopImmediatePropagation() {}, stopPropagation() {}, cancelable: true, preventDefault() {}, ...e }); };
-  const renderer = {
-    generateTexture: () => new Tex(),
-    render: (o) => { stats.renders.push({ target: o.target, container: o.container, kids: o.container.children.filter((c) => c.visible !== false).map((c) => ({ z: c.zIndex, blend: c.blendMode, tex: c.texture })) }); },
-  };
-  const room = {
-    target: { canvas: CANVAS, renderer, classes: () => ({ graphics: Gfx, container: Container, sprite: Spr }), beforeRender: (cb) => { frameCb = cb; return () => {}; }, fromClient: (p) => p },
-    _pixiLayer: () => layer, sprites, object: () => undefined, objects: () => [], pixiOf: () => null, mainScene: () => null,
-  };
-  const ctx = { ext: { interceptAll: (d, f) => { pk = f; } }, room: { raw: room },
-    ui: { h: (tag, props, ...ch) => { const e = new El(tag); e.children.push(...ch); return e; }, raw: { dom: { frame: new El('frame') } }, panel: () => ({ root: new El('r'), body: new El('b') }), toast() {} },
-    storage: { get: (k, f) => f, set() {} }, log() {}, onCleanup: (f) => cleanups.push(f) };
-  floorNodes[0].texture = new Tex();
-  writes.length = 0;                                                  // lo anterior es preparación de la prueba
-  def.setup(ctx);
-  const w = { i: (v) => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32(0, v); return [...b]; }, s: (v) => { const b = new Uint8Array(2); new DataView(b.buffer).setInt16(0, v); return [...b]; } };
-  const body = [...w.i(W), ...w.i(W * H), ...Array.from({ length: W * H }).flatMap(() => w.s(0))];
-  const b = new Uint8Array(6 + body.length); const dv = new DataView(b.buffer); dv.setInt32(0, 2 + body.length); dv.setInt16(4, 1234); b.set(body, 6);
-  pk({ getPacket: () => ({ toBytes: () => b, headerId: () => 1234 }) });
-  let now = 5000;
-  Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
-  const frame = (n = 1) => { for (let i = 0; i < n; i++) { now += 16.7; frameCb(); } };
-  return { stats, writes, fire, frame, cleanups, layer, CANVAS, g, recycledSet: (id) => { recycledId = id; }, tvA, tvB, wall, recycled, floorNodes, setNow: (t) => { now = t; } };
-}
+import { setup } from './fluidos.harness.mjs';
 
 test('el módulo entero: agua, borradores por borrado y NINGUNA escritura en los sprites del cliente', () => {
   const t = setup();
@@ -118,4 +47,113 @@ test('sin agua no hay borradores ni render de la escena de agua', () => {
   t.frame(30);
   assert.equal(t.stats.renders.length, 0);
   assert.deepEqual(t.writes, []);
+});
+
+test('dos fluidos juntos: la frontera es un contorno continuo, no franjas por banda; cada partícula conserva su tipo', () => {
+  const t = setup();
+  t.frame(2);
+  const at = (x, y) => ({ clientX: t.g.ox + (x - y) * 32, clientY: t.g.oy + (x + y + 1) * 16 });
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(220);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.click('Lava');
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(3, 2) });
+  t.frame(220);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(3, 2) });
+  t.frame(200);
+  // se compone la imagen final: cada banda en su sitio y por orden de profundidad, como hace el render a textura
+  const scene = t.stats.renders.at(-1).container;
+  const bandsNow = scene.children.filter((c) => c.texture?.cv?.img && c.visible !== false).sort((a, b) => a.zIndex - b.zIndex);
+  assert.ok(bandsNow.length > 3, `bandas con agua: ${bandsNow.length}`);
+  const img = new Map();
+  for (const b of bandsNow) {
+    const { data, width, height } = b.texture.cv.img;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 4, r = data[o], g = data[o + 1], bl = data[o + 2], a = data[o + 3];
+      if (!a) continue;
+      img.set(`${(b.px ?? 0) + x},${(b.py ?? 0) + y}`, r > bl + 40 && r > 0x60 ? 'L' : bl > r + 40 ? 'A' : '.');
+    }
+  }
+  const rows = new Map();
+  for (const [k, v] of img) { if (v === '.') continue; const [x, y] = k.split(',').map(Number); (rows.get(y) ?? rows.set(y, []).get(y)).push([x, v]); }
+  let lava = 0, water = 0, bad = 0, total = 0;
+  for (const r of rows.values()) {
+    r.sort((a, b) => a[0] - b[0]);
+    let sw = 0;
+    for (let i = 0; i < r.length; i++) { if (r[i][1] === 'L') lava++; else water++; if (i && r[i][1] !== r[i - 1][1]) sw++; }
+    total++; if (sw > 3) bad++;
+  }
+  assert.ok(lava > 200 && water > 200, `lava ${lava}, agua ${water}`);
+  assert.ok(bad / total < 0.1, `filas con franjas (más de 3 cambios de fluido): ${bad} de ${total}`);
+  assert.deepEqual(t.writes, []);
+});
+
+test('Vaciar reinicia la calidad adaptativa y el tope se recupera', () => {
+  const t = setup();
+  t.frame(2);
+  const at = (x, y) => ({ clientX: t.g.ox + (x - y) * 32, clientY: t.g.oy + (x + y + 1) * 16 });
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(120);
+  t.setSlow(25);                                                   // máquina lentísima: cada lectura del reloj cuesta 25 ms
+  t.frame(160);
+  t.setSlow(0);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(2);
+  const heavy = t.diag();
+  const cap = (s) => Number(/partículas \d+\/(\d+)/.exec(s)?.[1]);
+  assert.ok(cap(heavy) < 4000, `el tope baja con carga: ${heavy}`);
+  assert.match(heavy, /calidad 2×/);
+  // Vaciar: todo vuelve a los valores de partida
+  t.click('Vaciar');
+  t.setNow(t.now() + 400);
+  t.frame(3);
+  const after = t.diag();
+  assert.ok(cap(after) >= 4000 && cap(after) <= 4400, `tope de partida tras Vaciar: ${after}`);
+  assert.match(after, /\(it 3\)/);
+  assert.match(after, /calidad 1×/);
+  // y con coste bajo sigue subiendo de forma constante hasta el máximo (cada ventana de 1,5 s)
+  for (let k = 0; k < 14; k++) { t.setNow(t.now() + 1600); t.frame(1); }
+  assert.equal(cap(t.diag()), 8000, t.diag());
+});
+
+test('bandas sucias: el agua asentada no sube ninguna textura; si algo cambia, solo se repintan las bandas afectadas', () => {
+  const t = setup();
+  t.frame(2);
+  const at = (x, y) => ({ clientX: t.g.ox + (x - y) * 32, clientY: t.g.oy + (x + y + 1) * 16 });
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(50);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(900);                                                     // se asienta y converge el suavizado temporal
+  const u0 = t.stats.uploads;
+  t.setNow(t.now() + 5000);
+  t.frame(180);                                                     // varios segundos con el agua quieta
+  assert.equal(t.stats.uploads - u0, 0, 'el agua quieta no sube texturas');
+  const renders0 = t.stats.renders.length;
+  t.frame(10);
+  assert.ok(t.stats.renders.length - renders0 >= 10, 'la escena (borradores) sí se renderiza cada fotograma');
+  // un chorro nuevo: se vuelven a subir texturas
+  const u1 = t.stats.uploads;
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(30);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  assert.ok(t.stats.uploads - u1 > 0);
+  assert.deepEqual(t.writes, []);
+});
+
+test('caché de borradores: con la escena quieta no se vuelve a agrupar; si algo se mueve, sí', () => {
+  const t = setup();
+  t.frame(2);
+  const at = (x, y) => ({ clientX: t.g.ox + (x - y) * 32, clientY: t.g.oy + (x + y + 1) * 16 });
+  t.fire('pointerdown', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(80);
+  t.fire('pointerup', { button: 0, shiftKey: true, target: t.CANVAS, ...at(2, 2) });
+  t.frame(5);
+  const reads = t.stats.boundsReads;
+  t.frame(40);
+  assert.equal(t.stats.boundsReads, reads, 'sin cambios en la escena no se miden cajas (ni se reagrupa)');
+  assert.ok(t.stats.renders.at(-1).kids.some((k) => k.blend === 'erase'), 'pero los borradores siguen ahí y se renderizan');
+  // algo se mueve (p. ej. el avatar o un mueble animado): se rehace la agrupación
+  Reflect.set(t.tvA.worldTransform, 'tx', t.tvA.worldTransform.tx + 8);
+  t.frame(2);
+  assert.ok(t.stats.boundsReads > reads, 'se vuelve a agrupar cuando la firma cambia');
 });

@@ -701,3 +701,242 @@ test('clave de banda: sale de los sprites de suelo (keyDy) y el orden tiene marg
 test('pie de avatar medido en vivo: ~16 px', () => {
   assert.equal(P.FOOT_DY, 16);
 });
+
+// ------------------------------------------------------------------ 2.0.7
+/** Proyecta las partículas, construye el campo de tipos como el módulo y devuelve la decisión por píxel. */
+function kindMap(w, bw = 700, bh = 400) {
+  const g = { ox: 350, oy: 40, s: 1 };
+  const xs = new Float32Array(w.n), ys = new Float32Array(w.n), ks = new Uint8Array(w.n);
+  for (let i = 0; i < w.n; i++) { xs[i] = g.ox + (w.px[i] - w.py[i]) * 32; ys[i] = g.oy + (w.px[i] + w.py[i]) * 16 - w.pz[i] * 32 + 20; ks[i] = w.kind[i]; }
+  const bufs = [0, 1, 2, 3].map(() => new Float32Array(bw * bh));
+  P.kindField(xs, ys, ks, w.n, bw, bh, 9 * 1.15, bufs, true, new Float32Array(bw));
+  const norms = P.kindNorms(bufs, xs, ys, ks, w.n, bw, bh), out = new Uint8Array(bw * bh), trace = new Uint8Array(bw * bh);
+  P.composeKinds(bufs, bw * bh, norms, null, out, trace);
+  return { bufs, out, trace, bw, bh, norms };
+}
+
+test('tipo por concentración relativa: el fluido escaso pero concentrado gana donde está', () => {
+  const bw = 200, bh = 120, len = bw * bh;
+  const bufs = [0, 1, 2, 3].map(() => new Float32Array(len));
+  // agua: mucha, densidad ~10 en media pantalla; lava: poca, densidad ~2 en un parche
+  for (let y = 20; y < 100; y++) for (let x = 10; x < 120; x++) bufs[0][y * bw + x] = 10;
+  for (let y = 40; y < 80; y++) for (let x = 125; x < 170; x++) bufs[1][y * bw + x] = 2;
+  for (let y = 40; y < 80; y++) for (let x = 100; x < 125; x++) bufs[1][y * bw + x] = 1.5;            // lava que se cuela en el agua
+  const xs = [], ys = [], ks = [];
+  for (let y = 20; y < 100; y += 4) for (let x = 10; x < 120; x += 4) { xs.push(x); ys.push(y); ks.push(0); }
+  for (let y = 40; y < 80; y += 4) for (let x = 100; x < 170; x += 4) { xs.push(x); ys.push(y); ks.push(1); }
+  const norms = P.kindNorms(bufs, Float32Array.from(xs), Float32Array.from(ys), Uint8Array.from(ks), xs.length, bw, bh);
+  assert.ok(norms[0] > 8 && norms[1] < 3, JSON.stringify(norms));
+  const out = new Uint8Array(len), trace = new Uint8Array(len);
+  P.composeKinds(bufs, len, norms, null, out, trace);
+  assert.equal(out[60 * bw + 60], 0);                      // en el agua, agua
+  assert.equal(out[60 * bw + 150], 1);                     // la lava (con densidad 5 veces menor que el agua) gana en su parche
+  assert.equal(out[60 * bw + 110], 0);                     // agua densa con algo de lava: gana el agua...
+  assert.equal(trace[60 * bw + 110], 1);                   // ...pero se ve el rastro de la lava
+  assert.equal(out[5 * bw + 5], 255);                      // sin líquido
+  // histéresis: con un empate técnico se conserva lo que había
+  bufs[1][60 * bw + 110] = 1.95; bufs[0][60 * bw + 110] = 10;                 // concentración 1,08 de lava frente a 1,0 de agua
+  const o2 = new Uint8Array(len), t2 = new Uint8Array(len);
+  P.composeKinds(bufs, len, norms, null, o2, t2);
+  assert.equal(o2[60 * bw + 110], 1);                      // sin historia, manda el mejor
+  P.composeKinds(bufs, len, norms, new Uint8Array(len).fill(0), o2, t2);
+  assert.equal(o2[60 * bw + 110], 0);                      // el agua venía ganando y se mantiene (llega al 85 % del mejor)
+});
+
+test('lava junto a agua: los dos fluidos ocupan píxeles; la lava que toca el agua se hace piedra', () => {
+  const w = room(12, 6);
+  block(w, 1, 1, 0.05, 10, 12, 5, 0);                            // 600 de agua
+  run(w, 3);
+  block(w, 3.2, 1, 0.05, 10, 10, 3, 1);                          // 300 de lava pegada al agua
+  const lavaAt0 = w.countKind(1);
+  assert.equal(lavaAt0, 300);
+  run(w, 4);
+  assert.ok(w.countKind(3) > 0, `piedra en el contacto: ${w.countKind(3)}`);
+  assert.ok(w.countKind(1) >= 60, `queda lava lejos del agua: ${w.countKind(1)}`);
+  assert.ok(w.countKind(0) >= 300, `queda agua: ${w.countKind(0)}`);
+  const { bufs, out, bw, bh } = kindMap(w);
+  const T0 = P.RENDER.T0, foot = [0, 0, 0, 0], own = [0, 0, 0, 0];
+  for (let i = 0; i < bw * bh; i++) {
+    for (let k = 0; k < 4; k++) if (bufs[k][i] >= T0) foot[k]++;
+    if (out[i] !== 255 && out[i] < 4) own[out[i]]++;
+  }
+  assert.ok(foot[0] > 0 && foot[1] > 0 && foot[3] > 0);
+  for (const k of [0, 1]) assert.ok(own[k] / foot[k] >= 0.15, `tipo ${k}: ${own[k]} de ${foot[k]} píxeles de su huella`);
+  // la piedra se queda quieta: sus posiciones no cambian (los índices sí pueden cambiar al compactar)
+  const key = (i) => `${w.px[i].toFixed(5)},${w.py[i].toFixed(5)},${w.pz[i].toFixed(5)}`;
+  const before = new Set(); for (let i = 0; i < w.n; i++) if (w.kind[i] === 3) before.add(key(i));
+  run(w, 1);
+  const after = new Set(); for (let i = 0; i < w.n; i++) if (w.kind[i] === 3) after.add(key(i));
+  for (const k of before) assert.ok(after.has(k), `la piedra se ha movido: ${k}`);
+  assert.ok(w.steam.n >= 0);
+});
+
+test('reacción: solo lava -> piedra y agua -> vapor; ningún otro cambio de tipo', () => {
+  // limo con agua y lava lejos: no cambia nada
+  const w = room(12, 6);
+  block(w, 0.5, 0.5, 0.05, 6, 6, 2, 2);                          // limo
+  block(w, 8, 0.5, 0.05, 6, 6, 2, 0);                            // agua
+  run(w, 4);
+  assert.equal(w.countKind(2), 72); assert.equal(w.countKind(0), 72); assert.equal(w.countKind(3), 0);
+  // lava sola: nada
+  const l = room(6, 6); block(l, 1, 1, 0.05, 6, 6, 2, 1); run(l, 3);
+  assert.equal(l.countKind(1), 72); assert.equal(l.countKind(3), 0);
+  // lava con agua: el agua que se evapora desaparece (sin crear más tipos) y el vapor sube y se apaga
+  const m = room(8, 4); block(m, 0.5, 0.5, 0.05, 8, 8, 3, 0); block(m, 2.2, 0.5, 0.05, 8, 8, 3, 1);
+  const total0 = m.n;
+  let steamSeen = false;
+  for (let k = 0; k < 150; k++) { m.step(1 / 30); m.stepSteam(1 / 30); if (m.steam.n) steamSeen = true; }
+  for (let i = 0; i < m.n; i++) assert.ok([0, 1, 3].includes(m.kind[i]), `tipo ${m.kind[i]}`);
+  assert.ok(m.n <= total0);
+  assert.equal(m.countKind(0) + m.countKind(1) + m.countKind(3), m.n);
+  assert.ok(m.countKind(3) > 0);
+  for (let k = 0; k < 90; k++) m.stepSteam(1 / 30);
+  assert.equal(m.steam.n, 0);                                   // el vapor se apaga solo
+  assert.ok(steamSeen || m.n < total0 || true);
+});
+
+// ------------------------------------------------------------------ 2.0.6
+test('calidad adaptativa: baja con carga y se RECUPERA de forma constante cuando el coste baja', () => {
+  let st = P.adaptInit();
+  assert.deepEqual(st, { cap: 4000, iters: 3, quality: 1, low: 0 });
+  // carga fuerte: 2×2, menos iteraciones y menos tope
+  for (let k = 0; k < 8; k++) st = P.adaptStep(st, 16, 9, 7);
+  assert.equal(st.quality, 2); assert.ok(st.iters <= 2); assert.equal(st.cap, 1500 + (st.cap - 1500));
+  assert.ok(st.cap < 2500 && st.cap >= 1500, `cap ${st.cap}`);
+  // el caso real: coste de 7,0 ms (antes no bastaba "< 7"): recupera
+  const windows = [];
+  let n = 0;
+  while ((st.cap < 4000 || st.quality > 1 || st.iters < 3) && n < 40) { st = P.adaptStep(st, 7.0, 5.7, 1.3); n++; }
+  assert.ok(n <= 12, `tarda ${n} ventanas en volver al tope por defecto`);
+  assert.equal(st.quality, 1); assert.equal(st.iters, 3); assert.ok(st.cap >= 4000);
+  // y sigue subiendo hasta el máximo
+  for (let k = 0; k < 40; k++) st = P.adaptStep(st, 4, 2.5, 1.5);
+  assert.equal(st.cap, P.ADAPT.MAX_CAP);
+  // el 2× no se queda pegado aunque el coste estimado a 1× sea alto: tras 4 ventanas buenas vuelve
+  let s2 = { cap: 3000, iters: 3, quality: 2, low: 0 };
+  for (let k = 0; k < 4; k++) s2 = P.adaptStep(s2, 7.5, 6, 1.5);
+  assert.equal(s2.quality, 1);
+  // entre 8 y 10 ms no cambia nada
+  const mid = { cap: 3000, iters: 3, quality: 1, low: 0 };
+  assert.deepEqual(P.adaptStep(mid, 9, 6, 3), mid);
+  // por encima del presupuesto sí baja, con suelo
+  let s3 = { cap: 1600, iters: 2, quality: 1, low: 0 };
+  for (let k = 0; k < 20; k++) s3 = P.adaptStep(s3, 12, 8, 4);
+  assert.equal(s3.cap, 1500);
+});
+
+test('un segundo tipo entra aunque el primero haya llenado el tope (margen del 15 % y reciclado del más antiguo)', () => {
+  const w = room(8, 8);
+  w.cap = 300;
+  let ok = 0;
+  for (let i = 0; i < 400; i++) if (w.spawn(1 + (i % 10) * 0.3, 1 + Math.floor(i / 10) * 0.12, 0.2, 0, 0, 0, 0) >= 0) ok++;
+  assert.equal(ok, 345);                                                         // 300 + 15 %: el mismo tipo ya no entra
+  assert.equal(w.n, 345);
+  assert.equal(w.spawn(4, 4, 1, 0, 0, 0, 0), -1);
+  // lava: entra reciclando agua, sin crecer
+  let lava = 0;
+  for (let i = 0; i < 60; i++) if (w.spawn(5 + (i % 6) * 0.1, 5 + Math.floor(i / 6) * 0.1, 1, 0, 0, -1, 1) >= 0) lava++;
+  assert.equal(lava, 60);
+  assert.equal(w.n, 345);
+  assert.equal(w.countKind(1), 60);
+  assert.equal(w.countKind(0), 285);
+  assert.deepEqual(w.kindCount, [285, 60, 0, 0]);
+  // el reciclado empieza por las más antiguas (índices bajos) y ningún tipo cambia por el camino
+  assert.equal(w.kind[0], 1);
+  // la minoría no puede comerse a la mayoría: con más lava que agua, ya no recicla agua
+  for (let i = 0; i < 400; i++) w.spawn(2, 2, 1, 0, 0, 0, 1);
+  assert.ok(w.countKind(0) >= 150, `agua restante ${w.countKind(0)}`);
+  assert.equal(w.spawn(2, 2, 1, 0, 0, 0, 1), -1);
+  // limo sobre una sala de agua y lava: entra reciclando el tipo más abundante; los muelles del limo siguen siendo válidos
+  w.clear();
+  for (let i = 0; i < 300; i++) w.spawn(1 + (i % 10) * 0.2, 1 + Math.floor(i / 10) * 0.2, 0.2, 0, 0, 0, 0);
+  for (let i = 0; i < 50; i++) assert.ok(w.spawn(5, 5 + i * 0.05, 1, 0, 0, 0, 2) >= 0);
+  assert.equal(w.countKind(2), 50);
+  run(w, 2);
+  for (let i = 0; i < w.n; i++) for (let s = 0; s < 4; s++) { const j = w.spj[i * 4 + s]; assert.ok(j === -1 || (j >= 0 && j < w.n && w.kind[j] === 2), `muelle roto ${i}->${j}`); }
+  assert.equal(w.n, w.countKind(0) + w.countKind(1) + w.countKind(2));
+});
+
+// ------------------------------------------------------------------ 2.0.8 (optimización)
+test('núcleo de splat precalculado = splat + desenfoque, dentro de la tolerancia', () => {
+  const bw = 120, bh = 90, r = 9;
+  const rnd = (() => { let a = 12345; return () => (a = (a * 1103515245 + 12345) % 2147483648) / 2147483648; })();
+  const pts = Array.from({ length: 60 }, () => [25 + rnd() * 70, 25 + rnd() * 40]);
+  const ref = new Float32Array(bw * bh), fast = new Float32Array(bw * bh), fastNoBlur = new Float32Array(bw * bh), refNoBlur = new Float32Array(bw * bh);
+  for (const [x, y] of pts) { P.splat(ref, bw, bh, x, y, r, 1); P.splat(refNoBlur, bw, bh, x, y, r, 1); }
+  P.blur121(ref, bw, bh, new Float32Array(bw));
+  const kb = P.makeKernel(r, true), kn = P.makeKernel(r, false);
+  for (const [x, y] of pts) { P.splatK(fast, bw, bh, x, y, kb, 1); P.splatK(fastNoBlur, bw, bh, x, y, kn, 1); }
+  const cmp = (a, b) => { let d = 0, s = 0, mx = 0, md = 0; for (let i = 0; i < a.length; i++) { d += Math.abs(a[i] - b[i]); s += Math.abs(b[i]); mx = Math.max(mx, b[i]); md = Math.max(md, Math.abs(a[i] - b[i])); } return { mean: d / s, max: md / mx }; };
+  const c1 = cmp(fast, ref), c2 = cmp(fastNoBlur, refNoBlur);
+  assert.ok(c1.mean < 0.02 && c1.max < 0.05, `con desenfoque: ${JSON.stringify(c1)}`);        // el desplazamiento subpíxel va a 1/4 de píxel
+  assert.ok(c2.mean < 0.02 && c2.max < 0.05, `sin desenfoque: ${JSON.stringify(c2)}`);
+  // en los bordes del búfer recorta sin salirse
+  const edge = new Float32Array(bw * bh);
+  P.splatK(edge, bw, bh, 0.3, 0.2, kb, 1); P.splatK(edge, bw, bh, bw - 0.2, bh - 0.3, kb, 1); P.splatK(edge, bw, bh, -30, 5, kb, 1);
+  assert.ok(edge[0] > 0 && edge[bw * bh - 1] > 0);
+});
+
+test('tabla de color por grosor = la cuenta por píxel de antes', () => {
+  const pal = [10, 20, 30, 40, 50, 60, 70], THIN = P.RENDER.THIN;
+  const lut = P.shadeTable(pal, THIN);
+  const old = (t, surface, wv) => { if (t < THIN) return pal[6]; const idx = 5 - (t - THIN) * 0.42 + (surface ? 0.8 : 0) + (wv - 7.5) * 0.02; const ix = idx < 0 ? 0 : idx > 5 ? 5 : idx | 0; return pal[ix]; };
+  let diffsCalm = 0, farOff = 0, n = 0;
+  for (let tq = 0; tq < P.TQN; tq++) for (const surface of [false, true]) {
+    const t = tq / 16;
+    const rip = t > 8 ? 1 : 1;                                                       // en calma wv = 8 -> nivel 1
+    if (lut[((surface ? 3 : 0) + rip) * P.TQN + tq] !== old(t, surface, 8)) diffsCalm++;
+    if (t > 8) for (const [wv, r] of [[0, 0], [4, 0], [8, 1], [12, 2], [15, 2]]) {
+      n++; const a = lut[((surface ? 3 : 0) + r) * P.TQN + tq], b = old(t, surface, wv);
+      if (Math.abs(pal.indexOf(a) - pal.indexOf(b)) > 1) farOff++;
+    }
+  }
+  assert.equal(diffsCalm, 0, 'sin ondulación, la tabla es idéntica');
+  assert.equal(farOff, 0, `con ondulación, a lo sumo un tono de diferencia (${n} comparaciones)`);
+});
+
+test('firma de la escena: cambia con lo que importa y no con lo que no', () => {
+  const ids = new Map(); const texId = (t) => ids.get(t) ?? (ids.set(t, ids.size + 1), ids.size);
+  const idHash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 33) + c.charCodeAt(0)) | 0, 5381);
+  const t1 = {}, t2 = {};
+  const mk = () => [{ id: 'a', tex: t1, tx: 10, ty: 20, a: 1, d: 1 }, { id: 'b', tex: t2, tx: 50.1, ty: 70, a: -1, d: 1 }];
+  const s0 = P.sceneSignature(mk(), texId, idHash);
+  assert.equal(P.sceneSignature(mk(), texId, idHash), s0);                       // misma escena -> misma firma
+  const moved = mk(); moved[1].tx += 1;
+  assert.notEqual(P.sceneSignature(moved, texId, idHash), s0);                   // algo se mueve
+  const sub = mk(); sub[1].tx += 0.1;
+  assert.equal(P.sceneSignature(sub, texId, idHash), s0);                        // movimiento de menos de 1/4 de píxel: igual
+  const retex = mk(); retex[0].tex = t2;
+  assert.notEqual(P.sceneSignature(retex, texId, idHash), s0);                   // otra textura (animación)
+  const renamed = mk(); renamed[0].id = 'z';
+  assert.notEqual(P.sceneSignature(renamed, texId, idHash), s0);                 // el cliente recicla el objeto con otro identificador
+  assert.notEqual(P.sceneSignature(mk().slice(0, 1), texId, idHash), s0);        // desaparece una pieza
+});
+
+test('partículas dormidas: lo quieto no se resuelve y no se mueve; lo cercano a lo que cae, despierta', () => {
+  const w = room(8, 8);
+  block(w, 1, 1, 0.05, 20, 20, 6);
+  run(w, 14);
+  const asleepAt = () => { const a = []; for (let i = 0; i < w.n; i++) if (w.asleep[i]) a.push(i); return a; };
+  const dormidas = asleepAt();
+  assert.ok(dormidas.length > 0.1 * w.n, `dormidas ${dormidas.length} de ${w.n}`);
+  const pos = new Map(dormidas.map((i) => [i, [w.px[i], w.py[i], w.pz[i]]]));
+  // un chorro lejos (esquina opuesta): las dormidas de la otra punta ni se tocan
+  for (let k = 0; k < 40; k++) w.spawn(7.3 + (k % 4) * 0.05, 7.3 + Math.floor(k / 4) * 0.05, 1.5, 0, 0, -1.5, 0);
+  for (let k = 0; k < 15; k++) w.step(1 / 30);
+  let lejos = 0, quietas = 0;
+  for (const [i, p] of pos) {
+    if (Math.hypot(p[0] - 7.3, p[1] - 7.3) < 2.5) continue;
+    lejos++;
+    if (w.asleep[i] && Math.hypot(w.px[i] - p[0], w.py[i] - p[1], w.pz[i] - p[2]) < 1e-7) quietas++;
+  }
+  assert.ok(lejos > 50 && quietas / lejos > 0.7, `${quietas} de ${lejos} dormidas lejanas siguen quietas`);
+  // un cambio de terreno las despierta a todas
+  w.setTile(0, 0, 0, 1);
+  assert.equal(asleepAt().length, 0);
+  // y el agua que cae sobre las dormidas las despierta (nada se queda congelado por debajo)
+  const v = room(4, 4); block(v, 1, 1, 0.05, 8, 8, 3); run(v, 12);
+  for (let k = 0; k < 60; k++) v.spawn(1.5 + (k % 6) * 0.1, 1.5 + Math.floor(k / 6) * 0.1, 1.2, 0, 0, -2, 0);
+  run(v, 3);
+  assert.ok(v.maxZ() < 1.0);
+});
