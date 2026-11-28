@@ -116,6 +116,15 @@
 
     /* Habbui Studio: el menú de verdad, en pequeño, con interruptores que funcionan. */
     .studio { background: linear-gradient(180deg, #ffffff05, transparent 70%); }
+    /* Módulo destacado: vídeo del módulo funcionando y cómo instalarlo. */
+    .showcase-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; }
+    .showcase video { display: block; width: 100%; height: auto; aspect-ratio: 680 / 460; border-radius: 14px; border: 1px solid var(--line);
+      background: #000; image-rendering: pixelated; box-shadow: 0 28px 70px -32px rgba(0,0,0,.75); }
+    .showcase h2 { display: flex; align-items: baseline; gap: 12px; }
+    .showcase .tag { font: 600 12px var(--mono); color: var(--brand2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; }
+    .showcase ol { margin: 18px 0 20px; padding-left: 20px; color: var(--muted); }
+    .showcase ol li { margin: 4px 0; }
+    .showcase kbd { font: 12px var(--mono); color: var(--text); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
     .studio-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 40px 64px; align-items: center; }
     .studio-copy .sub { margin-bottom: 20px; }
     .studio-menu { --hb-line: rgba(255,255,255,.12); --hb-line-soft: rgba(255,255,255,.07); --hb-muted: #a3adc8; --hb-faint: #7d88a6;
@@ -160,7 +169,7 @@
     footer .wrap { display: grid; gap: 10px; }
 
     @media (max-width: 860px) {
-      .hero, .two, .layers-grid, .studio-grid { grid-template-columns: 1fr; }
+      .hero, .two, .layers-grid, .studio-grid, .showcase-grid { grid-template-columns: 1fr; }
       .stack-wrap { justify-content: center; } .stack { max-width: 140px; }
       .layers-head { margin-bottom: 8px; }
       nav a { display: none; }
@@ -303,6 +312,25 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       </div>
     </section>
 
+    <section class="showcase">
+      <div class="wrap showcase-grid">
+        <video id="fluid-video" autoplay muted loop playsinline preload="none" poster="media/fluidos.jpg" width="680" height="460" aria-label="Fluidos">
+          <source src="media/fluidos.webm" type="video/webm">
+          <source src="media/fluidos.mp4" type="video/mp4">
+        </video>
+        <div>
+          <h2><span data-i18n="fluid.title"></span><span class="tag">v2.0</span></h2>
+          <p class="sub" data-i18n="fluid.sub"></p>
+          <ol>
+            <li data-i18n-html="fluid.step1"></li>
+            <li data-i18n="fluid.step2"></li>
+            <li data-i18n-html="fluid.step3"></li>
+          </ol>
+          <a class="more" href="https://github.com/denio4321/habbui/blob/main/examples/modules/fluidos.js" data-i18n="fluid.source"></a>
+        </div>
+      </div>
+    </section>
+
     <section>
       <div class="wrap support">
         <p data-i18n="support.text"></p>
@@ -350,6 +378,12 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.own': 'Un archivo <code>.js</code> que se instala desde el menú. Lo que registra a través de <code>ctx</code> se limpia solo al apagarlo.',
         'studio.guide': 'Cómo escribir módulos y extensiones',
         'studio.install': 'Instalar módulo',
+        'fluid.title': 'Fluidos',
+        'fluid.sub': 'Un módulo de ejemplo: agua, lava o limo hechos de miles de partículas. Llenan la sala, caen por las escaleras, rodean los muebles y se apartan al paso de los avatares. Solo lo ves tú.',
+        'fluid.step1': 'Abre el menú de Habbui Studio con <kbd>Alt+H</kbd>.',
+        'fluid.step2': 'En «Módulos oficiales», instala Fluidos.',
+        'fluid.step3': 'Entra en una sala y pulsa <kbd>Mayús</kbd> + clic en el suelo para verter.',
+        'fluid.source': 'Ver el código del módulo',
         'studio.installed': 'instalado',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
         'support.text': 'Habbui es gratis y de código abierto. Si te sirve y quieres apoyarlo, puedes hacerlo en Ko-fi.',
@@ -387,6 +421,12 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.own': 'A <code>.js</code> file installed from the menu. Whatever it registers through <code>ctx</code> is cleaned up when you turn it off.',
         'studio.guide': 'How to write modules and extensions',
         'studio.install': 'Install module',
+        'fluid.title': 'Fluids',
+        'fluid.sub': 'An example module: water, lava or slime made of thousands of particles. They fill the room, pour down stairs, flow around furniture and part around walking avatars. Only you can see it.',
+        'fluid.step1': 'Open the Habbui Studio menu with <kbd>Alt+H</kbd>.',
+        'fluid.step2': 'Under “Módulos oficiales”, install Fluidos.',
+        'fluid.step3': 'Enter a room and <kbd>Shift</kbd> + click the floor to pour.',
+        'fluid.source': 'View the module source',
         'studio.installed': 'installed',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.md',
         'support.text': 'Habbui is free and open source. If it is useful to you and you want to support it, you can do so on Ko-fi.',
@@ -424,6 +464,12 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         'studio.own': 'Um arquivo <code>.js</code> instalado pelo menu. O que ele registra pelo <code>ctx</code> é limpo quando você o desliga.',
         'studio.guide': 'Como escrever módulos e extensões',
         'studio.install': 'Instalar módulo',
+        'fluid.title': 'Fluidos',
+        'fluid.sub': 'Um módulo de exemplo: água, lava ou gosma feitas de milhares de partículas. Enchem o quarto, descem escadas, contornam os móveis e se afastam dos avatares. Só você vê.',
+        'fluid.step1': 'Abra o menu do Habbui Studio com <kbd>Alt+H</kbd>.',
+        'fluid.step2': 'Em “Módulos oficiales”, instale o Fluidos.',
+        'fluid.step3': 'Entre num quarto e use <kbd>Shift</kbd> + clique no chão para despejar.',
+        'fluid.source': 'Ver o código do módulo',
         'studio.installed': 'instalado',
         'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.pt.md',
         'support.text': 'O Habbui é gratuito e de código aberto. Se ele te ajuda e você quiser apoiar, pode fazer isso no Ko-fi.',
@@ -512,7 +558,7 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       const show = () => v.classList.add('ready');
       // El póster o el primer fotograma ya están: se revela. Si tarda, se enseña igual al segundo y medio.
       if (v.readyState >= 2) show(); else { v.addEventListener('loadeddata', show, { once: true }); setTimeout(show, 1500); }
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); v.pause(); }
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); v.pause(); const f = document.getElementById('fluid-video'); f.removeAttribute('autoplay'); f.pause(); }
     }
   </script>
 </body>
