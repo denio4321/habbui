@@ -1,0 +1,294 @@
+<!doctype html>
+<!-- Generada por scripts/privacy.mjs: no se edita a mano. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Habbui Studio</title>
+  <meta name="description" content="Política de privacidad de Habbui Studio, la extensión de Chrome para el cliente HTML5 de Habbo.">
+  <meta property="og:title" content="Habbui Studio · Privacidad">
+  <meta property="og:description" content="Habbui Studio no recoge, vende ni comparte datos personales.">
+  <meta property="og:url" content="https://habbui.deniolabs.dev/privacidad/">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1220">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="preload" href="../fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    document.documentElement.classList.add('js');
+    // El tema se fija antes de pintar: lo guardado (light | dark) o, si no hay nada, el del sistema.
+    (() => {
+      const root = document.documentElement, mq = matchMedia('(prefers-color-scheme: dark)');
+      let saved = null;
+      try { saved = localStorage.getItem('habbui:theme'); } catch { /* sin almacenamiento */ }
+      if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
+      const eff = () => root.dataset.theme || (mq.matches ? 'dark' : 'light');
+      const sync = () => {
+        root.dataset.eff = eff();
+        // Con una elección guardada el color de la barra la manda la página, no el sistema
+        for (const m of document.querySelectorAll('meta[name="theme-color"]')) { m.content = eff() === 'dark' ? '#0e1220' : '#ffffff'; if (root.dataset.theme) m.removeAttribute('media'); }
+      };
+      window.__theme = { eff, sync };
+      mq.addEventListener('change', sync);
+      addEventListener('DOMContentLoaded', sync);
+      sync();
+    })();
+  </script>
+  <link rel="canonical" href="https://habbui.deniolabs.dev/privacy/">
+  <link rel="alternate" hreflang="es" href="https://habbui.deniolabs.dev/privacidad/">
+  <link rel="alternate" hreflang="en" href="https://habbui.deniolabs.dev/privacy/">
+  <link rel="alternate" hreflang="pt-BR" href="https://habbui.deniolabs.dev/privacidade/">
+  <style>
+    @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap; src: url(../fonts/bricolage-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap; src: url(../fonts/bricolage-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(../fonts/instrument-sans-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(../fonts/instrument-sans-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(../fonts/jetbrains-mono-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(../fonts/jetbrains-mono-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "Instrument Sans Fallback"; src: local("Arial"); size-adjust: 98%; ascent-override: 94%; descent-override: 24%; line-gap-override: 0%; }
+    @font-face { font-family: "Bricolage Grotesque Fallback"; src: local("Arial"); size-adjust: 96%; ascent-override: 96%; descent-override: 25%; line-gap-override: 0%; }
+    @font-face { font-family: "JetBrains Mono Fallback"; src: local("Courier New"); size-adjust: 100%; ascent-override: 102%; descent-override: 30%; line-gap-override: 0%; }
+    /* Tema claro por defecto. El oscuro sale de prefers-color-scheme o del botón de la cabecera (data-theme en <html>). */
+    :root {
+      --bg: #ffffff; --surface: #f6f7fb; --line: #e6e8ef; --ink: #161a26; --text: #3d4456; --muted: #6b7385;
+      --accent: #4b5fd6; --accent-hover: #3d4fc0; --accent-soft: #eef0fd; --on-accent: #ffffff;
+      --in: #1f7fb8; --out: #b7791f; --in-text: #176a9e; --out-text: #8a5a0c;
+      --card: #ffffff; --bar: #ffffff; --field: #ffffff; --field-line: #cfd3e2; --field-line-hover: #aeb4c9; --btn-line: #cfd3e2; --ring: #dfe3fb;
+      --btn-ink: #161a26; --btn-ink-text: #ffffff; --btn-ink-hover: #2a3045;
+      --header-bg: rgba(255, 255, 255, .94); --err: #b42318; --sel: #d9defa; --thumb: #d3d7e6; --thumb-hover: #b8bed4; --scroll: #c4c9dc; --add-line: #c4c9dc; --kbd-bg: #ffffff;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%23e6e8ef' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(22, 26, 38, .17); --floor-b: rgba(22, 26, 38, .06);
+      --shadow: 0 1px 2px rgba(22, 26, 38, .05), 0 12px 28px -14px rgba(22, 26, 38, .16);
+      --stack-base: #ffffff; --slab-l: 52%; --slab-r: 30%; --stack-shadow: rgba(22, 26, 38, .08);
+      --k: #6d3fc8; --s: #1a7a3a; --c: #5f6779; --f: #1f6fa8;
+      --hb-light-ink: var(--ink); --hb-light-muted: var(--muted); --hb-light-line: var(--line); --hb-light-accent: var(--accent); --hb-light-danger: var(--err);
+      --sans: "Instrument Sans", "Instrument Sans Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --display: "Bricolage Grotesque", "Bricolage Grotesque Fallback", "Instrument Sans", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "Cascadia Code", Consolas, monospace;
+      --ease: cubic-bezier(.16, 1, .3, 1);
+      --header: 64px;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    /* Luz sobre fondo oscuro: un poco más de interlínea y de espacio entre letras */
+    html[data-eff="dark"] body { line-height: 1.7; letter-spacing: .004em; }
+    html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header) + 16px); scrollbar-color: var(--scroll) var(--bg); }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); font-optical-sizing: auto; caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    ::selection { background: var(--sel); color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    code, pre, kbd { font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 12px; height: 12px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 8px; border: 3px solid var(--bg); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--thumb-hover); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+    /* ---------- cabecera ---------- */
+    header { position: sticky; top: 0; z-index: 20; height: var(--header); background: var(--header-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 100%; max-width: 1280px; }
+    .logo { display: flex; align-items: center; gap: 10px; font: 700 20px var(--display); letter-spacing: -.01em; color: var(--ink); }
+    .logo:hover { text-decoration: none; }
+    .logo img { image-rendering: pixelated; }
+    nav { margin-left: auto; display: flex; align-items: center; gap: 28px; font-size: 15px; font-weight: 500; }
+    nav a { color: var(--text); }
+    nav a:hover { color: var(--accent); text-decoration: none; }
+    .tools { display: flex; align-items: center; gap: 6px; }
+    .lang { display: flex; align-items: center; gap: 2px; }
+    .lang button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 6px; min-height: 32px; box-sizing: border-box; display: grid; place-items: center; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--muted); transition: color .15s, background-color .15s; }
+    .lang button:hover { color: var(--ink); }
+    .lang button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+    .lang button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn { all: unset; cursor: pointer; box-sizing: border-box; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: color .15s, background-color .15s; }
+    .theme-btn:hover { color: var(--ink); background: var(--surface); }
+    .theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .theme-btn .i-sun { display: none; }
+    html[data-eff="dark"] .theme-btn .i-sun { display: block; }
+    html[data-eff="dark"] .theme-btn .i-moon { display: none; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 20px; height: 46px; border-radius: 10px; font: 600 15px var(--sans); border: 1px solid var(--btn-line); color: var(--ink); background: transparent; cursor: pointer;
+      transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease); }
+    .btn:hover { text-decoration: none; border-color: var(--ink); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .btn.ink { background: var(--btn-ink); border-color: var(--btn-ink); color: var(--btn-ink-text); }
+    .btn.ink:hover { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .45); }
+    .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn.accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .install { margin: 22px 0 0; }
+    .install button { all: unset; cursor: pointer; font: 500 13px var(--mono); color: var(--text); padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); transition: border-color .15s, color .15s; }
+    .install button:hover { border-color: var(--field-line-hover); color: var(--ink); }
+    .install button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .btn.soon { background: var(--surface); border-color: var(--line); color: var(--text); cursor: not-allowed; }
+    .btn.soon:hover { border-color: var(--line); box-shadow: none; background: var(--surface); }
+    .btn.soon:active { transform: none; }
+    .soon-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+    .pc-note { display: none; margin: 14px 0 0; font-size: 14px; color: var(--text); }
+
+    footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); text-align: center; }
+    footer .wrap { display: grid; gap: 10px; justify-items: center; }
+    footer .wrap > div { max-width: 70ch; text-wrap: balance; }
+    nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+    footer .wrap { max-width: 1200px; }
+    .doc { max-width: 720px; margin: 0 auto; padding: 56px 24px 96px; }
+    .doc h1 { margin: 0 0 8px; font-family: var(--display); font-weight: 700; font-size: clamp(32px, 4vw, 42px); line-height: 1.1; letter-spacing: -.02em; color: var(--ink); text-wrap: balance; }
+    .doc .date { margin: 0 0 32px; font-size: 14px; color: var(--muted); }
+    .doc h2 { margin: 44px 0 10px; font-family: var(--display); font-weight: 650; font-size: 22px; line-height: 1.25; letter-spacing: -.01em; color: var(--ink); text-wrap: balance; }
+    .doc p, .doc li { max-width: 68ch; text-wrap: pretty; }
+    .doc p { margin: 0 0 14px; }
+    .doc ul { margin: 0 0 14px; padding-left: 22px; }
+    .doc li { margin-bottom: 8px; }
+    .doc li::marker { color: var(--muted); }
+    .doc strong { color: var(--ink); font-weight: 600; }
+    .doc code { font: 400 .9em var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+    .doc a { text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+    @media (max-width: 640px) { nav { gap: 12px; } nav a.opt { display: none; } header .wrap { gap: 12px; } .doc { padding-top: 40px; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .lang button, .theme-btn { transition: none; } }
+    @media (max-width: 640px) { .lang button { min-width: 40px; min-height: 40px; } .theme-btn { width: 40px; height: 40px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="logo" href="../"><img src="../icon.svg" width="28" height="28" alt="">Habbui</a>
+      <nav aria-label="Principal">
+        <a href="../modulos/" data-i18n="nav.modules">Módulos</a>
+        <a class="opt" id="docs" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="nav.docs">Docs</a>
+        <a class="opt" href="../demo/" data-i18n="nav.demo">Demo</a>
+        <a class="opt" href="https://github.com/denio4321/habbui">GitHub</a>
+        <div class="tools">
+          <div class="lang" role="group" aria-label="Idioma / Language">
+            <button type="button" data-lang="es">ES</button>
+            <button type="button" data-lang="en">EN</button>
+            <button type="button" data-lang="pt">PT</button>
+          </div>
+          <button class="theme-btn" id="theme" type="button" aria-pressed="false" aria-label="Tema oscuro" data-i18n-aria="nav.theme">
+            <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+            <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="doc">
+    <h1 id="t">Habbui Studio privacy policy</h1>
+    <p class="date" id="d">Last updated: 29 November 2026</p>
+    <div id="b">
+<h2>1. Who is responsible</h2>
+<p>Habbui Studio is the Chrome extension of the Habbui project (<a href="https://habbui.deniolabs.dev">habbui.deniolabs.dev</a>), published by <strong>deniolabs</strong>. For any question about this policy, write to <a href="mailto:contact@deniolabs.dev">contact@deniolabs.dev</a>.</p>
+<h2>2. Summary</h2>
+<p>Habbui Studio <strong>does not collect, sell or share personal data</strong>. It has no analytics, no ads and no tracking of any kind.</p>
+<h2>3. What is stored in your browser</h2>
+<p>Studio stores the following in your browser, in the extension's own storage (<code>chrome.storage</code>):</p>
+<ul>
+<li>your settings;</li>
+<li>the modules you installed and their code;</li>
+<li>whether each module is on or off;</li>
+<li>a cache of the client's packet names.</li>
+</ul>
+<p>None of this leaves your device, except as listed in the next section.</p>
+<h2>4. Network requests and what each one carries</h2>
+<ul>
+<li><strong><code>api.sulek.dev</code></strong>: Studio downloads the public table of packet names for the client version you are using. This service receives the client version.</li>
+<li><strong><code>habbui.deniolabs.dev</code></strong>: the module catalogue, the signed registry and the revocation list come from here. The site is currently served through GitHub Pages behind Cloudflare, which process IP addresses under their own policies.</li>
+<li><strong>The URLs of modules you choose to install</strong>: Studio sends the request to the servers behind those URLs.</li>
+</ul>
+<h2>5. Third-party modules</h2>
+<p>Third-party modules are independent code that you choose. They run inside the game page with your session and may handle game data. Studio shows you their code and asks for your consent before installing them. Habbui is not responsible for third-party modules.</p>
+<h2>6. Limited Use</h2>
+<p>The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
+<h2>7. Not affiliated with Sulake</h2>
+<p>Habbui is an independent project. It is not affiliated with, sponsored or approved by Sulake Oy. Habbo is a trademark of Sulake Oy.</p>
+<h2>8. Changes and how to delete your data</h2>
+<p>If this policy changes, the new version will be published here with the date of the last update.</p>
+<p>To delete your data, uninstall the modules you no longer want or remove the extension: Chrome then deletes what Studio stored. Studio keeps nothing on our servers.</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div><span data-i18n="footer.by"></span> <a href="https://github.com/denio4321">denio4321</a> · <a href="https://deniolabs.dev">deniolabs</a> · MIT</div>
+      <div data-i18n="footer.disclaimer"></div>
+    </div>
+  </footer>
+
+  <script>
+    // Texto de la política en es/en/pt. La ruta (/privacidad/, /privacy/, /privacidade/) fija el idioma de entrada; ?lang= y los botones lo cambian.
+    const T = {"es":{"meta.title":"Privacidad · Habbui Studio","nav.modules":"Módulos","nav.docs":"Docs","nav.demo":"Demo","nav.theme":"Tema oscuro","guideHref":"https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md","footer.by":"Hecho por","footer.disclaimer":"Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo no permiten herramientas que modifiquen el cliente: úsalo bajo tu responsabilidad.","title":"Política de privacidad de Habbui Studio","date":"Última actualización: 29 de noviembre de 2026","body":"\n<h2>1. Quién es el responsable<\/h2>\n<p>Habbui Studio es la extensión de Chrome del proyecto Habbui (<a href=\"https://habbui.deniolabs.dev\">habbui.deniolabs.dev<\/a>), publicada por <strong>deniolabs<\/strong>. Para cualquier duda sobre esta política, escribe a <a href=\"mailto:contact@deniolabs.dev\">contact@deniolabs.dev<\/a>.<\/p>\n<h2>2. Resumen<\/h2>\n<p>Habbui Studio <strong>no recoge, vende ni comparte datos personales<\/strong>. No incluye analítica, publicidad ni seguimiento de ningún tipo.<\/p>\n<h2>3. Qué se guarda en tu navegador<\/h2>\n<p>Studio guarda en tu navegador, en el almacenamiento de la propia extensión (<code>chrome.storage<\/code>):<\/p>\n<ul>\n<li>tus ajustes;<\/li>\n<li>los módulos que has instalado y su código;<\/li>\n<li>si cada módulo está activado o desactivado;<\/li>\n<li>una caché con los nombres de los paquetes del cliente.<\/li>\n<\/ul>\n<p>Nada de esto sale de tu dispositivo, salvo lo que se indica en el apartado siguiente.<\/p>\n<h2>4. Conexiones de red y qué lleva cada una<\/h2>\n<ul>\n<li><strong><code>api.sulek.dev<\/code><\/strong>: Studio descarga de aquí la tabla pública de nombres de paquetes de la versión del cliente que estás usando. Este servicio recibe la versión del cliente.<\/li>\n<li><strong><code>habbui.deniolabs.dev<\/code><\/strong>: de aquí salen el catálogo de módulos, el registro firmado y la lista de revocaciones. Ahora mismo el sitio se sirve con GitHub Pages detrás de Cloudflare, que procesan direcciones IP según sus propias políticas.<\/li>\n<li><strong>Las direcciones de los módulos que decidas instalar<\/strong>: Studio hace la petición a los servidores de esas direcciones.<\/li>\n<\/ul>\n<h2>5. Módulos de terceros<\/h2>\n<p>Los módulos de terceros son código independiente que eliges tú. Se ejecutan dentro de la página del juego, con tu sesión, y pueden manejar datos del juego. Studio te muestra su código y te pide consentimiento antes de instalarlos. Habbui no se hace responsable de los módulos de terceros.<\/p>\n<h2>6. Uso limitado de los datos (Limited Use)<\/h2>\n<p>El uso de la información recibida de las API de Chrome se ajusta a la Política de datos de usuario de Chrome Web Store, incluidos los requisitos de Uso limitado.<\/p>\n<p lang=\"en\">The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.<\/p>\n<h2>7. Sin relación con Sulake<\/h2>\n<p>Habbui es un proyecto independiente. No tiene relación con Sulake Oy, ni está patrocinado ni aprobado por ella. Habbo es una marca de Sulake Oy.<\/p>\n<h2>8. Cambios y cómo borrar tus datos<\/h2>\n<p>Si esta política cambia, se publicará aquí con la fecha de la última actualización.<\/p>\n<p>Para borrar tus datos, desinstala los módulos que ya no quieras o elimina la extensión: Chrome borra entonces lo que Studio guardó. Studio no conserva nada en nuestros servidores.<\/p>"},"en":{"meta.title":"Privacy · Habbui Studio","nav.modules":"Modules","nav.docs":"Docs","nav.demo":"Demo","nav.theme":"Dark theme","guideHref":"https://github.com/denio4321/habbui/blob/main/docs/extensions.md","footer.by":"Made by","footer.disclaimer":"Independent project, not affiliated with Sulake or Habbo. Habbo's terms of use do not allow tools that modify the client: use it at your own risk.","title":"Habbui Studio privacy policy","date":"Last updated: 29 November 2026","body":"\n<h2>1. Who is responsible<\/h2>\n<p>Habbui Studio is the Chrome extension of the Habbui project (<a href=\"https://habbui.deniolabs.dev\">habbui.deniolabs.dev<\/a>), published by <strong>deniolabs<\/strong>. For any question about this policy, write to <a href=\"mailto:contact@deniolabs.dev\">contact@deniolabs.dev<\/a>.<\/p>\n<h2>2. Summary<\/h2>\n<p>Habbui Studio <strong>does not collect, sell or share personal data<\/strong>. It has no analytics, no ads and no tracking of any kind.<\/p>\n<h2>3. What is stored in your browser<\/h2>\n<p>Studio stores the following in your browser, in the extension's own storage (<code>chrome.storage<\/code>):<\/p>\n<ul>\n<li>your settings;<\/li>\n<li>the modules you installed and their code;<\/li>\n<li>whether each module is on or off;<\/li>\n<li>a cache of the client's packet names.<\/li>\n<\/ul>\n<p>None of this leaves your device, except as listed in the next section.<\/p>\n<h2>4. Network requests and what each one carries<\/h2>\n<ul>\n<li><strong><code>api.sulek.dev<\/code><\/strong>: Studio downloads the public table of packet names for the client version you are using. This service receives the client version.<\/li>\n<li><strong><code>habbui.deniolabs.dev<\/code><\/strong>: the module catalogue, the signed registry and the revocation list come from here. The site is currently served through GitHub Pages behind Cloudflare, which process IP addresses under their own policies.<\/li>\n<li><strong>The URLs of modules you choose to install<\/strong>: Studio sends the request to the servers behind those URLs.<\/li>\n<\/ul>\n<h2>5. Third-party modules<\/h2>\n<p>Third-party modules are independent code that you choose. They run inside the game page with your session and may handle game data. Studio shows you their code and asks for your consent before installing them. Habbui is not responsible for third-party modules.<\/p>\n<h2>6. Limited Use<\/h2>\n<p>The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.<\/p>\n<h2>7. Not affiliated with Sulake<\/h2>\n<p>Habbui is an independent project. It is not affiliated with, sponsored or approved by Sulake Oy. Habbo is a trademark of Sulake Oy.<\/p>\n<h2>8. Changes and how to delete your data<\/h2>\n<p>If this policy changes, the new version will be published here with the date of the last update.<\/p>\n<p>To delete your data, uninstall the modules you no longer want or remove the extension: Chrome then deletes what Studio stored. Studio keeps nothing on our servers.<\/p>"},"pt":{"meta.title":"Privacidade · Habbui Studio","nav.modules":"Módulos","nav.docs":"Docs","nav.demo":"Demo","nav.theme":"Tema escuro","guideHref":"https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md","footer.by":"Feito por","footer.disclaimer":"Projeto independente, sem relação com a Sulake ou o Habbo. Os termos de uso do Habbo não permitem ferramentas que modificam o cliente: use por sua conta e risco.","title":"Política de privacidade do Habbui Studio","date":"Última atualização: 29 de novembro de 2026","body":"\n<h2>1. Quem é o responsável<\/h2>\n<p>O Habbui Studio é a extensão do Chrome do projeto Habbui (<a href=\"https://habbui.deniolabs.dev\">habbui.deniolabs.dev<\/a>), publicada pela <strong>deniolabs<\/strong>. Para qualquer dúvida sobre esta política, escreva para <a href=\"mailto:contact@deniolabs.dev\">contact@deniolabs.dev<\/a>.<\/p>\n<h2>2. Resumo<\/h2>\n<p>O Habbui Studio <strong>não coleta, vende nem compartilha dados pessoais<\/strong>. Não tem análise de uso, anúncios nem rastreamento de nenhum tipo.<\/p>\n<h2>3. O que fica guardado no seu navegador<\/h2>\n<p>O Studio guarda no seu navegador, no armazenamento da própria extensão (<code>chrome.storage<\/code>):<\/p>\n<ul>\n<li>suas configurações;<\/li>\n<li>os módulos que você instalou e o código deles;<\/li>\n<li>se cada módulo está ligado ou desligado;<\/li>\n<li>um cache com os nomes dos pacotes do cliente.<\/li>\n<\/ul>\n<p>Nada disso sai do seu dispositivo, exceto o que consta na seção seguinte.<\/p>\n<h2>4. Conexões de rede e o que cada uma leva<\/h2>\n<ul>\n<li><strong><code>api.sulek.dev<\/code><\/strong>: o Studio baixa daqui a tabela pública de nomes de pacotes da versão do cliente que você está usando. Este serviço recebe a versão do cliente.<\/li>\n<li><strong><code>habbui.deniolabs.dev<\/code><\/strong>: daqui vêm o catálogo de módulos, o registro assinado e a lista de revogações. No momento o site é servido pelo GitHub Pages por trás da Cloudflare, que processam endereços IP conforme as próprias políticas.<\/li>\n<li><strong>Os endereços dos módulos que você decidir instalar<\/strong>: o Studio faz a requisição aos servidores desses endereços.<\/li>\n<\/ul>\n<h2>5. Módulos de terceiros<\/h2>\n<p>Módulos de terceiros são código independente que você escolhe. Eles rodam dentro da página do jogo, com a sua sessão, e podem lidar com dados do jogo. O Studio mostra o código deles e pede seu consentimento antes de instalar. O Habbui não se responsabiliza por módulos de terceiros.<\/p>\n<h2>6. Uso limitado (Limited Use)<\/h2>\n<p>O uso das informações recebidas das APIs do Chrome segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado.<\/p>\n<p lang=\"en\">The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.<\/p>\n<h2>7. Sem relação com a Sulake<\/h2>\n<p>O Habbui é um projeto independente. Não tem relação com a Sulake Oy, nem é patrocinado ou aprovado por ela. Habbo é uma marca da Sulake Oy.<\/p>\n<h2>8. Mudanças e como apagar seus dados<\/h2>\n<p>Se esta política mudar, a nova versão será publicada aqui com a data da última atualização.<\/p>\n<p>Para apagar seus dados, desinstale os módulos que não quer mais ou remova a extensão: o Chrome então apaga o que o Studio guardou. O Studio não guarda nada nos nossos servidores.<\/p>"}};
+    const PATH_LANG = 'en';
+    const q = new URLSearchParams(location.search).get('lang');
+    let current = q && T[q] ? q : PATH_LANG;
+    const apply = () => {
+      const t = T[current];
+      document.documentElement.lang = current === 'pt' ? 'pt-BR' : current;
+      document.title = t['meta.title'];
+      document.getElementById('t').textContent = t.title;
+      document.getElementById('d').textContent = t.date;
+      // Solo texto nuestro (la tabla T de arriba)
+      document.getElementById('b').innerHTML = t.body;
+      for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n] ?? el.textContent;
+      for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t[el.dataset.i18nAria] ?? el.getAttribute('aria-label'));
+      document.getElementById('docs').href = t.guideHref;
+      for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === current));
+    };
+    for (const b of document.querySelectorAll('[data-lang]')) {
+      b.addEventListener('click', () => {
+        current = b.dataset.lang;
+        try { localStorage.setItem('habbui:lang', current); } catch { /* sin almacenamiento */ }
+        history.replaceState(null, '', location.pathname + '?lang=' + current + location.hash);
+        apply();
+      });
+    }
+    {
+      const btn = document.getElementById('theme'), th = window.__theme;
+      const paint = () => { th.sync(); btn.setAttribute('aria-pressed', String(th.eff() === 'dark')); };
+      paint();
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paint);
+      btn.addEventListener('click', () => {
+        const next = th.eff() === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('habbui:theme', next); } catch { /* sin almacenamiento */ }
+        paint();
+      });
+    }
+    apply();
+  </script>
+</body>
+</html>
