@@ -194,14 +194,17 @@ export class Engine {
    * The last frame on `ctx`, each engine pixel `k` canvas pixels (k a whole number, so the room's
    * pixels stay square), over `bg`. Same order and blending as the viewer's RoomDisplay.
    */
-  draw(ctx: CanvasRenderingContext2D, k: number, bg: string) {
+  draw(ctx: CanvasRenderingContext2D, k: number, bg: string | null) {
     const frame = this.frame;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    if (bg === null) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    else {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    }
     if (!frame) return ctx.restore();
     const background = this.room?.roomBackgroundColor() ?? 0;
     if (background !== 0) {

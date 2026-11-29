@@ -8,134 +8,249 @@
   <meta property="og:title" content="Habbui">
   <meta property="og:description" content="SDK para el cliente HTML5 de Habbo: paquetes, overlays sobre la sala e interfaz sobre Pixi v8.">
   <meta property="og:url" content="https://habbui.deniolabs.dev/">
-  <meta name="theme-color" content="#0e1220">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="alternate" hreflang="es" href="https://habbui.deniolabs.dev/?lang=es">
   <link rel="alternate" hreflang="en" href="https://habbui.deniolabs.dev/?lang=en">
   <link rel="alternate" hreflang="pt-BR" href="https://habbui.deniolabs.dev/?lang=pt">
-  <script>document.documentElement.classList.add('js');</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <script>
+    document.documentElement.classList.add('js');
+    // El tema se fija antes de pintar: lo guardado (light | dark) o, si no hay nada, el del sistema.
+    (() => {
+      const root = document.documentElement, mq = matchMedia('(prefers-color-scheme: dark)');
+      let saved = null;
+      try { saved = localStorage.getItem('habbui:theme'); } catch { /* sin almacenamiento */ }
+      if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
+      const eff = () => root.dataset.theme || (mq.matches ? 'dark' : 'light');
+      const sync = () => {
+        root.dataset.eff = eff();
+        document.querySelector('meta[name="theme-color"]').content = eff() === 'dark' ? '#0e1220' : '#ffffff';
+      };
+      window.__theme = { eff, sync };
+      mq.addEventListener('change', sync);
+      addEventListener('DOMContentLoaded', sync);
+      root.dataset.eff = eff();
+    })();
+  </script>
   <style>
+    /* Tema claro por defecto. El oscuro sale de prefers-color-scheme o del botón de la cabecera (data-theme en <html>). */
     :root {
-      --bg: #0e1220; --bg2: #141a2e; --line: #26304d; --text: #e7ebf7; --muted: #9aa5c4;
-      --brand: #7d93ff; --brand2: #94aaff; --in: #8fd3ff; --out: #ffd38f;
-      --mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", monospace;
+      --bg: #ffffff; --surface: #f6f7fb; --line: #e6e8ef; --ink: #161a26; --text: #3d4456; --muted: #6b7385;
+      --accent: #4b5fd6; --accent-hover: #3d4fc0; --accent-soft: #eef0fd; --on-accent: #ffffff;
+      --in: #1f7fb8; --out: #b7791f; --in-text: #176a9e; --out-text: #8a5a0c;
+      --card: #ffffff; --bar: #ffffff; --field: #ffffff; --field-line: #cfd3e2; --field-line-hover: #aeb4c9; --btn-line: #cfd3e2; --ring: #dfe3fb;
+      --btn-ink: #161a26; --btn-ink-text: #ffffff; --btn-ink-hover: #2a3045;
+      --header-bg: rgba(255, 255, 255, .94); --err: #b42318; --sel: #d9defa; --thumb: #d3d7e6; --thumb-hover: #b8bed4; --scroll: #c4c9dc; --add-line: #c4c9dc; --kbd-bg: #ffffff;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%23e6e8ef' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(22, 26, 38, .17); --floor-b: rgba(22, 26, 38, .06);
+      --shadow: 0 1px 2px rgba(22, 26, 38, .05), 0 12px 28px -14px rgba(22, 26, 38, .16);
+      --stack-base: #ffffff; --slab-l: 52%; --slab-r: 30%; --stack-shadow: rgba(22, 26, 38, .08);
+      --k: #6d3fc8; --s: #1a7a3a; --c: #5f6779; --f: #1f6fa8;
+      --hb-light-ink: var(--ink); --hb-light-muted: var(--muted); --hb-light-line: var(--line); --hb-light-accent: var(--accent); --hb-light-danger: var(--err);
+      --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+      --ease: cubic-bezier(.16, 1, .3, 1);
+      --header: 64px;
+      color-scheme: light;
     }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+    }
+
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-    a { color: var(--brand2); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    ::selection { background: rgba(125,147,255,.45); color: #fff; }
-    :focus-visible { outline: 2px solid var(--brand2); outline-offset: 3px; border-radius: 6px; }
-    html { scrollbar-color: #2b3554 var(--bg); }
-    body { caret-color: var(--brand2); }
-    code, pre { font-variant-numeric: tabular-nums; }
+    html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header) + 16px); scrollbar-color: var(--scroll) var(--bg); }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    ::selection { background: var(--sel); color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    code, pre, kbd { font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 12px; height: 12px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 8px; border: 3px solid var(--bg); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--thumb-hover); }
     .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
-    header { border-bottom: 1px solid var(--line); }
-    header .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
-    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
+    /* ---------- cabecera ---------- */
+    header { position: sticky; top: 0; z-index: 20; height: var(--header); background: var(--header-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 100%; max-width: 1280px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; color: var(--ink); }
     .logo:hover { text-decoration: none; }
-    nav { margin-left: auto; display: flex; align-items: center; gap: 20px; font-size: 15px; }
-    nav a { color: var(--muted); }
-    nav a:hover { color: var(--text); text-decoration: none; }
-    .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-    .lang button { all: unset; cursor: pointer; padding: 3px 9px; font: 600 12px var(--mono); color: var(--muted); }
-    .lang button[aria-pressed="true"] { background: var(--brand); color: #0b1020; }
-    .lang button:focus-visible { outline: 2px solid var(--brand2); outline-offset: -2px; }
+    .logo img { image-rendering: pixelated; }
+    nav { margin-left: auto; display: flex; align-items: center; gap: 28px; font-size: 15px; font-weight: 500; }
+    nav a { color: var(--text); }
+    nav a:hover { color: var(--accent); text-decoration: none; }
+    .tools { display: flex; align-items: center; gap: 6px; }
+    .lang { display: flex; align-items: center; gap: 2px; }
+    .lang button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 6px; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--muted); transition: color .15s, background-color .15s; }
+    .lang button:hover { color: var(--ink); }
+    .lang button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+    .lang button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: color .15s, background-color .15s; }
+    .theme-btn:hover { color: var(--ink); background: var(--surface); }
+    .theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .theme-btn .i-sun { display: none; }
+    html[data-eff="dark"] .theme-btn .i-sun { display: block; }
+    html[data-eff="dark"] .theme-btn .i-moon { display: none; }
 
-    .hero { padding-top: 72px; padding-bottom: 36px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px 56px; align-items: end; }
-    h1 { font-size: clamp(34px, 4.6vw, 52px); line-height: 1.06; margin: 0; letter-spacing: -0.025em; text-wrap: balance; }
-    .lead { font-size: 17px; color: var(--muted); max-width: 46ch; margin: 0; text-wrap: pretty; }
-    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
-    .btn { display: inline-flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: none; cursor: pointer; font-size: 15px; }
-    .btn:hover { text-decoration: none; border-color: var(--brand); }
-    .btn.primary { background: var(--brand); border-color: var(--brand); color: #0b1020; }
-    .btn.primary:hover { background: var(--brand2); }
-    .install { font-family: var(--mono); background: var(--bg2); }
+    /* ---------- héroe ---------- */
+    .wrap.hero { max-width: 1280px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px 48px; align-items: center; padding-top: 32px; padding-bottom: 36px; }
+    h1 { margin: 0; font-size: clamp(34px, 3.4vw, 46px); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; color: var(--ink); text-wrap: balance; }
+    .lead { margin: 20px 0 0; max-width: 46ch; font-size: 16.5px; color: var(--muted); text-wrap: pretty; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .install { margin-top: 18px; }
 
-    .demo { padding-bottom: 80px; }
-    .demo figure { margin: 0; }
-    .demo video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18;
-      box-shadow: 0 28px 70px -32px rgba(0, 0, 0, .75); }
-    .demo figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; }
-    /* El vídeo es la portada; "Pruébalo en vivo" carga la sala de verdad en el mismo sitio. */
-    .stage { position: relative; }
-    .try { all: unset; position: absolute; left: 18px; bottom: 18px; display: inline-flex; align-items: center; gap: 10px; cursor: pointer;
-      padding: 10px 16px 10px 14px; border-radius: 10px; font-weight: 600; font-size: 15px; color: #0b1020; background: var(--brand);
-      box-shadow: 0 10px 30px -10px rgba(0,0,0,.7); transition: background-color .2s cubic-bezier(.16,1,.3,1), transform .2s cubic-bezier(.16,1,.3,1); }
-    .try:hover { background: var(--brand2); transform: translateY(-1px); }
-    .try:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-    .try-dot { width: 0; height: 0; border-left: 9px solid currentColor; border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
-    .try[aria-busy="true"] { pointer-events: none; }
-    .try[aria-busy="true"] .try-dot { border: 2px solid currentColor; border-right-color: transparent; width: 10px; height: 10px; border-radius: 50%; animation: spin .8s linear infinite; }
+    .hero-stage { min-width: 0; }
+    .stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 280px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); isolation: isolate; }
+    /* Rejilla isométrica 2:1, como las baldosas del logo, que se desvanece hacia los bordes */
+    .stage::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grid-img) center / 64px 32px;
+      -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 25%, transparent 100%); mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 25%, transparent 100%); }
+    .room-box { position: relative; width: 100%; padding-top: 20px; }
+    /* La sombra del suelo: una elipse suave bajo la sala, para que se apoye en el escenario. */
+    .room-box::before { content: ""; position: absolute; left: 50%; bottom: 3%; width: 66%; height: 13%; transform: translateX(-50%);
+      background: radial-gradient(closest-side, var(--floor-a), var(--floor-b) 55%, transparent); pointer-events: none; }
+    .room-live { position: relative; z-index: 1; min-height: 240px; opacity: 0; transition: opacity .6s var(--ease); }
+    .room-live.on { opacity: 1; }
+    .poster { position: absolute; inset: 20px 0 0 0; z-index: 2; display: grid; place-items: center; pointer-events: none; overflow: hidden; transition: opacity .6s var(--ease); }
+    .poster img { object-fit: fill; image-rendering: pixelated; }
+    .poster.off { opacity: 0; }
+    .poster.gone { visibility: hidden; }
+    .room-status { white-space: nowrap; position: absolute; left: 50%; bottom: 8px; z-index: 3; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+      background: var(--bar); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+    .room-status i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
+    .room-status[hidden] { display: none; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* La sala en vivo se sale de la columna (hasta 1200 px) para caber a 2x con el logger al lado. */
-    .live { position: absolute; top: 0; left: 50%; width: min(1200px, calc(100vw - 48px)); transform: translateX(-50%); opacity: 0;
-      transition: opacity .5s cubic-bezier(.16,1,.3,1); }
-    .stage.is-live .live { position: relative; opacity: 1; }
-    .stage.is-live video, .stage.is-live .try { display: none; }
-    @media (prefers-reduced-motion: reduce) { .try, .live { transition: none; } .try[aria-busy="true"] .try-dot { animation: none; } }
-    /* El único momento animado de la página: la sala se revela al cargar el primer fotograma. */
-    .demo video { transition: opacity .7s cubic-bezier(.16,1,.3,1), transform .9s cubic-bezier(.16,1,.3,1), filter .7s cubic-bezier(.16,1,.3,1); }
-    .js .demo video:not(.ready) { opacity: 0; transform: translateY(10px) scale(.985); filter: blur(6px); }
-    @media (prefers-reduced-motion: reduce) { .demo video { transition: none; } .js .demo video:not(.ready) { opacity: 1; transform: none; filter: none; } }
+    .hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 
-    section { padding: 64px 0; border-top: 1px solid var(--line); }
-    h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; text-wrap: balance; }
-    .sub { color: var(--muted); margin: 0 0 32px; max-width: 62ch; text-wrap: pretty; }
-    .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; }
-    .more::after { content: ""; width: 7px; height: 7px; border-top: 1.75px solid currentColor; border-right: 1.75px solid currentColor; transform: rotate(45deg); transition: transform .2s cubic-bezier(.16,1,.3,1); }
+    /* La ventana del packet logger de Studio, abierta y de tamaño fijo: lo que llega se desplaza dentro de ella,
+       y como está en posición absoluta no puede mover nada de la página. */
+    .log-col { position: relative; min-width: 0; }
+    .log-dock { position: absolute; inset: 16px 16px 16px 0; }
+    .log-col .log-dock.hb-dock { margin: 0; }
+    .log-col .log-dock .pi-panel { height: 100% !important; display: flex !important; flex-direction: column; max-width: none; box-shadow: 0 2px 4px rgba(22, 26, 38, .12), 0 24px 44px -20px rgba(22, 26, 38, .5); }
+    .log-col .log-dock .pi-panel-head { cursor: default; flex: none; }
+    .log-col .log-dock .pi-panel-btn { display: none; }
+    .log-col .log-dock .pi-panel-clip { flex: 1; min-height: 0; }
+    .log-col .log-dock .pi-panel-body { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+    .log-col .log-dock .pi-panel-body > * { flex: none; }
+    .log-col .log-dock .pl-list { flex: 1 1 0; min-height: 0; max-height: none; overflow: auto; }
+    .stage-bar { grid-column: 1 / -1; }
+
+    /* Barra del avatar, pegada al borde de abajo del escenario */
+    .stage-bar { position: relative; z-index: 6; display: grid; gap: 8px; padding: 12px 14px 14px; background: var(--bar); border-top: 1px solid var(--line); }
+    .bar-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 20px; }
+    .me-label { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+    .me-row { display: flex; gap: 8px; width: 100%; }
+    .field { font: 400 15px var(--sans); color: var(--ink); background: var(--field); border: 1px solid var(--field-line); border-radius: 10px; padding: 0 12px; height: 40px; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+    .field::placeholder { color: var(--muted); opacity: 1; }
+    .field:hover { border-color: var(--field-line-hover); }
+    .field:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+    select.field { flex: none; width: 122px; padding-right: 6px; cursor: pointer; }
+    input.field { flex: 1; }
+    .btn.small { height: 40px; padding: 0 16px; flex: none; }
+    .me-foot { display: flex; gap: 12px; align-items: baseline; font-size: 13px; min-width: 0; justify-content: flex-end; }
+    .status { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .status.err { color: var(--err); }
+    .link-btn { all: unset; cursor: pointer; color: var(--accent); font-weight: 500; font-size: 13px; white-space: nowrap; }
+    .link-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .link-btn[hidden] { display: none; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 20px; height: 46px; border-radius: 10px; font: 600 15px var(--sans); border: 1px solid var(--btn-line); color: var(--ink); background: transparent; cursor: pointer;
+      transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease); }
+    .btn:hover { text-decoration: none; border-color: var(--ink); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .btn.ink { background: var(--btn-ink); border-color: var(--btn-ink); color: var(--btn-ink-text); }
+    .btn.ink:hover { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .45); }
+    .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn.accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .install { display: inline-flex; align-items: center; gap: 8px; }
+    .install button { all: unset; cursor: pointer; font: 500 13px var(--mono); color: var(--text); padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); transition: border-color .15s, color .15s; }
+    .install button:hover { border-color: var(--field-line-hover); color: var(--ink); }
+    .install button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* ---------- secciones ---------- */
+    section { padding: 112px 0; }
+    section.tint { background: var(--surface); border-block: 1px solid var(--line); }
+    h2 { font-size: clamp(28px, 4vw, 38px); line-height: 1.15; margin: 0 0 14px; letter-spacing: -.025em; font-weight: 700; color: var(--ink); text-wrap: balance; }
+    h3 { color: var(--ink); text-wrap: balance; }
+    .head { text-align: center; margin-bottom: 56px; }
+    .head h2 { margin-inline: auto; }
+    .sub { color: var(--muted); margin: 0 auto; max-width: 60ch; text-wrap: balance; font-size: 17px; }
+    .tint .sub { color: var(--text); }
+    .more { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px; font-weight: 600; }
+    .more::after { content: ""; width: 7px; height: 7px; border-top: 1.75px solid currentColor; border-right: 1.75px solid currentColor; transform: rotate(45deg); transition: transform .2s var(--ease); }
     .more:hover { text-decoration: none; }
     .more:hover::after { transform: translateX(3px) rotate(45deg); }
-    code { font: 13px var(--mono); background: #ffffff0f; padding: 1px 5px; border-radius: 4px; color: var(--text); }
+    code { font: 500 .86em var(--mono); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; color: var(--ink); }
 
-    /* Qué incluye: las tres capas del SDK, de arriba (interfaz) a abajo (paquetes), como en el juego. */
-    .layers-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 8px 72px; align-items: center; }
-    .layers-head { grid-column: 1 / -1; margin-bottom: 24px; }
-    .stack-wrap { align-self: stretch; display: flex; align-items: center; }
-    .stack { width: 100%; height: auto; overflow: visible; }
-    .slab { transition: transform .45s cubic-bezier(.16,1,.3,1), opacity .3s cubic-bezier(.16,1,.3,1); }
-    .slab .f-top { fill: color-mix(in srgb, var(--c) 18%, var(--bg)); stroke: var(--c); stroke-width: 1.25; stroke-linejoin: round; }
-    .slab .f-left { fill: color-mix(in srgb, var(--c) 30%, #05070d); }
-    .slab .f-right { fill: color-mix(in srgb, var(--c) 16%, #05070d); }
-    .slab .motif * { fill: none; stroke: var(--c); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .75; }
+    /* Qué incluye */
+    .layers-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 8px 72px; align-items: center; max-width: 880px; margin: 0 auto; }
+    .stack { width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 18px 18px var(--stack-shadow)); }
+    .slab { transition: transform .45s var(--ease), opacity .3s var(--ease); }
+    .slab .f-top { fill: color-mix(in srgb, var(--c) 12%, var(--stack-base)); stroke: var(--c); stroke-width: 1.25; stroke-linejoin: round; }
+    .slab .f-left { fill: color-mix(in srgb, var(--c) var(--slab-l), var(--stack-base)); }
+    .slab .f-right { fill: color-mix(in srgb, var(--c) var(--slab-r), var(--stack-base)); }
+    .slab .motif * { fill: none; stroke: var(--c); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .85; }
     .slab[data-layer="packets"] .motif rect { fill: var(--c); stroke: none; opacity: .9; }
-    .stack.focus .slab { opacity: .32; }
+    .stack.focus .slab { opacity: .35; }
     .stack.focus .slab.on { opacity: 1; transform: translateY(-8px); }
     .layer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-    .layer-list li { position: relative; padding: 18px 20px 18px 22px; border-radius: 12px; cursor: default; outline: none;
-      transition: background-color .25s cubic-bezier(.16,1,.3,1); }
-    .layer-list li::before { content: ""; position: absolute; left: 0; top: 22px; width: 10px; height: 5px;
-      background: var(--c); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
-    .layer-list li[data-layer="ui"] { --c: #7d93ff; } .layer-list li[data-layer="room"] { --c: #ffd38f; } .layer-list li[data-layer="packets"] { --c: #8fd3ff; }
-    .layer-list li:hover, .layer-list li:focus-visible { background: #ffffff08; }
-    .layer-list li:focus-visible { box-shadow: inset 0 0 0 2px var(--brand2); }
-    .layer-list .imp { display: inline-block; font: 12px var(--mono); color: color-mix(in srgb, var(--c) 80%, #fff); background: none; padding: 0; margin-bottom: 6px; }
-    .layer-list h3 { margin: 0 0 4px; font-size: 18px; }
-    .layer-list p { margin: 0; color: var(--muted); max-width: 60ch; text-wrap: pretty; }
+    .layer-list li { position: relative; padding: 18px 22px 18px 26px; border-radius: 12px; cursor: default; outline: none; transition: background-color .25s var(--ease); }
+    .layer-list li::before { content: ""; position: absolute; left: 6px; top: 27px; width: 10px; height: 5px; background: var(--c); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+    .layer-list li[data-layer="ui"] { --c: var(--accent); --ct: var(--accent); }
+    .layer-list li[data-layer="room"] { --c: var(--out); --ct: var(--out-text); }
+    .layer-list li[data-layer="packets"] { --c: var(--in); --ct: var(--in-text); }
+    .layer-list li:hover, .layer-list li:focus-visible { background: var(--surface); }
+    .layer-list li:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+    .layer-list .imp { display: inline-block; font: 500 12px var(--mono); color: var(--ct); background: none; padding: 0; margin-bottom: 6px; }
+    .layer-list h3 { margin: 0 0 4px; font-size: 19px; letter-spacing: -.01em; }
+    .layer-list p { margin: 0; color: var(--text); max-width: 60ch; text-wrap: pretty; }
 
-    /* Habbui Studio: el menú de verdad, en pequeño, con interruptores que funcionan. */
-    .studio { background: linear-gradient(180deg, #ffffff05, transparent 70%); }
-    /* Módulo destacado: vídeo del módulo funcionando y cómo instalarlo. */
-    .showcase-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; }
-    .showcase video { display: block; width: 100%; height: auto; aspect-ratio: 680 / 460; border-radius: 14px; border: 1px solid var(--line);
-      background: #000; image-rendering: pixelated; box-shadow: 0 28px 70px -32px rgba(0,0,0,.75); }
-    .showcase h2 { display: flex; align-items: baseline; gap: 12px; }
-    .showcase .tag { font: 600 12px var(--mono); color: var(--brand2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; }
-    .showcase ol { margin: 18px 0 20px; padding-left: 20px; color: var(--muted); }
-    .showcase ol li { margin: 4px 0; }
-    .showcase kbd { font: 12px var(--mono); color: var(--text); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
-    .studio-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 40px 64px; align-items: center; }
-    .studio-copy .sub { margin-bottom: 20px; }
-    .studio-menu { --hb-line: rgba(255,255,255,.12); --hb-line-soft: rgba(255,255,255,.07); --hb-muted: #a3adc8; --hb-faint: #7d88a6;
+    /* Habbui Studio: pantalla del juego (oscura a propósito) sobre la página, clara u oscura */
+    .studio-menu { --hb-line: rgba(255,255,255,.12); --hb-line-soft: rgba(255,255,255,.07); --hb-muted: #a3adc8; --hb-faint: #98a3c0;
+      max-width: 440px; margin: 0 auto; text-align: left;
       background: rgba(18,22,30,.98); border: 1px solid var(--hb-line); border-radius: 14px; font-size: 13px; color: #eef1f5;
-      box-shadow: 0 30px 60px -28px rgba(0,0,0,.8), 0 2px 0 rgba(255,255,255,.03) inset; overflow: hidden; }
+      box-shadow: 0 2px 4px rgba(22, 26, 38, .08), 0 32px 60px -28px rgba(22, 26, 38, .5); overflow: hidden; }
+    .studio-menu code { background: rgba(255,255,255,.08); color: #eef1f5; }
     .sm-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--hb-line-soft); }
     .sm-head img { image-rendering: pixelated; }
     .sm-head b { flex: 1; font-size: 14px; letter-spacing: -.01em; }
-    .sm-head kbd { font: 11px var(--mono); color: var(--hb-faint); border: 1px solid var(--hb-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
+    .sm-head kbd { font: 11px var(--mono); color: var(--hb-faint); background: none; border: 1px solid var(--hb-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
     .sm-list { padding: 6px; display: grid; gap: 2px; }
-    .sm-mod { display: flex; gap: 14px; align-items: flex-start; padding: 10px; border-radius: 9px; cursor: pointer; transition: background-color .14s cubic-bezier(.16,1,.3,1); }
+    .sm-mod { display: flex; gap: 14px; align-items: flex-start; padding: 10px; border-radius: 9px; cursor: pointer; transition: background-color .14s var(--ease); }
     .sm-mod:hover { background: rgba(255,255,255,.045); }
     .sm-text { flex: 1; display: grid; gap: 2px; min-width: 0; }
     .sm-name { font-weight: 600; transition: color .14s; }
@@ -144,36 +259,109 @@
     .sm-desc { font-size: 12.5px; color: var(--hb-muted); line-height: 1.45; text-wrap: pretty; }
     .sm-desc code { font-size: 11.5px; padding: 0 4px; }
     .sm-switch { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 10px; margin: 1px 0 0; cursor: pointer; flex: none;
-      background: rgba(255,255,255,.16); position: relative; transition: background-color .2s cubic-bezier(.16,1,.3,1); }
+      background: rgba(255,255,255,.16); position: relative; transition: background-color .2s var(--ease); }
     .sm-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff;
-      box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .26s cubic-bezier(.16,1,.3,1), width .14s cubic-bezier(.16,1,.3,1); }
+      box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .26s var(--ease), width .14s var(--ease); }
     .sm-switch:active::after { width: 18px; }
     .sm-switch:checked { background: #5c70e6; }
     .sm-switch:checked::after { transform: translateX(14px); }
     .sm-switch:checked:active::after { transform: translateX(10px); }
-    .sm-switch:focus-visible { outline: 2px solid var(--brand2); outline-offset: 2px; }
+    .sm-switch:focus-visible { outline: 2px solid #94aaff; outline-offset: 2px; }
     .sm-foot { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-top: 1px solid var(--hb-line-soft); font-weight: 600; color: var(--hb-muted); }
     .sm-chev { width: 6px; height: 6px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); }
-    @media (prefers-reduced-motion: reduce) { .slab, .layer-list li, .sm-mod, .sm-switch, .sm-switch::after { transition: none; } }
 
-    pre { margin: 0; background: #0a0d18; border: 1px solid var(--line); border-radius: 14px; padding: 22px; overflow: auto; font: 14px/1.6 var(--mono); }
-    pre code { background: none; padding: 0; font: inherit; }
-    .k { color: #c39bff; } .s { color: #9be29b; } .c { color: #6b7699; } .f { color: var(--in); }
-    .two { display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; align-items: start; }
-    .two p { color: var(--muted); margin: 0 0 14px; }
+    /* Módulos */
+    .mod-group { max-width: 880px; margin: 0 auto 48px; }
+    .mod-group h3 { margin: 0 0 16px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)); gap: 16px; }
+    .card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 22px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); text-align: left; }
+    .card h4 { margin: 0; font-size: 17px; letter-spacing: -.01em; color: var(--ink); display: flex; align-items: baseline; gap: 10px; }
+    .card .tag { font: 500 12px var(--mono); color: var(--accent); }
+    .card p { margin: 0; color: var(--text); font-size: 15px; text-wrap: pretty; }
+    .card .links { margin-top: auto; padding-top: 12px; display: flex; gap: 16px; font-size: 14px; font-weight: 600; }
+    .card.plain { box-shadow: none; background: var(--bg); }
+    .card.add { background: transparent; border: 1.5px dashed var(--add-line); box-shadow: none; align-items: flex-start; justify-content: center; transition: border-color .2s, background-color .2s; }
+    .card.add:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .card.add h4 { color: var(--accent); }
+    .card.add a.stretch::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
+    .card.add a.stretch { font-weight: 600; font-size: 14px; margin-top: 10px; }
+    .card.add a.stretch:hover { text-decoration: none; }
+    .card.add:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .card.add a:focus-visible { outline: none; }
 
-    .support { display: flex; align-items: center; gap: 20px 28px; flex-wrap: wrap; }
-    .support p { margin: 0; color: var(--muted); max-width: 52ch; text-wrap: pretty; }
+    #modulos { padding-top: 64px; } #modulos .head { margin-bottom: 32px; }
+    /* Fila de módulos de la portada (misma tarjeta que el catálogo) */
+    .mk-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; max-width: 1040px; margin: 0 auto; }
+    .mk-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
+    .thumb { aspect-ratio: 16 / 9; background: #0a0d18; display: grid; place-items: center; overflow: hidden; }
+    .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    .thumb .glyph { font: 600 15px var(--mono); }
+    .mk-body { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 18px; flex: 1; }
+    .mk-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .mk-top h3 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+    .ver { font: 400 12px var(--mono); color: var(--muted); }
+    .by { margin: 0; font-size: 13px; color: var(--muted); }
+    .desc { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); flex: 1; text-wrap: pretty; }
+    .perms { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+    .perms svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+    .mk-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+    .mk-foot .btn { height: 36px; padding: 0 16px; font-size: 14px; }
+    .mk-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 32px; margin: 36px 0 0; }
+    .mk-links .more { margin-top: 0; }
 
-    footer { padding: 36px 0 52px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
-    footer .wrap { display: grid; gap: 10px; }
+    /* Fluidos */
+    .showcase-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px 64px; align-items: center; }
+    .showcase video { display: block; width: 100%; height: auto; aspect-ratio: 680 / 460; border-radius: 14px; border: 1px solid var(--line); background: #0a0d18; image-rendering: pixelated; box-shadow: var(--shadow); }
+    .showcase h2 { display: flex; align-items: baseline; gap: 12px; }
+    .showcase .tag { font: 600 12px var(--mono); color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 10px; }
+    .showcase .sub { margin: 0; max-width: none; text-align: left; }
+    .showcase ol { margin: 18px 0 0; padding-left: 20px; color: var(--text); }
+    .showcase ol li { margin: 6px 0; }
+    kbd { font: 500 12px var(--mono); color: var(--ink); background: var(--kbd-bg); border: 1px solid var(--field-line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; }
 
+    /* Código */
+    .two { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px 56px; align-items: center; }
+    .two p { color: var(--text); margin: 0 0 14px; text-wrap: pretty; }
+    pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px; overflow: auto; font: 13.5px/1.65 var(--mono); color: var(--ink); box-shadow: var(--shadow); }
+    .tint pre { background: var(--bg); }
+    pre code { background: none; padding: 0; font: inherit; color: inherit; }
+    .k { color: var(--k); } .s { color: var(--s); } .c { color: var(--c); } .f { color: var(--f); }
+
+    .support { text-align: center; }
+    .support p { margin: 0 auto 28px; color: var(--text); max-width: 52ch; text-wrap: balance; font-size: 18px; }
+
+    footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); text-align: center; }
+    footer .wrap { display: grid; gap: 10px; justify-items: center; }
+    footer .wrap > div { max-width: 70ch; text-wrap: balance; }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .slab, .layer-list li, .sm-mod, .sm-switch, .sm-switch::after, .btn, .room-live, .poster, .lang button, .theme-btn, .more::after, .field { transition: none; }
+      .room-status i { animation: none; }
+    }
+    @media (max-width: 1240px) {
+      .wrap.hero { grid-template-columns: minmax(0, 1fr); padding-top: 28px; }
+      .stage { grid-template-columns: minmax(0, 1fr); }
+      .log-col { height: 220px; }
+      .log-col .log-dock { inset: 0 12px 12px; }
+    }
     @media (max-width: 860px) {
-      .hero, .two, .layers-grid, .studio-grid, .showcase-grid { grid-template-columns: 1fr; }
-      .stack-wrap { justify-content: center; } .stack { max-width: 140px; }
-      .layers-head { margin-bottom: 8px; }
-      nav a { display: none; }
-      .hero { padding-top: 48px; }
+      .layers-grid, .two, .showcase-grid { grid-template-columns: 1fr; }
+      .stack-wrap { display: flex; justify-content: center; } .stack { max-width: 140px; }
+      section { padding: 80px 0; }
+      .head { margin-bottom: 40px; }
+      .showcase .sub, .showcase ol { max-width: 56ch; }
+    }
+    @media (max-width: 640px) {
+      nav { gap: 12px; }
+      nav a.opt { display: none; }
+      header .wrap { gap: 12px; }
+      .cta .btn { flex: 1 1 0; padding: 0 12px; }
+      .me-row { flex-wrap: wrap; }
+      .me-row input.field { flex: 1 1 140px; }
+      .me-row .btn { flex: 1 1 100%; }
+      .bar-top { flex-wrap: wrap; }
+      .room-box { padding-top: 8px; } .poster { inset: 8px 0 0 0; }
     }
   </style>
 </head>
@@ -181,14 +369,21 @@
   <header>
     <div class="wrap">
       <a class="logo" href="./"><img src="icon.svg" width="28" height="28" alt="">Habbui</a>
-      <nav>
-        <a href="https://github.com/denio4321/habbui">GitHub</a>
-        <a href="https://www.npmjs.com/package/habbui">npm</a>
-        <a href="demo/" data-i18n="nav.demo">Demo</a>
-        <div class="lang" role="group" aria-label="Idioma / Language">
-          <button type="button" data-lang="es">ES</button>
-          <button type="button" data-lang="en">EN</button>
-          <button type="button" data-lang="pt">PT</button>
+      <nav aria-label="Principal">
+        <a href="modulos/" data-i18n="nav.modules">Módulos</a>
+        <a class="opt" id="docs" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="nav.docs">Docs</a>
+        <a class="opt" href="demo/" data-i18n="nav.demo">Demo</a>
+        <a class="opt" href="https://github.com/denio4321/habbui">GitHub</a>
+        <div class="tools">
+          <div class="lang" role="group" aria-label="Idioma / Language">
+            <button type="button" data-lang="es">ES</button>
+            <button type="button" data-lang="en">EN</button>
+            <button type="button" data-lang="pt">PT</button>
+          </div>
+          <button class="theme-btn" id="theme" type="button" aria-pressed="false" aria-label="Tema oscuro" data-i18n-aria="nav.theme">
+            <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+            <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
         </div>
       </nav>
     </div>
@@ -196,37 +391,101 @@
 
   <main>
     <div class="wrap hero">
-      <h1 data-i18n="hero.title">Extensiones para el cliente HTML5 de Habbo</h1>
-      <div>
+      <div class="hero-copy">
+        <h1 data-i18n="hero.title">Extensiones para el cliente HTML5 de Habbo</h1>
         <p class="lead" data-i18n="hero.lead"></p>
         <div class="cta">
-          <button class="btn install" id="copy" type="button">npm install habbui</button>
-          <a class="btn primary" href="https://github.com/denio4321/habbui" data-i18n="hero.github">Código en GitHub</a>
+          <a class="btn ink" href="#studio" data-i18n="hero.studio">Instalar Studio</a>
+          <a class="btn" href="modulos/" data-i18n="hero.modules">Ver módulos</a>
         </div>
+        <div class="install"><button id="copy" type="button" data-i18n-aria="hero.copy" aria-label="Copiar el comando de instalación">npm install habbui</button></div>
+      </div>
+
+      <div class="hero-stage">
+        <div class="stage" id="stage">
+          <div class="room-box" id="room-box">
+            <div class="room-live" id="room"></div>
+            <div class="poster" id="poster" aria-hidden="true"><img src="media/room.png" alt="" width="779" height="615" decoding="async"></div>
+            <div class="room-status" id="room-status" role="status"><i aria-hidden="true"></i><span data-i18n="room.loading"></span></div>
+          </div>
+          <div class="log-col"><div class="log-dock" id="packet-dock"></div></div>
+          <form class="stage-bar" id="me-form">
+            <div class="bar-top">
+              <label class="me-label" for="me-name" data-i18n="me.label">Usar mi avatar</label>
+              <span class="me-foot"><span class="status" id="me-status" role="status" aria-live="polite"></span><button class="link-btn" type="button" id="me-reset" hidden data-i18n="me.reset">Volver a .Denio</button></span>
+            </div>
+            <div class="me-row">
+              <select class="field" id="me-hotel" aria-label="Hotel" data-i18n-aria="me.hotel">
+                <option value="es">habbo.es</option>
+                <option value="com">habbo.com</option>
+                <option value="com.br">habbo.com.br</option>
+                <option value="fr">habbo.fr</option>
+                <option value="de">habbo.de</option>
+                <option value="it">habbo.it</option>
+                <option value="nl">habbo.nl</option>
+                <option value="fi">habbo.fi</option>
+                <option value="com.tr">habbo.com.tr</option>
+              </select>
+              <input class="field" id="me-name" name="name" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" data-i18n-placeholder="me.placeholder">
+              <button class="btn small" type="submit" data-i18n="me.go">Cambiar</button>
+            </div>
+          </form>
+        </div>
+        <p class="hint" data-i18n="room.hint"></p>
       </div>
     </div>
 
-    <div class="wrap demo">
-      <figure>
-        <div class="stage" id="stage">
-        <video id="demo" autoplay muted loop playsinline preload="metadata" poster="media/hero.jpg" width="1280" height="720" aria-describedby="demo-cap">
-          <source src="media/hero.webm" type="video/webm">
-          <source src="media/hero.mp4" type="video/mp4">
-        </video>
-        <button class="try" id="try" type="button"><span class="try-dot" aria-hidden="true"></span><span data-i18n="demo.try"></span></button>
+    <section class="tint" id="modulos">
+      <div class="wrap">
+        <div class="head">
+          <h2 data-i18n="mod.title">Módulos</h2>
+          <p class="sub" data-i18n="mod.sub"></p>
         </div>
-        <figcaption id="demo-cap" data-i18n="demo.caption"></figcaption>
-      </figure>
-    </div>
+        <div class="mk-row">
+          <article class="mk-card">
+            <div class="thumb"><img src="media/fluidos.jpg" alt="" width="680" height="460" loading="eager"></div>
+            <div class="mk-body">
+              <div class="mk-top"><h3>Fluidos</h3><span class="ver" id="fluidos-ver">v2.0.9</span></div>
+              <p class="by">Habbui · <span data-i18n="mk.by.official"></span></p>
+              <p class="desc" data-i18n="mod.fluidos.d"></p>
+              <p class="perms"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/></svg><span data-i18n="perm.in"></span></p>
+              <div class="mk-foot"><a class="btn ink" href="#studio" data-i18n="mk.install">Instalar</a></div>
+            </div>
+          </article>
+          <article class="mk-card">
+            <div class="thumb"><span class="glyph" style="color:#c3ceff">&#9679; 14</span></div>
+            <div class="mk-body">
+              <div class="mk-top"><h3>Room inspector</h3><span class="ver">v1.0.0</span></div>
+              <p class="by" data-i18n="mk.by.studio"></p>
+              <p class="desc" data-i18n="studio.inspector"></p>
+              <p class="perms"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/></svg><span data-i18n="perm.room"></span></p>
+              <div class="mk-foot"><a class="btn ink" href="#studio" data-i18n="mk.install">Instalar</a></div>
+            </div>
+          </article>
+          <article class="mk-card">
+            <div class="thumb"><span class="glyph" style="color:#8fd3ff">Incoming[515] &larr;</span></div>
+            <div class="mk-body">
+              <div class="mk-top"><h3>Packet logger</h3><span class="ver">v1.0.0</span></div>
+              <p class="by" data-i18n="mk.by.studio"></p>
+              <p class="desc" data-i18n="studio.logger"></p>
+              <p class="perms"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/></svg><span data-i18n="perm.all"></span></p>
+              <div class="mk-foot"><a class="btn ink" href="#studio" data-i18n="mk.install">Instalar</a></div>
+            </div>
+          </article>
+        </div>
+        <p class="mk-links"><a class="more" href="modulos/" data-i18n="mod.all"></a><a class="more" id="publish" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="mod.publish.t"></a></p>
+      </div>
+    </section>
 
-    <section class="layers">
-      <div class="wrap layers-grid">
-        <div class="layers-head">
+    <section id="partes">
+      <div class="wrap">
+        <div class="head">
           <h2 data-i18n="parts.title"></h2>
           <p class="sub" data-i18n="parts.sub"></p>
         </div>
-        <div class="stack-wrap">
-  <svg class="stack" viewBox="0 0 200 330" aria-hidden="true">
+        <div class="layers-grid">
+          <div class="stack-wrap">
+<svg class="stack" viewBox="0 0 200 330" aria-hidden="true">
     <g class="slab" data-layer="packets" style="--c: #8fd3ff">
       <polygon class="f-left" points="10,265 100,310 100,324 10,279"/>
       <polygon class="f-right" points="100,310 190,265 190,279 100,324"/>
@@ -246,43 +505,19 @@
       <g class="motif" transform="matrix(9,4.5,-9,4.5,100,0)"><rect x="1.6" y="1.6" width="4.4" height="3.4" rx=".3"/><line x1="1.6" y1="2.5" x2="6" y2="2.5"/><rect x="6.8" y="5.6" width="1.8" height="1.8" rx=".9"/></g>
     </g>
   </svg>
-        </div>
-        <ol class="layer-list">
-          <li data-layer="ui" tabindex="0"><code class="imp">habbui/overlay</code><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></li>
-          <li data-layer="room" tabindex="0"><code class="imp">habbui/client</code><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></li>
-          <li data-layer="packets" tabindex="0"><code class="imp">habbui/protocol · habbui/client</code><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></li>
-        </ol>
-      </div>
-    </section>
-
-    <section>
-      <div class="wrap two">
-        <pre><code><span class="k">import</span> { Extension, HDirection, HabboRoom } <span class="k">from</span> <span class="s">'habbui'</span>;
-
-<span class="k">const</span> ext = <span class="k">new</span> <span class="f">Extension</span>({ name: <span class="s">'ping'</span>, … });
-ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class="s">636</span>, (msg) =&gt; {
-  console.<span class="f">log</span>(<span class="s">'pong'</span>, msg.<span class="f">getPacket</span>().<span class="f">readInteger</span>());
-});
-<span class="k">await</span> ext.<span class="f">run</span>();
-
-<span class="k">const</span> room = <span class="k">await</span> HabboRoom.<span class="f">attach</span>();
-<span class="k">for</span> (<span class="k">const</span> o <span class="k">of</span> room.<span class="f">objects</span>()) {
-  <span class="k">if</span> (o.kind === <span class="s">'avatar'</span>)
-    room.<span class="f">overlay</span>(o.id, { html: <span class="s">'★'</span> },
-      { anchor: [<span class="s">0.5</span>, <span class="s">0</span>], pivot: [<span class="s">0.5</span>, <span class="s">1</span>] });
-}</code></pre>
-        <div>
-          <h2 data-i18n="gearth.title"></h2>
-          <p data-i18n="gearth.p1"></p>
-          <p data-i18n="gearth.p2"></p>
-          <p data-i18n="gearth.p3"></p>
+          </div>
+          <ol class="layer-list">
+            <li data-layer="ui" tabindex="0"><code class="imp">habbui/overlay</code><h3 data-i18n="parts.ui.t"></h3><p data-i18n="parts.ui.d"></p></li>
+            <li data-layer="room" tabindex="0"><code class="imp">habbui/client</code><h3 data-i18n="parts.room.t"></h3><p data-i18n="parts.room.d"></p></li>
+            <li data-layer="packets" tabindex="0"><code class="imp">habbui/protocol · habbui/client</code><h3 data-i18n="parts.packets.t"></h3><p data-i18n="parts.packets.d"></p></li>
+          </ol>
         </div>
       </div>
     </section>
 
-    <section class="studio">
-      <div class="wrap studio-grid">
-        <div class="studio-copy">
+    <section class="tint" id="studio">
+      <div class="wrap">
+        <div class="head">
           <h2>Habbui Studio</h2>
           <p class="sub" data-i18n="studio.sub"></p>
           <a class="more" id="guide" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="studio.guide"></a>
@@ -312,7 +547,7 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       </div>
     </section>
 
-    <section class="showcase">
+    <section class="showcase" id="fluidos">
       <div class="wrap showcase-grid">
         <video id="fluid-video" autoplay muted loop playsinline preload="none" poster="media/fluidos.jpg" width="680" height="460" aria-label="Fluidos">
           <source src="media/fluidos.webm" type="video/webm">
@@ -331,10 +566,37 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       </div>
     </section>
 
+    <section class="tint">
+      <div class="wrap">
+        <div class="head"><h2 data-i18n="gearth.title"></h2></div>
+        <div class="two">
+          <pre><code><span class="k">import</span> { Extension, HDirection, HabboRoom } <span class="k">from</span> <span class="s">'habbui'</span>;
+
+<span class="k">const</span> ext = <span class="k">new</span> <span class="f">Extension</span>({ name: <span class="s">'ping'</span>, … });
+ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class="s">636</span>, (msg) =&gt; {
+  console.<span class="f">log</span>(<span class="s">'pong'</span>, msg.<span class="f">getPacket</span>().<span class="f">readInteger</span>());
+});
+<span class="k">await</span> ext.<span class="f">run</span>();
+
+<span class="k">const</span> room = <span class="k">await</span> HabboRoom.<span class="f">attach</span>();
+<span class="k">for</span> (<span class="k">const</span> o <span class="k">of</span> room.<span class="f">objects</span>()) {
+  <span class="k">if</span> (o.kind === <span class="s">'avatar'</span>)
+    room.<span class="f">overlay</span>(o.id, { html: <span class="s">'★'</span> },
+      { anchor: [<span class="s">0.5</span>, <span class="s">0</span>], pivot: [<span class="s">0.5</span>, <span class="s">1</span>] });
+}</code></pre>
+          <div class="gearth-text">
+            <p data-i18n="gearth.p1"></p>
+            <p data-i18n="gearth.p2"></p>
+            <p data-i18n="gearth.p3"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section>
       <div class="wrap support">
         <p data-i18n="support.text"></p>
-        <a class="btn primary" href="https://ko-fi.com/denio4321">Ko-fi</a>
+        <a class="btn accent" href="https://ko-fi.com/denio4321">Ko-fi</a>
       </div>
     </section>
   </main>
@@ -351,13 +613,44 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       es: {
         'meta.title': 'Habbui · extensiones para el cliente HTML5 de Habbo',
         'nav.demo': 'Demo',
+        'nav.modules': 'Módulos',
+        'nav.docs': 'Docs',
+        'nav.theme': 'Tema oscuro',
+        'mk.install': 'Instalar',
+        'mk.by.official': 'oficial',
+        'mk.by.studio': 'Incluido en Studio',
+        'perm.in': 'Lee los paquetes que llegan · no envía paquetes',
+        'perm.all': 'Lee todos los paquetes, privados incluidos',
+        'perm.room': 'Lee la sala · no envía paquetes',
+        'mod.all': 'Ver todos los módulos',
+        'room.loading': 'Cargando la sala…',
+        'room.hint': 'Haz clic en el suelo para andar.',
+        'room.off': 'La sala no está disponible ahora.',
+        'me.label': 'Usar mi avatar',
+        'me.hotel': 'Hotel',
+        'me.placeholder': 'Tu nombre en Habbo',
+        'me.go': 'Cambiar',
+        'me.reset': 'Volver a .Denio',
+        'me.loading': 'Buscando a {name} en habbo.{hotel}…',
+        'me.notfound': 'No encuentro a {name} en habbo.{hotel}.',
+        'me.private': 'El perfil de {name} no es público.',
+        'me.error': 'No se pudo preguntar a habbo.{hotel} ({e}).',
+        'me.done': 'Ahora eres {name}.',
+        'hero.studio': 'Instalar Studio',
+        'hero.modules': 'Ver módulos',
+        'hero.copy': 'Copiar el comando de instalación',
+        'mod.title': 'Módulos',
+        'mod.sub': 'Se instalan desde el menú de Habbui Studio y se apagan cuando quieras. Cada módulo publicado lo revisa una persona.',
+        'mod.published': 'Publicados',
+        'mod.builtin': 'Incluido en Studio',
+        'mod.fluidos.d': 'Agua, lava o slime hechos de partículas: llenan la sala, caen por las escaleras, rodean muebles y avatares.',
+        'mod.use': 'Cómo se usa',
+        'mod.code': 'Código',
+        'mod.publish.t': 'Publica el tuyo',
+        'mod.publish.d': 'Escribe un módulo con el SDK y propón que se publique aquí.',
+        'mod.publish.a': 'Leer la guía',
         'hero.title': 'Extensiones para el cliente HTML5 de Habbo',
         'hero.lead': 'Habbui es un SDK que corre dentro del cliente. Lee y modifica los paquetes antes del cifrado, sabe qué se está pintando en la sala y te deja poner interfaz encima. La API de paquetes es la de G-Node.',
-        'hero.github': 'Código en GitHub',
-        'demo.caption': 'Habbui Studio en una sala: id de cada objeto, recuadro en el avatar y los paquetes de cada paso en el packet logger.',
-        'demo.try': 'Pruébalo en vivo',
-        'demo.liveCaption': 'Haz clic en el suelo y .Denio irá andando; cada paso sale en el packet logger.',
-        'demo.error': 'No se pudo cargar la sala. Prueba en la página de la demo.',
         'parts.title': 'Qué incluye',
         'parts.sub': 'Puedes importar el paquete entero o solo la parte que uses. Sirve en una extensión de Chrome, en un userscript o inyectado en el cliente de escritorio.',
         'parts.packets.t': 'Paquetes',
@@ -394,13 +687,44 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       en: {
         'meta.title': 'Habbui · extensions for the Habbo HTML5 client',
         'nav.demo': 'Demo',
+        'nav.modules': 'Modules',
+        'nav.docs': 'Docs',
+        'nav.theme': 'Dark theme',
+        'mk.install': 'Install',
+        'mk.by.official': 'official',
+        'mk.by.studio': 'Included in Studio',
+        'perm.in': 'Reads incoming packets · sends none',
+        'perm.all': 'Reads all packets, private ones included',
+        'perm.room': 'Reads the room · sends no packets',
+        'mod.all': 'See all modules',
+        'room.loading': 'Loading the room…',
+        'room.hint': 'Click the floor to walk.',
+        'room.off': 'The room is not available right now.',
+        'me.label': 'Use my avatar',
+        'me.hotel': 'Hotel',
+        'me.placeholder': 'Your Habbo name',
+        'me.go': 'Switch',
+        'me.reset': 'Back to .Denio',
+        'me.loading': 'Looking for {name} on habbo.{hotel}…',
+        'me.notfound': 'Can\'t find {name} on habbo.{hotel}.',
+        'me.private': '{name}\'s profile is not public.',
+        'me.error': 'Could not ask habbo.{hotel} ({e}).',
+        'me.done': 'You are {name} now.',
+        'hero.studio': 'Install Studio',
+        'hero.modules': 'See modules',
+        'hero.copy': 'Copy the install command',
+        'mod.title': 'Modules',
+        'mod.sub': 'They install from the Habbui Studio menu and switch off whenever you like. Every published module is reviewed by a person.',
+        'mod.published': 'Published',
+        'mod.builtin': 'Included in Studio',
+        'mod.fluidos.d': 'Water, lava or slime made of particles: they fill the room, pour down stairs and flow around furniture and avatars.',
+        'mod.use': 'How to use it',
+        'mod.code': 'Source',
+        'mod.publish.t': 'Publish yours',
+        'mod.publish.d': 'Write a module with the SDK and propose it for publishing here.',
+        'mod.publish.a': 'Read the guide',
         'hero.title': 'Extensions for the Habbo HTML5 client',
         'hero.lead': 'Habbui is an SDK that runs inside the client. It reads and edits packets before encryption, knows what is being drawn in the room and lets you put UI on top. The packet API is the G-Node one.',
-        'hero.github': 'Source on GitHub',
-        'demo.caption': 'Habbui Studio in a room: the id of every object, a box around the avatar and the packets of each step in the packet logger.',
-        'demo.try': 'Try it live',
-        'demo.liveCaption': 'Click the floor and .Denio walks there; every step shows up in the packet logger.',
-        'demo.error': 'The room could not load. Try the demo page.',
         'parts.title': 'What is in it',
         'parts.sub': 'Import the whole package or only the part you need. It works in a Chrome extension, a userscript or injected into the desktop client.',
         'parts.packets.t': 'Packets',
@@ -437,13 +761,44 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       pt: {
         'meta.title': 'Habbui · extensões para o cliente HTML5 do Habbo',
         'nav.demo': 'Demo',
+        'nav.modules': 'Módulos',
+        'nav.docs': 'Docs',
+        'nav.theme': 'Tema escuro',
+        'mk.install': 'Instalar',
+        'mk.by.official': 'oficial',
+        'mk.by.studio': 'Incluído no Studio',
+        'perm.in': 'Lê os pacotes que chegam · não envia pacotes',
+        'perm.all': 'Lê todos os pacotes, inclusive os privados',
+        'perm.room': 'Lê o quarto · não envia pacotes',
+        'mod.all': 'Ver todos os módulos',
+        'room.loading': 'Carregando o quarto…',
+        'room.hint': 'Clique no chão para andar.',
+        'room.off': 'O quarto não está disponível agora.',
+        'me.label': 'Usar meu avatar',
+        'me.hotel': 'Hotel',
+        'me.placeholder': 'Seu nome no Habbo',
+        'me.go': 'Trocar',
+        'me.reset': 'Voltar ao .Denio',
+        'me.loading': 'Procurando {name} em habbo.{hotel}…',
+        'me.notfound': 'Não encontro {name} em habbo.{hotel}.',
+        'me.private': 'O perfil de {name} não é público.',
+        'me.error': 'Não foi possível consultar habbo.{hotel} ({e}).',
+        'me.done': 'Agora você é {name}.',
+        'hero.studio': 'Instalar o Studio',
+        'hero.modules': 'Ver módulos',
+        'hero.copy': 'Copiar o comando de instalação',
+        'mod.title': 'Módulos',
+        'mod.sub': 'São instalados pelo menu do Habbui Studio e você os desliga quando quiser. Cada módulo publicado é revisado por uma pessoa.',
+        'mod.published': 'Publicados',
+        'mod.builtin': 'Incluído no Studio',
+        'mod.fluidos.d': 'Água, lava ou gosma feitas de partículas: enchem o quarto, descem escadas e contornam móveis e avatares.',
+        'mod.use': 'Como usar',
+        'mod.code': 'Código',
+        'mod.publish.t': 'Publique o seu',
+        'mod.publish.d': 'Escreva um módulo com o SDK e proponha a publicação aqui.',
+        'mod.publish.a': 'Ler o guia',
         'hero.title': 'Extensões para o cliente HTML5 do Habbo',
         'hero.lead': 'Habbui é um SDK que roda dentro do cliente. Ele lê e altera os pacotes antes da criptografia, sabe o que está sendo desenhado no quarto e deixa você colocar interface por cima. A API de pacotes é a do G-Node.',
-        'hero.github': 'Código no GitHub',
-        'demo.caption': 'Habbui Studio numa sala: o id de cada objeto, um contorno no avatar e os pacotes de cada passo no packet logger.',
-        'demo.try': 'Experimente ao vivo',
-        'demo.liveCaption': 'Clique no chão e o .Denio anda até lá; cada passo aparece no packet logger.',
-        'demo.error': 'Não foi possível carregar a sala. Tente na página da demo.',
         'parts.title': 'O que vem incluído',
         'parts.sub': 'Importe o pacote inteiro ou só a parte que você usa. Funciona numa extensão do Chrome, num userscript ou injetado no cliente de desktop.',
         'parts.packets.t': 'Pacotes',
@@ -482,12 +837,14 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
     const pick = () => {
       const q = new URLSearchParams(location.search).get('lang');
       if (q && T[q]) return q;
-      const saved = localStorage.getItem('habbui:lang');
+      let saved = null;
+      try { saved = localStorage.getItem('habbui:lang'); } catch { /* sin almacenamiento */ }
       if (saved && T[saved]) return saved;
       const nav = (navigator.languages || [navigator.language]).map((l) => l.slice(0, 2).toLowerCase());
       return nav.find((l) => T[l]) || 'en';
     };
 
+    const listeners = [];
     const apply = (lang) => {
       const t = T[lang];
       document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
@@ -495,14 +852,39 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
       for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n] ?? el.textContent;
       // Solo textos nuestros (la tabla T de arriba), nunca nada que venga de fuera.
       for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = t[el.dataset.i18nHtml] ?? el.innerHTML;
+      for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t[el.dataset.i18nPlaceholder] ?? el.placeholder;
+      for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t[el.dataset.i18nAria] ?? el.getAttribute('aria-label'));
       document.getElementById('guide').href = t['studio.guideHref'];
+      document.getElementById('docs').href = t['studio.guideHref'];
+      document.getElementById('publish').href = t['studio.guideHref'];
       for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+      listeners.forEach((f) => f(lang));
     };
+    const fmt = (key, vars = {}) => T[current][key].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 
     let current = pick();
     apply(current);
+    Object.assign(window, { __T: T, __fmt: fmt, __cur: () => current, __onLang: (f) => listeners.push(f) });
     for (const b of document.querySelectorAll('[data-lang]')) {
-      b.addEventListener('click', () => { current = b.dataset.lang; localStorage.setItem('habbui:lang', current); apply(current); });
+      b.addEventListener('click', () => {
+        current = b.dataset.lang;
+        try { localStorage.setItem('habbui:lang', current); } catch { /* sin almacenamiento */ }
+        apply(current);
+      });
+    }
+
+    // Botón de tema: invierte el tema efectivo y lo recuerda; sin elección guardada se sigue al sistema.
+    {
+      const btn = document.getElementById('theme'), th = window.__theme;
+      const paint = () => { th.sync(); btn.setAttribute('aria-pressed', String(th.eff() === 'dark')); };
+      paint();
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paint);
+      btn.addEventListener('click', () => {
+        const next = th.eff() === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('habbui:theme', next); } catch { /* sin almacenamiento */ }
+        paint();
+      });
     }
 
     const copy = document.getElementById('copy');
@@ -512,6 +894,11 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
     }));
   </script>
   <script>
+    // La versión de Fluidos sale de modules/index.json; si no carga, se queda la del HTML.
+    fetch('modules/index.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then(({ modules }) => {
+      const f = modules.find((m) => m.id === 'fluidos');
+      if (f) document.getElementById('fluidos-ver').textContent = 'v' + f.version;
+    }).catch(() => {});
     {
       const stack = document.querySelector('.stack');
       const set = (layer) => {
@@ -525,41 +912,79 @@ ext.<span class="f">interceptByHeaderId</span>(HDirection.TOCLIENT, <span class=
         li.addEventListener('blur', () => set(null));
       }
       for (const sw of document.querySelectorAll('.sm-switch')) sw.addEventListener('change', () => sw.closest('.sm-mod').classList.toggle('on', sw.checked));
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { const f = document.getElementById('fluid-video'); f.removeAttribute('autoplay'); f.pause(); }
     }
-    {
-      // "Pruébalo en vivo": la sala de verdad (site/demo) en el sitio del vídeo, solo si se pide.
-      const btn = document.getElementById('try'), stage = document.getElementById('stage'), cap = document.getElementById('demo-cap');
-      const lang = () => (document.documentElement.lang || 'es').slice(0, 2);
-      const text = (k) => (T[lang()] || T.es)[k];
-      btn.addEventListener('click', async () => {
-        btn.setAttribute('aria-busy', 'true');
-        const box = document.createElement('div');
-        box.className = 'live';
-        stage.append(box);
-        try {
-          const { mountRoom } = await import('./demo/demo.js');
-          const video = document.getElementById('demo');
-          const room = mountRoom(box, { logger: true, lazy: false, frame: true, lang: lang() });
-          await room.ready;
-          stage.classList.add('is-live');
-          cap.dataset.i18n = 'demo.liveCaption';
-          cap.textContent = text('demo.liveCaption');
-          video.pause();
-        } catch (e) {
-          console.error('[habbui] demo', e);
-          box.remove();
-          btn.removeAttribute('aria-busy');
-          cap.textContent = text('demo.error');
-        }
-      });
-    }
-    {
-      const v = document.getElementById('demo');
-      const show = () => v.classList.add('ready');
-      // El póster o el primer fotograma ya están: se revela. Si tarda, se enseña igual al segundo y medio.
-      if (v.readyState >= 2) show(); else { v.addEventListener('loadeddata', show, { once: true }); setTimeout(show, 1500); }
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); v.pause(); const f = document.getElementById('fluid-video'); f.removeAttribute('autoplay'); f.pause(); }
-    }
+  </script>
+  <script type="module">
+    // La sala en vivo del héroe: demo/demo.js, en versión clara. Se carga cuando la página está en reposo;
+    // hasta entonces (y si falla) se ve la imagen fija.
+    const box = document.getElementById('room-box'), host = document.getElementById('room'), poster = document.getElementById('poster');
+    const status = document.getElementById('room-status');
+    const form = document.getElementById('me-form'), say = document.getElementById('me-status'), reset = document.getElementById('me-reset');
+    const go = form.querySelector('button[type="submit"]');
+    const lang = () => (document.documentElement.lang || 'es').slice(0, 2);
+    const T = window.__T, fmt = window.__fmt;
+    poster.querySelector('img').addEventListener('error', () => { poster.hidden = true; });
+
+    // Altura que tendrá la sala (misma cuenta que mountRoom), para que no se mueva nada al cargar
+    const maxH = innerWidth > 1240 ? 340 : 520;
+    const reserve = () => {
+      const dpr = devicePixelRatio || 1;
+      let k = Math.max(1, Math.floor((box.clientWidth * dpr) / 372));
+      while (k > 1 && (331 * k) / dpr > maxH) k--;
+      host.style.minHeight = `${Math.round((331 * k) / dpr)}px`;
+      // La imagen fija se pinta al tamaño de la sala (esta se captó con 2 px de pantalla por px del motor)
+      const img = poster.querySelector('img'), s = k / dpr / 2;
+      img.style.width = `${Math.round(779 * s)}px`;
+      img.style.height = `${Math.round(615 * s)}px`;
+    };
+    reserve();
+
+    const dock = document.getElementById('packet-dock');
+
+    let room = null;
+    const setStatus = (text, err = false) => { say.textContent = text; say.classList.toggle('err', err); };
+    const start = async () => {
+      try {
+        const { mountRoom } = await import('./demo/demo.js');
+        room = mountRoom(host, { light: true, overlays: true, logger: true, loggerDock: dock, loggerPlacement: 'dock', interactive: true, lazy: false, lang: lang(), maxHeight: maxH });
+        await room.ready;
+        host.classList.add('on');
+        poster.classList.add('off');
+        status.hidden = true;
+        setTimeout(() => poster.classList.add('gone'), 700);
+      } catch (e) {
+        console.warn('[habbui] la sala no ha cargado', e);
+        room = null;
+        status.hidden = true;
+        host.replaceChildren();
+      }
+    };
+    window.__onLang(() => room?.setLang(lang()));
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 300));
+    const go2 = () => idle(start, { timeout: 2000 });
+    if (document.readyState === 'complete') go2(); else addEventListener('load', go2, { once: true });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('me-name').value.trim();
+      const hotel = document.getElementById('me-hotel').value;
+      if (!name) return;
+      if (!room) { setStatus(T[window.__cur()]['room.off'], true); return; }
+      go.disabled = true;
+      setStatus(fmt('me.loading', { name, hotel }));
+      try {
+        const user = await room.useAvatar(hotel, name);
+        reset.hidden = false;
+        setStatus(fmt('me.done', { name: user.name }));
+      } catch (err) {
+        const m = err instanceof Error ? err.message : String(err);
+        if (m === 'notfound') setStatus(fmt('me.notfound', { name, hotel }), true);
+        else if (m === 'private') setStatus(fmt('me.private', { name }), true);
+        else setStatus(fmt('me.error', { hotel, e: m }), true);
+      } finally { go.disabled = false; }
+    });
+    reset.addEventListener('click', () => { room?.resetAvatar(); reset.hidden = true; setStatus(''); });
   </script>
 </body>
 </html>

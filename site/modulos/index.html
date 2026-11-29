@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Módulos · Habbui</title>
+  <meta name="description" content="Catálogo de módulos de Habbui Studio: cada versión la revisa una persona antes de publicarse.">
+  <meta property="og:title" content="Habbui">
+  <meta property="og:description" content="SDK para el cliente HTML5 de Habbo: paquetes, overlays sobre la sala e interfaz sobre Pixi v8.">
+  <meta property="og:url" content="https://habbui.deniolabs.dev/modulos/">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <script>
+    document.documentElement.classList.add('js');
+    // El tema se fija antes de pintar: lo guardado (light | dark) o, si no hay nada, el del sistema.
+    (() => {
+      const root = document.documentElement, mq = matchMedia('(prefers-color-scheme: dark)');
+      let saved = null;
+      try { saved = localStorage.getItem('habbui:theme'); } catch { /* sin almacenamiento */ }
+      if (saved === 'light' || saved === 'dark') root.dataset.theme = saved;
+      const eff = () => root.dataset.theme || (mq.matches ? 'dark' : 'light');
+      const sync = () => {
+        root.dataset.eff = eff();
+        document.querySelector('meta[name="theme-color"]').content = eff() === 'dark' ? '#0e1220' : '#ffffff';
+      };
+      window.__theme = { eff, sync };
+      mq.addEventListener('change', sync);
+      addEventListener('DOMContentLoaded', sync);
+      root.dataset.eff = eff();
+    })();
+  </script>
+  <style>
+    /* Tema claro por defecto. El oscuro sale de prefers-color-scheme o del botón de la cabecera (data-theme en <html>). */
+    :root {
+      --bg: #ffffff; --surface: #f6f7fb; --line: #e6e8ef; --ink: #161a26; --text: #3d4456; --muted: #6b7385;
+      --accent: #4b5fd6; --accent-hover: #3d4fc0; --accent-soft: #eef0fd; --on-accent: #ffffff;
+      --in: #1f7fb8; --out: #b7791f; --in-text: #176a9e; --out-text: #8a5a0c;
+      --card: #ffffff; --bar: #ffffff; --field: #ffffff; --field-line: #cfd3e2; --field-line-hover: #aeb4c9; --btn-line: #cfd3e2; --ring: #dfe3fb;
+      --btn-ink: #161a26; --btn-ink-text: #ffffff; --btn-ink-hover: #2a3045;
+      --header-bg: rgba(255, 255, 255, .94); --err: #b42318; --sel: #d9defa; --thumb: #d3d7e6; --thumb-hover: #b8bed4; --scroll: #c4c9dc; --add-line: #c4c9dc; --kbd-bg: #ffffff;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%23e6e8ef' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(22, 26, 38, .17); --floor-b: rgba(22, 26, 38, .06);
+      --shadow: 0 1px 2px rgba(22, 26, 38, .05), 0 12px 28px -14px rgba(22, 26, 38, .16);
+      --stack-base: #ffffff; --slab-l: 52%; --slab-r: 30%; --stack-shadow: rgba(22, 26, 38, .08);
+      --k: #6d3fc8; --s: #1a7a3a; --c: #5f6779; --f: #1f6fa8;
+      --hb-light-ink: var(--ink); --hb-light-muted: var(--muted); --hb-light-line: var(--line); --hb-light-accent: var(--accent); --hb-light-danger: var(--err);
+      --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+      --ease: cubic-bezier(.16, 1, .3, 1);
+      --header: 64px;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0e1220; --surface: #141a2e; --line: #26304d; --ink: #e7ebf7; --text: #c3cadf; --muted: #9aa5c4;
+      --accent: #7d93ff; --accent-hover: #94aaff; --accent-soft: rgba(125, 147, 255, .14); --on-accent: #0b1020;
+      --in: #8fd3ff; --out: #ffd38f; --in-text: #8fd3ff; --out-text: #ffd38f;
+      --card: #1a2240; --bar: #101528; --field: #0e1220; --field-line: #3a4670; --field-line-hover: #55639a; --btn-line: #3a4670; --ring: rgba(125, 147, 255, .3);
+      --btn-ink: #e7ebf7; --btn-ink-text: #0e1220; --btn-ink-hover: #ffffff;
+      --header-bg: rgba(14, 18, 32, .92); --err: #ff8f85; --sel: rgba(125, 147, 255, .35); --thumb: #2b3554; --thumb-hover: #3a4670; --scroll: #2b3554; --add-line: #3a4670; --kbd-bg: #1a2240;
+      --grid-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32'%3E%3Cpath d='M0 16 32 0 64 16 32 32Z' fill='none' stroke='%237d93ff' stroke-opacity='.14' stroke-width='1'/%3E%3C/svg%3E");
+      --floor-a: rgba(0, 0, 0, .4); --floor-b: rgba(0, 0, 0, .14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 30px -14px rgba(0, 0, 0, .6);
+      --stack-base: #0e1220; --slab-l: 38%; --slab-r: 22%; --stack-shadow: rgba(0, 0, 0, .35);
+      --k: #c39bff; --s: #9be29b; --c: #8e99b8; --f: #8fd3ff;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header) + 16px); scrollbar-color: var(--scroll) var(--bg); }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    ::selection { background: var(--sel); color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    code, pre, kbd { font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 12px; height: 12px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 8px; border: 3px solid var(--bg); }
+    ::-webkit-scrollbar-thumb:hover { background: var(--thumb-hover); }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+    /* ---------- cabecera ---------- */
+    header { position: sticky; top: 0; z-index: 20; height: var(--header); background: var(--header-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 100%; max-width: 1280px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; color: var(--ink); }
+    .logo:hover { text-decoration: none; }
+    .logo img { image-rendering: pixelated; }
+    nav { margin-left: auto; display: flex; align-items: center; gap: 28px; font-size: 15px; font-weight: 500; }
+    nav a { color: var(--text); }
+    nav a:hover { color: var(--accent); text-decoration: none; }
+    .tools { display: flex; align-items: center; gap: 6px; }
+    .lang { display: flex; align-items: center; gap: 2px; }
+    .lang button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 6px; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--muted); transition: color .15s, background-color .15s; }
+    .lang button:hover { color: var(--ink); }
+    .lang button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+    .lang button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: color .15s, background-color .15s; }
+    .theme-btn:hover { color: var(--ink); background: var(--surface); }
+    .theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .theme-btn .i-sun { display: none; }
+    html[data-eff="dark"] .theme-btn .i-sun { display: block; }
+    html[data-eff="dark"] .theme-btn .i-moon { display: none; }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 20px; height: 46px; border-radius: 10px; font: 600 15px var(--sans); border: 1px solid var(--btn-line); color: var(--ink); background: transparent; cursor: pointer;
+      transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease), box-shadow .18s var(--ease); }
+    .btn:hover { text-decoration: none; border-color: var(--ink); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: .55; cursor: default; }
+    .btn.ink { background: var(--btn-ink); border-color: var(--btn-ink); color: var(--btn-ink-text); }
+    .btn.ink:hover { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .45); }
+    .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn.accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .install { display: inline-flex; align-items: center; gap: 8px; }
+    .install button { all: unset; cursor: pointer; font: 500 13px var(--mono); color: var(--text); padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); transition: border-color .15s, color .15s; }
+    .install button:hover { border-color: var(--field-line-hover); color: var(--ink); }
+    .install button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); text-align: center; }
+    footer .wrap { display: grid; gap: 10px; justify-items: center; }
+    footer .wrap > div { max-width: 70ch; text-wrap: balance; }
+
+
+    nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+    .wrap { max-width: 1200px; }
+    .mk-head { padding-top: 56px; padding-bottom: 8px; }
+    h1 { margin: 0 0 10px; font-size: clamp(32px, 4vw, 40px); line-height: 1.1; letter-spacing: -.028em; font-weight: 700; color: var(--ink); }
+    .lead { margin: 0 0 28px; max-width: 62ch; font-size: 17px; color: var(--muted); text-wrap: pretty; }
+    .search { display: flex; align-items: center; gap: 12px; max-width: 560px; min-height: 48px; padding: 2px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; transition: border-color .15s, box-shadow .15s; }
+    .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+    .search svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+    .search input { flex: 1; min-width: 0; height: 44px; background: none; border: 0; outline: none; color: var(--ink); font: 400 15px var(--sans); }
+    .search input::placeholder { color: var(--muted); opacity: 1; }
+    .search input::-webkit-search-cancel-button { filter: grayscale(1); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer; font: 500 13px var(--sans); color: var(--text); background: transparent; border: 1px solid var(--line);
+      transition: background-color .15s, border-color .15s, color .15s; }
+    .chip:hover { border-color: var(--field-line-hover); color: var(--ink); }
+    .chip[aria-pressed="true"] { background: var(--btn-ink); border-color: var(--btn-ink); color: var(--btn-ink-text); }
+    .chip span { font: 400 12px var(--mono); opacity: .75; }
+    .mk-list { padding-top: 24px; padding-bottom: 96px; min-height: 50vh; }
+    .count { margin: 0 0 18px; font-size: 14px; color: var(--muted); }
+    .count b { color: var(--ink); font-weight: 600; }
+    .mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 20px; }
+    .mk-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
+    .thumb { position: relative; aspect-ratio: 16 / 9; background: #0a0d18; display: grid; place-items: center; overflow: hidden; }
+    .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    .thumb .glyph { font: 600 15px var(--mono); }
+    .fav { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--bar); color: var(--text);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, .22); transition: transform .15s var(--ease); }
+    .fav:hover { transform: scale(1.06); }
+    .fav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .fav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+    .fav[aria-pressed="true"] { color: #e5484d; }
+    .fav[aria-pressed="true"] svg { fill: currentColor; }
+    .mk-body { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 18px; flex: 1; }
+    .mk-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .mk-top h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+    .ver { font: 400 12px var(--mono); color: var(--muted); }
+    .by { margin: 0; font-size: 13px; color: var(--muted); }
+    .desc { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); flex: 1; text-wrap: pretty; }
+    .perms { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+    .perms svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+    .mk-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+    .mk-foot .btn { height: 36px; padding: 0 16px; font-size: 14px; }
+    .mk-own { display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 24px; border: 1.5px dashed var(--add-line); border-radius: 14px; min-height: 260px; background: transparent; position: relative; transition: border-color .2s, background-color .2s; }
+    .mk-own:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .mk-own h2 { margin: 0; font-size: 17px; color: var(--ink); }
+    .mk-own p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); }
+    .mk-own a { font-weight: 600; font-size: 14px; }
+    .mk-own a::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
+    .mk-own a:hover { text-decoration: none; }
+    .mk-own:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .mk-own a:focus-visible { outline: none; }
+    .state { display: grid; justify-items: center; gap: 12px; padding: 64px 16px; text-align: center; color: var(--text); font-size: 16px; }
+    .state[hidden], .mk-grid[hidden] { display: none; }
+    .state i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .state i { animation: none; } .chip, .fav, .search, .mk-own { transition: none; } }
+    @media (max-width: 640px) { .mk-head { padding-top: 36px; } .chip { height: 38px; } }
+    @media (max-width: 640px) { nav { gap: 12px; } nav a.opt { display: none; } header .wrap { gap: 12px; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn, .lang button, .theme-btn, .field { transition: none; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="logo" href="../"><img src="../icon.svg" width="28" height="28" alt="">Habbui</a>
+      <nav aria-label="Principal">
+        <a href="./" aria-current="page" data-i18n="nav.modules">Módulos</a>
+        <a class="opt" id="docs" href="https://github.com/denio4321/habbui/blob/main/docs/extensions.md" data-i18n="nav.docs">Docs</a>
+        <a class="opt" href="../demo/" data-i18n="nav.demo">Demo</a>
+        <a class="opt" href="https://github.com/denio4321/habbui">GitHub</a>
+        <div class="tools">
+          <div class="lang" role="group" aria-label="Idioma / Language">
+            <button type="button" data-lang="es">ES</button>
+            <button type="button" data-lang="en">EN</button>
+            <button type="button" data-lang="pt">PT</button>
+          </div>
+          <button class="theme-btn" id="theme" type="button" aria-pressed="false" aria-label="Tema oscuro" data-i18n-aria="nav.theme">
+            <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+            <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap mk-head">
+      <h1 data-i18n="mk.title">Módulos</h1>
+      <p class="lead" data-i18n="mk.lead"></p>
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <label class="sr" for="q" data-i18n="mk.search">Buscar módulos</label>
+        <input id="q" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="mk.placeholder">
+      </div>
+      <div class="chips" id="chips" role="group" aria-label="Categorías" data-i18n-aria="mk.cats"></div>
+    </div>
+
+    <div class="wrap mk-list">
+      <p class="count" id="count" role="status" aria-live="polite"></p>
+      <div class="state" id="state" role="status" hidden></div>
+      <div class="mk-grid" id="grid" hidden></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div><span data-i18n="footer.by"></span> <a href="https://github.com/denio4321">denio4321</a> · <a href="https://deniolabs.dev">deniolabs</a> · MIT</div>
+      <div data-i18n="footer.disclaimer"></div>
+    </div>
+  </footer>
+
+  <script>
+    const T = {
+      es: {
+        'nav.modules': 'Módulos',
+        'nav.docs': 'Docs',
+        'nav.demo': 'Demo',
+        'nav.theme': 'Tema oscuro',
+        'studio.logger': 'Paquetes descifrados en los dos sentidos, con bytes y expresión. Filtro, pausa y copiar.',
+        'studio.injector': 'Envía expresiones de G-Earth al servidor o al cliente. Guarda un historial.',
+        'studio.inspector': 'Pone el id encima de cada objeto de la sala y un recuadro en los avatares.',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
+        'mod.fluidos.d': 'Agua, lava o slime hechos de partículas: llenan la sala, caen por las escaleras, rodean muebles y avatares.',
+        'footer.by': 'Hecho por',
+        'footer.disclaimer': 'Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo no permiten herramientas que modifiquen el cliente: úsalo bajo tu responsabilidad.',
+        'meta.title': 'Módulos · Habbui',
+        'mk.title': 'Módulos',
+        'mk.lead': 'Cada versión la revisa una persona antes de publicarse. En la ficha ves qué paquetes lee y envía.',
+        'mk.search': 'Buscar módulos',
+        'mk.placeholder': 'Busca por nombre, autor o paquete',
+        'mk.cats': 'Categorías',
+        'cat.all': 'Todos',
+        'cat.sala': 'Sala',
+        'cat.chat': 'Chat',
+        'cat.visual': 'Visual',
+        'cat.juegos': 'Wired y juegos',
+        'cat.utilidades': 'Utilidades',
+        'cat.moderacion': 'Moderación',
+        'mk.count.one': 'módulo',
+        'mk.count.other': 'módulos',
+        'mk.fav': 'Añadir {name} a favoritos',
+        'mk.unfav': 'Quitar {name} de favoritos',
+        'mk.install': 'Instalar',
+        'mk.installAria': 'Instalar {name}',
+        'mk.none': 'Ningún módulo coincide con tu búsqueda.',
+        'mk.clear': 'Quitar filtros',
+        'mk.loading': 'Cargando módulos…',
+        'mk.error': 'No se pudo cargar el catálogo de módulos.',
+        'mk.retry': 'Reintentar',
+        'mk.by.official': 'oficial',
+        'mk.by.studio': 'Incluido en Studio',
+        'perm.in': 'Lee los paquetes que llegan · no envía paquetes',
+        'perm.all': 'Lee todos los paquetes, privados incluidos',
+        'perm.send': 'Envía los paquetes que escribas',
+        'perm.room': 'Lee la sala · no envía paquetes',
+        'mk.own.t': '¿Has hecho un módulo?',
+        'mk.own.d': 'Escribe un módulo con el SDK y propón que se publique aquí. Cada versión la revisa una persona.',
+        'mk.own.a': 'Cómo publicar',
+      },
+      en: {
+        'nav.modules': 'Modules',
+        'nav.docs': 'Docs',
+        'nav.demo': 'Demo',
+        'nav.theme': 'Dark theme',
+        'studio.logger': 'Decrypted packets in both directions, with bytes and expression. Filter, pause and copy.',
+        'studio.injector': 'Sends G-Earth expressions to the server or the client. Keeps a history.',
+        'studio.inspector': 'Shows the id above every room object and a box around avatars.',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.md',
+        'mod.fluidos.d': 'Water, lava or slime made of particles: they fill the room, pour down stairs and flow around furniture and avatars.',
+        'footer.by': 'Made by',
+        'footer.disclaimer': 'Independent project, not affiliated with Sulake or Habbo. Habbo\'s terms of use do not allow tools that modify the client: use it at your own risk.',
+        'meta.title': 'Modules · Habbui',
+        'mk.title': 'Modules',
+        'mk.lead': 'A person reviews every version before it is published. On each card you see which packets it reads and sends.',
+        'mk.search': 'Search modules',
+        'mk.placeholder': 'Search by name, author or packet',
+        'mk.cats': 'Categories',
+        'cat.all': 'All',
+        'cat.sala': 'Room',
+        'cat.chat': 'Chat',
+        'cat.visual': 'Visual',
+        'cat.juegos': 'Wired and games',
+        'cat.utilidades': 'Utilities',
+        'cat.moderacion': 'Moderation',
+        'mk.count.one': 'module',
+        'mk.count.other': 'modules',
+        'mk.fav': 'Add {name} to favourites',
+        'mk.unfav': 'Remove {name} from favourites',
+        'mk.install': 'Install',
+        'mk.installAria': 'Install {name}',
+        'mk.none': 'No module matches your search.',
+        'mk.clear': 'Clear filters',
+        'mk.loading': 'Loading modules…',
+        'mk.error': 'The module catalogue could not be loaded.',
+        'mk.retry': 'Try again',
+        'mk.by.official': 'official',
+        'mk.by.studio': 'Included in Studio',
+        'perm.in': 'Reads incoming packets · sends none',
+        'perm.all': 'Reads all packets, private ones included',
+        'perm.send': 'Sends the packets you write',
+        'perm.room': 'Reads the room · sends no packets',
+        'mk.own.t': 'Made a module?',
+        'mk.own.d': 'Write a module with the SDK and propose it for publishing here. A person reviews every version.',
+        'mk.own.a': 'How to publish',
+      },
+      pt: {
+        'nav.modules': 'Módulos',
+        'nav.docs': 'Docs',
+        'nav.demo': 'Demo',
+        'nav.theme': 'Tema escuro',
+        'studio.logger': 'Pacotes descriptografados nos dois sentidos, com bytes e expressão. Filtro, pausa e copiar.',
+        'studio.injector': 'Envia expressões do G-Earth ao servidor ou ao cliente. Guarda um histórico.',
+        'studio.inspector': 'Mostra o id acima de cada objeto do quarto e um quadro nos avatares.',
+        'studio.guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.pt.md',
+        'mod.fluidos.d': 'Água, lava ou gosma feitas de partículas: enchem o quarto, descem escadas e contornam móveis e avatares.',
+        'footer.by': 'Feito por',
+        'footer.disclaimer': 'Projeto independente, sem relação com a Sulake ou o Habbo. Os termos de uso do Habbo não permitem ferramentas que modificam o cliente: use por sua conta e risco.',
+        'meta.title': 'Módulos · Habbui',
+        'mk.title': 'Módulos',
+        'mk.lead': 'Cada versão é revisada por uma pessoa antes de ser publicada. Na ficha você vê quais pacotes ela lê e envia.',
+        'mk.search': 'Buscar módulos',
+        'mk.placeholder': 'Busque por nome, autor ou pacote',
+        'mk.cats': 'Categorias',
+        'cat.all': 'Todos',
+        'cat.sala': 'Quarto',
+        'cat.chat': 'Chat',
+        'cat.visual': 'Visual',
+        'cat.juegos': 'Wired e jogos',
+        'cat.utilidades': 'Utilidades',
+        'cat.moderacion': 'Moderação',
+        'mk.count.one': 'módulo',
+        'mk.count.other': 'módulos',
+        'mk.fav': 'Adicionar {name} aos favoritos',
+        'mk.unfav': 'Remover {name} dos favoritos',
+        'mk.install': 'Instalar',
+        'mk.installAria': 'Instalar {name}',
+        'mk.none': 'Nenhum módulo corresponde à sua busca.',
+        'mk.clear': 'Limpar filtros',
+        'mk.loading': 'Carregando módulos…',
+        'mk.error': 'Não foi possível carregar o catálogo de módulos.',
+        'mk.retry': 'Tentar de novo',
+        'mk.by.official': 'oficial',
+        'mk.by.studio': 'Incluído no Studio',
+        'perm.in': 'Lê os pacotes que chegam · não envia pacotes',
+        'perm.all': 'Lê todos os pacotes, inclusive os privados',
+        'perm.send': 'Envia os pacotes que você escrever',
+        'perm.room': 'Lê o quarto · não envia pacotes',
+        'mk.own.t': 'Fez um módulo?',
+        'mk.own.d': 'Escreva um módulo com o SDK e proponha a publicação aqui. Cada versão é revisada por uma pessoa.',
+        'mk.own.a': 'Como publicar',
+      },
+    };
+
+    const listeners = [];
+    let current = (() => {
+      const q = new URLSearchParams(location.search).get('lang');
+      if (q && T[q]) return q;
+      let saved = null;
+      try { saved = localStorage.getItem('habbui:lang'); } catch { /* sin almacenamiento */ }
+      if (saved && T[saved]) return saved;
+      const nav = (navigator.languages || [navigator.language]).map((l) => l.slice(0, 2).toLowerCase());
+      return nav.find((l) => T[l]) || 'en';
+    })();
+    const tr = (key, vars = {}) => (T[current][key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+    const apply = () => {
+      const t = T[current];
+      document.documentElement.lang = current === 'pt' ? 'pt-BR' : current;
+      document.title = t['meta.title'];
+      for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t[el.dataset.i18n] ?? el.textContent;
+      for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t[el.dataset.i18nPlaceholder] ?? el.placeholder;
+      for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t[el.dataset.i18nAria] ?? el.getAttribute('aria-label'));
+      document.getElementById('docs').href = t['studio.guideHref'];
+      for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === current));
+      listeners.forEach((f) => f());
+    };
+    for (const b of document.querySelectorAll('[data-lang]')) {
+      b.addEventListener('click', () => {
+        current = b.dataset.lang;
+        try { localStorage.setItem('habbui:lang', current); } catch { /* sin almacenamiento */ }
+        apply();
+      });
+    }
+
+    // Botón de tema (igual que en la portada)
+    {
+      const btn = document.getElementById('theme'), th = window.__theme;
+      const paint = () => { th.sync(); btn.setAttribute('aria-pressed', String(th.eff() === 'dark')); };
+      paint();
+      matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paint);
+      btn.addEventListener('click', () => {
+        const next = th.eff() === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('habbui:theme', next); } catch { /* sin almacenamiento */ }
+        paint();
+      });
+    }
+
+    // ---------- catálogo ----------
+    const CATS = ['all', 'sala', 'chat', 'visual', 'juegos', 'utilidades', 'moderacion'];
+    // Lo que trae Studio de serie. El resto sale de modules/index.json (campos category y packets).
+    const BUILTIN = [
+      { id: 'inspector', name: 'Room inspector', version: '1.0.0', origin: 'studio', category: 'sala', descKey: 'studio.inspector', packets: 'room', glyph: '● 14', glyphColor: '#c3ceff' },
+      { id: 'logger', name: 'Packet logger', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.logger', packets: 'read-all', glyph: 'Incoming[515] <-', glyphColor: '#8fd3ff' },
+      { id: 'injector', name: 'Packet injector', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.injector', packets: 'send', glyph: '{h:2103}{i:1}', glyphColor: '#ffd38f' },
+    ];
+    const PERM = { 'read-incoming': 'perm.in', 'read-all': 'perm.all', send: 'perm.send', room: 'perm.room' };
+    const $ = (id) => document.getElementById(id);
+    const state = { cat: 'all', q: '', items: [], favs: new Set(), status: 'loading' };
+    try { state.favs = new Set(JSON.parse(localStorage.getItem('habbui:favs') || '[]')); } catch { /* sin almacenamiento */ }
+    const saveFavs = () => { try { localStorage.setItem('habbui:favs', JSON.stringify([...state.favs])); } catch { /* sin almacenamiento */ } };
+
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const svg = (paths, cls) => {
+      const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls);
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', paths); s.append(p); return s;
+    };
+    const textOf = (m) => ({
+      desc: m.descKey ? tr(m.descKey) : (T[current][`mod.${m.id}.d`] ?? m.description ?? ''),
+      by: m.origin === 'studio' ? tr('mk.by.studio') : `${m.author ?? 'Habbui'} · ${tr('mk.by.official')}`,
+      perms: m.packets && PERM[m.packets] ? tr(PERM[m.packets]) : '',
+    });
+    const visible = () => {
+      const q = state.q.trim().toLowerCase();
+      return state.items.filter((m) => {
+        if (state.cat !== 'all' && m.category !== state.cat) return false;
+        if (!q) return true;
+        const t = textOf(m);
+        return `${m.name} ${t.by} ${t.desc} ${t.perms}`.toLowerCase().includes(q);
+      });
+    };
+
+    const card = (m) => {
+      const t = textOf(m);
+      const on = state.favs.has(m.id);
+      const art = el('article', 'mk-card');
+      const thumb = el('div', 'thumb');
+      if (m.image) { const img = el('img'); img.src = `../${m.image}`; img.alt = ''; img.loading = 'lazy'; thumb.append(img); }
+      else { const g = el('span', 'glyph', m.glyph ?? m.name); g.style.color = m.glyphColor ?? '#c3ceff'; thumb.append(g); }
+      const fav = el('button', 'fav');
+      fav.type = 'button';
+      fav.setAttribute('aria-pressed', String(on));
+      fav.setAttribute('aria-label', tr(on ? 'mk.unfav' : 'mk.fav', { name: m.name }));
+      fav.append(svg('M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z'));
+      fav.addEventListener('click', () => {
+        if (state.favs.has(m.id)) state.favs.delete(m.id); else state.favs.add(m.id);
+        saveFavs();
+        const now = state.favs.has(m.id);
+        fav.setAttribute('aria-pressed', String(now));
+        fav.setAttribute('aria-label', tr(now ? 'mk.unfav' : 'mk.fav', { name: m.name }));
+      });
+      thumb.append(fav);
+      const body = el('div', 'mk-body');
+      const top = el('div', 'mk-top');
+      top.append(el('h2', null, m.name), el('span', 'ver', `v${m.version}`));
+      body.append(top, el('p', 'by', t.by), el('p', 'desc', t.desc));
+      if (t.perms) { const p = el('p', 'perms'); p.append(svg('M4 7h16M4 12h10M4 17h7'), t.perms); body.append(p); }
+      const foot = el('div', 'mk-foot');
+      const inst = el('a', 'btn ink', tr('mk.install'));
+      // Los módulos se instalan desde el menú de Habbui Studio (portada, sección Studio)
+      inst.href = '../#studio';
+      inst.setAttribute('aria-label', tr('mk.installAria', { name: m.name }));
+      foot.append(inst);
+      body.append(foot);
+      art.append(thumb, body);
+      return art;
+    };
+
+    const render = () => {
+      const chips = $('chips'), grid = $('grid'), st = $('state'), count = $('count');
+      // chips
+      const counts = (c) => (c === 'all' ? state.items.length : state.items.filter((m) => m.category === c).length);
+      chips.replaceChildren(...CATS.map((c) => {
+        const b = el('button', 'chip');
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(state.cat === c));
+        b.append(tr(`cat.${c}`) + ' ', el('span', null, String(counts(c))));
+        b.addEventListener('click', () => { state.cat = c; render(); });
+        return b;
+      }));
+      if (state.status !== 'ready') {
+        grid.hidden = true; count.textContent = ''; st.hidden = false; st.replaceChildren();
+        if (state.status === 'loading') { st.append(el('i'), el('span', null, tr('mk.loading'))); }
+        else {
+          const retry = el('button', 'btn', tr('mk.retry')); retry.type = 'button';
+          retry.addEventListener('click', load);
+          st.append(el('span', null, tr('mk.error')), retry);
+        }
+        return;
+      }
+      const list = visible();
+      count.replaceChildren();
+      const b = el('b', null, String(list.length));
+      count.append(b, ` ${tr(list.length === 1 ? 'mk.count.one' : 'mk.count.other')}`);
+      if (!list.length) {
+        grid.hidden = true; st.hidden = false; st.replaceChildren(el('span', null, tr('mk.none')));
+        const clear = el('button', 'btn', tr('mk.clear')); clear.type = 'button';
+        clear.addEventListener('click', () => { state.q = ''; state.cat = 'all'; $('q').value = ''; render(); });
+        st.append(clear);
+        return;
+      }
+      st.hidden = true; grid.hidden = false;
+      const own = el('article', 'mk-own');
+      own.append(el('h2', null, tr('mk.own.t')), el('p', null, tr('mk.own.d')));
+      const a = el('a', null, tr('mk.own.a')); a.href = T[current]['studio.guideHref']; own.append(a);
+      grid.replaceChildren(...list.map(card), own);
+    };
+    listeners.push(render);
+    $('q').addEventListener('input', (e) => { state.q = e.target.value; render(); });
+
+    async function load() {
+      state.status = 'loading'; render();
+      try {
+        const r = await fetch('../modules/index.json');
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const { modules } = await r.json();
+        const published = modules.map((m) => ({ ...m, origin: 'catalog', category: CATS.includes(m.category) ? m.category : 'utilidades' }));
+        state.items = [...published, ...BUILTIN];
+        state.status = 'ready';
+      } catch (e) {
+        console.warn('[habbui] catálogo', e);
+        state.status = 'error';
+      }
+      render();
+    }
+    apply();
+    load();
+  </script>
+</body>
+</html>

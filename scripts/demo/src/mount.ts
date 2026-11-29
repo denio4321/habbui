@@ -37,6 +37,10 @@ export interface RoomOptions {
   maxHeight?: number;
   /** Border, rounded corners and shadow, like the site's media. Default true. */
   frame?: boolean;
+  /** Light presentation for white pages: transparent canvas (no dark fill), no border or shadow, and a loading state in dark ink. Default false. */
+  light?: boolean;
+  /** 'auto' (default): the logger floats over the room's right side when the room is 760 px wide or more. 'dock': always in `loggerDock` (or below the room). */
+  loggerPlacement?: 'auto' | 'dock';
 }
 
 export interface RoomHandle {
@@ -98,6 +102,15 @@ const ROOM_CSS = `
 .hb-loading strong { color: var(--hb-text); font-weight: 600; font-size: 15px; }
 .hb-bar { width: min(240px, 60%); height: 4px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
 .hb-bar span { display: block; height: 100%; width: 0; background: var(--hb-accent-soft); border-radius: 4px; transition: width .3s var(--hb-ease-out); }
+.hb-room.hb-light { background: transparent; }
+.hb-light .hb-loading { background: transparent; color: var(--hb-light-muted, #6b7385); }
+.hb-light .hb-loading strong { color: var(--hb-light-ink, #161a26); }
+.hb-light .hb-bar { background: var(--hb-light-line, #e6e8ef); }
+.hb-light .hb-bar span { background: var(--hb-light-accent, #4b5fd6); }
+.hb-light .hb-loading.hb-failed strong { color: var(--hb-light-danger, #b42318); }
+.hb-light .hb-loading .pi-btn { color: var(--hb-light-ink, #161a26); border-color: var(--hb-light-line, #e6e8ef); background: transparent; }
+.hb-loading.hb-failed strong { color: #b42318; }
+.hb-light .hb-loading .pi-btn { color: #161a26; border-color: #e6e8ef; background: #fff; }
 .hb-loading.hb-failed strong { color: var(--hb-danger); }
 .hb-loading.hb-failed .hb-bar { display: none; }
 .hb-dock { margin-top: 14px; }
@@ -155,7 +168,7 @@ const genderOf = async (figure: string) => {
 interface Step { t: number; packet: HPacket; at: [number, number]; final: boolean }
 
 export function mountRoom(container: HTMLElement, options: RoomOptions = {}): RoomHandle {
-  const opts = { overlays: true, logger: false, interactive: true, lazy: true, height: 'auto' as number | 'auto', frame: true, ...options };
+  const opts = { overlays: true, logger: false, interactive: true, lazy: true, height: 'auto' as number | 'auto', frame: !options.light, light: false, loggerPlacement: 'auto' as 'auto' | 'dock', ...options };
   style();
   if (opts.lang) setLang(opts.lang);
   else setLang(pickLang());
@@ -167,7 +180,7 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
   const loadStep = h('span');
   const bar = h('span');
   const loading = h('div', { class: 'hb-loading', role: 'status', 'aria-live': 'polite' }, loadTitle, loadStep, h('div', { class: 'hb-bar' }, bar));
-  const stage = h('div', { class: `hb-room pi-frame${opts.frame ? ' hb-framed' : ''}${opts.interactive ? ' hb-interactive' : ''}` }, canvas, layer, loading);
+  const stage = h('div', { class: `hb-room pi-frame${opts.frame ? ' hb-framed' : ''}${opts.light ? ' hb-light' : ''}${opts.interactive ? ' hb-interactive' : ''}` }, canvas, layer, loading);
   const dock = opts.loggerDock ?? h('div', { class: 'hb-dock pi-frame' });
   if (opts.loggerDock) dock.classList.add('hb-dock', 'pi-frame');
   container.append(stage);
@@ -234,7 +247,7 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
     dpr = window.devicePixelRatio || 1;
     const cssW = stage.clientWidth;
     if (!cssW) return;
-    const nowWide = cssW >= 760;
+    const nowWide = cssW >= 760 && opts.loggerPlacement !== 'dock';
     logger.panel.root.hidden = !loggerOn;
     if (nowWide !== wide) {
       wide = nowWide;
@@ -474,7 +487,7 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
     runQueue(now);
     engine.update(now);
     centre();
-    engine.draw(ctx, k, '#0a0d18');
+    engine.draw(ctx, k, opts.light ? null : '#0a0d18');
     drawCursor();
     if (phase === 'libs') {
       // Ready once nothing is downloading and every object has been drawn (animations keep adding bitmaps)
