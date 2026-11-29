@@ -8,12 +8,12 @@
   <meta property="og:title" content="Habbui">
   <meta property="og:description" content="SDK para el cliente HTML5 de Habbo: paquetes, overlays sobre la sala e interfaz sobre Pixi v8.">
   <meta property="og:url" content="https://habbui.deniolabs.dev/modulos/">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1220">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="../icon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="preload" href="../fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
   <script>
     document.documentElement.classList.add('js');
     // El tema se fija antes de pintar: lo guardado (light | dark) o, si no hay nada, el del sistema.
@@ -25,15 +25,25 @@
       const eff = () => root.dataset.theme || (mq.matches ? 'dark' : 'light');
       const sync = () => {
         root.dataset.eff = eff();
-        document.querySelector('meta[name="theme-color"]').content = eff() === 'dark' ? '#0e1220' : '#ffffff';
+        // Con una elección guardada el color de la barra la manda la página, no el sistema
+        for (const m of document.querySelectorAll('meta[name="theme-color"]')) { m.content = eff() === 'dark' ? '#0e1220' : '#ffffff'; if (root.dataset.theme) m.removeAttribute('media'); }
       };
       window.__theme = { eff, sync };
       mq.addEventListener('change', sync);
       addEventListener('DOMContentLoaded', sync);
-      root.dataset.eff = eff();
+      sync();
     })();
   </script>
   <style>
+    @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap; src: url(../fonts/bricolage-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap; src: url(../fonts/bricolage-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(../fonts/instrument-sans-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(../fonts/instrument-sans-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(../fonts/jetbrains-mono-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+    @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(../fonts/jetbrains-mono-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: "Instrument Sans Fallback"; src: local("Arial"); size-adjust: 98%; ascent-override: 94%; descent-override: 24%; line-gap-override: 0%; }
+    @font-face { font-family: "Bricolage Grotesque Fallback"; src: local("Arial"); size-adjust: 96%; ascent-override: 96%; descent-override: 25%; line-gap-override: 0%; }
+    @font-face { font-family: "JetBrains Mono Fallback"; src: local("Courier New"); size-adjust: 100%; ascent-override: 102%; descent-override: 30%; line-gap-override: 0%; }
     /* Tema claro por defecto. El oscuro sale de prefers-color-scheme o del botón de la cabecera (data-theme en <html>). */
     :root {
       --bg: #ffffff; --surface: #f6f7fb; --line: #e6e8ef; --ink: #161a26; --text: #3d4456; --muted: #6b7385;
@@ -48,8 +58,9 @@
       --stack-base: #ffffff; --slab-l: 52%; --slab-r: 30%; --stack-shadow: rgba(22, 26, 38, .08);
       --k: #6d3fc8; --s: #1a7a3a; --c: #5f6779; --f: #1f6fa8;
       --hb-light-ink: var(--ink); --hb-light-muted: var(--muted); --hb-light-line: var(--line); --hb-light-accent: var(--accent); --hb-light-danger: var(--err);
-      --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-      --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+      --sans: "Instrument Sans", "Instrument Sans Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --display: "Bricolage Grotesque", "Bricolage Grotesque Fallback", "Instrument Sans", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "Cascadia Code", Consolas, monospace;
       --ease: cubic-bezier(.16, 1, .3, 1);
       --header: 64px;
       color-scheme: light;
@@ -86,8 +97,10 @@
     }
 
     * { box-sizing: border-box; }
+    /* Luz sobre fondo oscuro: un poco más de interlínea y de espacio entre letras */
+    html[data-eff="dark"] body { line-height: 1.7; letter-spacing: .004em; }
     html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header) + 16px); scrollbar-color: var(--scroll) var(--bg); }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); font-optical-sizing: auto; caret-color: var(--accent); -webkit-font-smoothing: antialiased; }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; text-underline-offset: 3px; }
     ::selection { background: var(--sel); color: var(--ink); }
@@ -97,12 +110,13 @@
     ::-webkit-scrollbar-track { background: var(--bg); }
     ::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 8px; border: 3px solid var(--bg); }
     ::-webkit-scrollbar-thumb:hover { background: var(--thumb-hover); }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
 
     /* ---------- cabecera ---------- */
     header { position: sticky; top: 0; z-index: 20; height: var(--header); background: var(--header-bg); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
     header .wrap { display: flex; align-items: center; gap: 24px; height: 100%; max-width: 1280px; }
-    .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; color: var(--ink); }
+    .logo { display: flex; align-items: center; gap: 10px; font: 700 20px var(--display); letter-spacing: -.01em; color: var(--ink); }
     .logo:hover { text-decoration: none; }
     .logo img { image-rendering: pixelated; }
     nav { margin-left: auto; display: flex; align-items: center; gap: 28px; font-size: 15px; font-weight: 500; }
@@ -110,11 +124,11 @@
     nav a:hover { color: var(--accent); text-decoration: none; }
     .tools { display: flex; align-items: center; gap: 6px; }
     .lang { display: flex; align-items: center; gap: 2px; }
-    .lang button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 6px; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--muted); transition: color .15s, background-color .15s; }
+    .lang button { all: unset; cursor: pointer; padding: 4px 8px; border-radius: 6px; min-height: 32px; box-sizing: border-box; display: grid; place-items: center; font: 600 12px var(--mono); letter-spacing: .02em; color: var(--muted); transition: color .15s, background-color .15s; }
     .lang button:hover { color: var(--ink); }
     .lang button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
     .lang button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .theme-btn { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: color .15s, background-color .15s; }
+    .theme-btn { all: unset; cursor: pointer; box-sizing: border-box; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: color .15s, background-color .15s; }
     .theme-btn:hover { color: var(--ink); background: var(--surface); }
     .theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .theme-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -131,10 +145,16 @@
     .btn.ink:hover { background: var(--btn-ink-hover); border-color: var(--btn-ink-hover); box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .45); }
     .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
     .btn.accent:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-    .install { display: inline-flex; align-items: center; gap: 8px; }
+    .install { margin: 22px 0 0; }
     .install button { all: unset; cursor: pointer; font: 500 13px var(--mono); color: var(--text); padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); transition: border-color .15s, color .15s; }
     .install button:hover { border-color: var(--field-line-hover); color: var(--ink); }
     .install button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .btn.soon { background: var(--surface); border-color: var(--line); color: var(--text); cursor: not-allowed; }
+    .btn.soon:hover { border-color: var(--line); box-shadow: none; background: var(--surface); }
+    .btn.soon:active { transform: none; }
+    .soon-note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+    .pc-note { display: none; margin: 14px 0 0; font-size: 14px; color: var(--text); }
 
     footer { padding: 40px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); text-align: center; }
     footer .wrap { display: grid; gap: 10px; justify-items: center; }
@@ -144,29 +164,47 @@
     nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
     .wrap { max-width: 1200px; }
     .mk-head { padding-top: 56px; padding-bottom: 8px; }
-    h1 { margin: 0 0 10px; font-size: clamp(32px, 4vw, 40px); line-height: 1.1; letter-spacing: -.028em; font-weight: 700; color: var(--ink); }
+    h1 { margin: 0 0 10px; font-family: var(--display); font-weight: 700; font-size: clamp(34px, 4vw, 44px); line-height: 1.08; letter-spacing: -.02em; color: var(--ink); }
     .lead { margin: 0 0 28px; max-width: 62ch; font-size: 17px; color: var(--muted); text-wrap: pretty; }
-    .search { display: flex; align-items: center; gap: 12px; max-width: 560px; min-height: 48px; padding: 2px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; transition: border-color .15s, box-shadow .15s; }
-    .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+    .search { display: flex; align-items: center; gap: 12px; max-width: 560px; min-height: 48px; padding: 6px 14px; background: var(--field); border: 1px solid var(--field-line); border-radius: 12px; transition: border-color .15s, box-shadow .15s; }
+    .search:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+    .search kbd { flex: none; }
     .search svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
-    .search input { flex: 1; min-width: 0; height: 44px; background: none; border: 0; outline: none; color: var(--ink); font: 400 15px var(--sans); }
+    .search input { flex: 1; min-width: 0; height: 34px; background: none; border: 0; outline: none; color: var(--ink); font: 400 15px var(--sans); }
     .search input::placeholder { color: var(--muted); opacity: 1; }
     .search input::-webkit-search-cancel-button { filter: grayscale(1); }
     .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .chip[hidden] { display: none; }
+    .chip.is-cat { order: 2; }
+    .chip.is-empty { order: 9; color: var(--muted); border-style: dashed; cursor: default; }
+    .chip.is-empty:hover { color: var(--muted); border-color: var(--line); }
+    .chip.is-fav { order: 1; } .chip.is-all { order: 0; }
     .chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer; font: 500 13px var(--sans); color: var(--text); background: transparent; border: 1px solid var(--line);
       transition: background-color .15s, border-color .15s, color .15s; }
     .chip:hover { border-color: var(--field-line-hover); color: var(--ink); }
     .chip[aria-pressed="true"] { background: var(--btn-ink); border-color: var(--btn-ink); color: var(--btn-ink-text); }
     .chip span { font: 400 12px var(--mono); opacity: .75; }
     .mk-list { padding-top: 24px; padding-bottom: 96px; min-height: 50vh; }
-    .count { margin: 0 0 18px; font-size: 14px; color: var(--muted); }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 18px; }
+    .count { margin: 0; font-size: 14px; color: var(--muted); }
+    .sort { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+    .pick { font: 500 13px var(--sans); color: var(--ink); background: var(--field); border: 1px solid var(--field-line); border-radius: 8px; height: 34px; padding: 0 8px; cursor: pointer; }
+    .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .count b { color: var(--ink); font-weight: 600; }
     .mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 20px; }
     .mk-card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
     .thumb { position: relative; aspect-ratio: 16 / 9; background: #0a0d18; display: grid; place-items: center; overflow: hidden; }
     .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
     .thumb .glyph { font: 600 15px var(--mono); }
+    .thumb .mini { width: 100%; height: 100%; display: grid; align-content: center; gap: 6px; padding: 0 16px; }
+    .thumb .ln { font: 400 11px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .thumb .ln.in { color: #8fd3ff; } .thumb .ln.out { color: #ffd38f; } .thumb .ln b { font-weight: 600; color: #a3adc8; margin-right: 6px; }
+    .thumb .room { position: relative; height: 90%; aspect-ratio: 738 / 611; margin-top: 4%; }
+    .thumb .room img { position: absolute; left: -2.71%; top: 0; width: 105.56%; height: 100.65%; object-fit: fill; image-rendering: pixelated; }
+    .thumb .lb { position: absolute; transform: translate(-50%, -100%); font: 600 9px/1 var(--mono); color: #eef1f5; background: rgb(10, 12, 20); border: 1px solid rgba(255, 255, 255, .16); border-radius: 4px; padding: 2px 4px; white-space: nowrap; }
+    .thumb .lb.nm { background: rgb(52, 66, 190); border-color: transparent; color: #fff; }
+    .thumb .bx { position: absolute; border: 1.5px solid #6c8cff; border-radius: 4px; }
     .fav { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--bar); color: var(--text);
       box-shadow: 0 2px 8px rgba(0, 0, 0, .22); transition: transform .15s var(--ease); }
     .fav:hover { transform: scale(1.06); }
@@ -176,18 +214,19 @@
     .fav[aria-pressed="true"] svg { fill: currentColor; }
     .mk-body { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 18px; flex: 1; }
     .mk-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-    .mk-top h2 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+    .mk-top h2 { margin: 0; font: 600 17px/1.3 var(--sans); letter-spacing: -.005em; color: var(--ink); }
     .ver { font: 400 12px var(--mono); color: var(--muted); }
     .by { margin: 0; font-size: 13px; color: var(--muted); }
     .desc { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); flex: 1; text-wrap: pretty; }
     .perms { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
     .perms svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
-    .mk-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+    .mk-foot { display: flex; flex-direction: column; align-items: flex-end; margin-top: 6px; }
+    .inst-note { margin-top: 6px; font-size: 12px; color: var(--muted); }
     .mk-foot .btn { height: 36px; padding: 0 16px; font-size: 14px; }
     .mk-own { display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 24px; border: 1.5px dashed var(--add-line); border-radius: 14px; min-height: 260px; background: transparent; position: relative; transition: border-color .2s, background-color .2s; }
     .mk-own:hover { border-color: var(--accent); background: var(--accent-soft); }
-    .mk-own h2 { margin: 0; font-size: 17px; color: var(--ink); }
-    .mk-own p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); }
+    .mk-own h2 { margin: 0; font: 600 17px/1.3 var(--sans); color: var(--ink); }
+    .mk-own p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); text-wrap: pretty; }
     .mk-own a { font-weight: 600; font-size: 14px; }
     .mk-own a::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
     .mk-own a:hover { text-decoration: none; }
@@ -198,9 +237,16 @@
     .state i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { .state i { animation: none; } .chip, .fav, .search, .mk-own { transition: none; } }
-    @media (max-width: 640px) { .mk-head { padding-top: 36px; } .chip { height: 38px; } }
+    @media (max-width: 640px) {
+      .mk-head { padding-top: 36px; }
+      .chips { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -24px; padding: 6px 24px; scrollbar-width: thin; }
+      .chip { flex: none; scroll-snap-align: start; height: 40px; }
+      .search kbd { display: none; }
+    }
     @media (max-width: 640px) { nav { gap: 12px; } nav a.opt { display: none; } header .wrap { gap: 12px; } }
     @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn, .lang button, .theme-btn, .field { transition: none; } }
+    @media (max-width: 640px) { .lang button { min-width: 40px; min-height: 40px; } .theme-btn { width: 40px; height: 40px; } }
+    @media (max-width: 480px) { nav a[aria-current] { display: none; } }
   </style>
 </head>
 <body>
@@ -234,13 +280,22 @@
       <div class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <label class="sr" for="q" data-i18n="mk.search">Buscar módulos</label>
-        <input id="q" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="mk.placeholder">
+        <input id="q" type="search" autocomplete="off" spellcheck="false" aria-keyshortcuts="/" data-i18n-placeholder="mk.placeholder">
+        <kbd aria-hidden="true">/</kbd>
       </div>
       <div class="chips" id="chips" role="group" aria-label="Categorías" data-i18n-aria="mk.cats"></div>
     </div>
 
     <div class="wrap mk-list">
-      <p class="count" id="count" role="status" aria-live="polite"></p>
+      <div class="toolbar">
+        <p class="count" id="count" role="status" aria-live="polite"></p>
+        <label class="sort"><span data-i18n="mk.sort">Ordenar</span>
+          <select id="sort" class="pick">
+            <option value="recent" data-i18n="mk.sort.recent">Más recientes</option>
+            <option value="name" data-i18n="mk.sort.name">Nombre</option>
+          </select>
+        </label>
+      </div>
       <div class="state" id="state" role="status" hidden></div>
       <div class="mk-grid" id="grid" hidden></div>
     </div>
@@ -271,7 +326,7 @@
         'mk.title': 'Módulos',
         'mk.lead': 'Cada versión la revisa una persona antes de publicarse. En la ficha ves qué paquetes lee y envía.',
         'mk.search': 'Buscar módulos',
-        'mk.placeholder': 'Busca por nombre, autor o paquete',
+        'mk.placeholder': 'Busca por nombre, autor o descripción',
         'mk.cats': 'Categorías',
         'cat.all': 'Todos',
         'cat.sala': 'Sala',
@@ -286,7 +341,7 @@
         'mk.unfav': 'Quitar {name} de favoritos',
         'mk.install': 'Instalar',
         'mk.installAria': 'Instalar {name}',
-        'mk.none': 'Ningún módulo coincide con tu búsqueda.',
+        'mk.none': 'Nada coincide con «{q}».',
         'mk.clear': 'Quitar filtros',
         'mk.loading': 'Cargando módulos…',
         'mk.error': 'No se pudo cargar el catálogo de módulos.',
@@ -300,6 +355,14 @@
         'mk.own.t': '¿Has hecho un módulo?',
         'mk.own.d': 'Escribe un módulo con el SDK y propón que se publique aquí. Cada versión la revisa una persona.',
         'mk.own.a': 'Cómo publicar',
+        'mk.sort': 'Ordenar',
+        'mk.sort.recent': 'Más recientes',
+        'mk.sort.name': 'Nombre',
+        'cat.fav': 'Favoritos',
+        'mk.favLabel': 'Favorito: {name}',
+        'mk.nofav': 'Aún no tienes favoritos. Marca el corazón de un módulo para guardarlo aquí.',
+        'mk.emptyCat': 'Aún no hay módulos de {cat}. ¿Haces el primero?',
+        'mk.installNote': 'Se instala desde Studio',
       },
       en: {
         'nav.modules': 'Modules',
@@ -317,7 +380,7 @@
         'mk.title': 'Modules',
         'mk.lead': 'A person reviews every version before it is published. On each card you see which packets it reads and sends.',
         'mk.search': 'Search modules',
-        'mk.placeholder': 'Search by name, author or packet',
+        'mk.placeholder': 'Search by name, author or description',
         'mk.cats': 'Categories',
         'cat.all': 'All',
         'cat.sala': 'Room',
@@ -332,7 +395,7 @@
         'mk.unfav': 'Remove {name} from favourites',
         'mk.install': 'Install',
         'mk.installAria': 'Install {name}',
-        'mk.none': 'No module matches your search.',
+        'mk.none': 'Nothing matches “{q}”.',
         'mk.clear': 'Clear filters',
         'mk.loading': 'Loading modules…',
         'mk.error': 'The module catalogue could not be loaded.',
@@ -346,6 +409,14 @@
         'mk.own.t': 'Made a module?',
         'mk.own.d': 'Write a module with the SDK and propose it for publishing here. A person reviews every version.',
         'mk.own.a': 'How to publish',
+        'mk.sort': 'Sort',
+        'mk.sort.recent': 'Most recent',
+        'mk.sort.name': 'Name',
+        'cat.fav': 'Favourites',
+        'mk.favLabel': 'Favourite: {name}',
+        'mk.nofav': 'No favourites yet. Tap the heart on a module to keep it here.',
+        'mk.emptyCat': 'No {cat} modules yet. Will you make the first?',
+        'mk.installNote': 'Installs from Studio',
       },
       pt: {
         'nav.modules': 'Módulos',
@@ -363,7 +434,7 @@
         'mk.title': 'Módulos',
         'mk.lead': 'Cada versão é revisada por uma pessoa antes de ser publicada. Na ficha você vê quais pacotes ela lê e envia.',
         'mk.search': 'Buscar módulos',
-        'mk.placeholder': 'Busque por nome, autor ou pacote',
+        'mk.placeholder': 'Busque por nome, autor ou descrição',
         'mk.cats': 'Categorias',
         'cat.all': 'Todos',
         'cat.sala': 'Quarto',
@@ -378,7 +449,7 @@
         'mk.unfav': 'Remover {name} dos favoritos',
         'mk.install': 'Instalar',
         'mk.installAria': 'Instalar {name}',
-        'mk.none': 'Nenhum módulo corresponde à sua busca.',
+        'mk.none': 'Nada corresponde a «{q}».',
         'mk.clear': 'Limpar filtros',
         'mk.loading': 'Carregando módulos…',
         'mk.error': 'Não foi possível carregar o catálogo de módulos.',
@@ -392,6 +463,14 @@
         'mk.own.t': 'Fez um módulo?',
         'mk.own.d': 'Escreva um módulo com o SDK e proponha a publicação aqui. Cada versão é revisada por uma pessoa.',
         'mk.own.a': 'Como publicar',
+        'mk.sort': 'Ordenar',
+        'mk.sort.recent': 'Mais recentes',
+        'mk.sort.name': 'Nome',
+        'cat.fav': 'Favoritos',
+        'mk.favLabel': 'Favorito: {name}',
+        'mk.nofav': 'Você ainda não tem favoritos. Toque no coração de um módulo para guardá-lo aqui.',
+        'mk.emptyCat': 'Ainda não há módulos de {cat}. Você faz o primeiro?',
+        'mk.installNote': 'Instala-se pelo Studio',
       },
     };
 
@@ -421,6 +500,9 @@
       b.addEventListener('click', () => {
         current = b.dataset.lang;
         try { localStorage.setItem('habbui:lang', current); } catch { /* sin almacenamiento */ }
+        // el idioma también va en la URL para que el enlace se comparta tal cual
+        const p = new URLSearchParams(location.search); p.set('lang', current);
+        history.replaceState(null, '', `${location.pathname}?${p}${location.hash}`);
         apply();
       });
     }
@@ -440,23 +522,46 @@
     }
 
     // ---------- catálogo ----------
-    const CATS = ['all', 'sala', 'chat', 'visual', 'juegos', 'utilidades', 'moderacion'];
-    // Lo que trae Studio de serie. El resto sale de modules/index.json (campos category y packets).
+    const CATS = ['sala', 'chat', 'visual', 'juegos', 'utilidades', 'moderacion'];
+    const STUDIO_DATE = '2026-11-27'; // último cambio de los módulos que trae Studio
+    // Lo que muestran las miniaturas de los módulos de Studio: etiquetas del Room inspector y líneas del Packet logger, tal como salen en la sala de la portada
+    const INSPECTOR = [{"text": ".Denio", "name": true, "x": 46.7, "y": 42.7}, {"text": "701", "x": 45, "y": 6.8}, {"text": "702", "x": 24.4, "y": 37.5}, {"text": "703", "x": 36.6, "y": 48.9}, {"text": "704", "x": 54.5, "y": 36.5}, {"text": "705", "x": 53.4, "y": 16.3}, {"text": "706", "x": 62.1, "y": 21.5}, {"text": "707", "x": 88.4, "y": 24.1}, {"text": "708", "x": 11.2, "y": 34.5}, {"text": "801", "x": 71.9, "y": 15.3}, {"text": "802", "x": 34.7, "y": 8.5}];
+    const LOGGER_LINES = [
+      ['out', 'MoveAvatar', '{h:3320}{i:4}{i:3}'],
+      ['in', 'UserUpdate', '{h:515}{i:1}{i:0}{i:4}{i:3}{s:"0.0"}{i:0}{i:0}{i:0}{s:"/mv 4,3,0.0//"}'],
+      ['in', 'UserUpdate', '{h:515}{i:1}{i:0}{i:4}{i:3}{s:"0.0"}{i:6}{i:6}{i:0}{s:"/sit 1.0 1//"}'],
+    ];
     const BUILTIN = [
-      { id: 'inspector', name: 'Room inspector', version: '1.0.0', origin: 'studio', category: 'sala', descKey: 'studio.inspector', packets: 'room', glyph: '● 14', glyphColor: '#c3ceff' },
-      { id: 'logger', name: 'Packet logger', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.logger', packets: 'read-all', glyph: 'Incoming[515] <-', glyphColor: '#8fd3ff' },
-      { id: 'injector', name: 'Packet injector', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.injector', packets: 'send', glyph: '{h:2103}{i:1}', glyphColor: '#ffd38f' },
+      { id: 'inspector', name: 'Room inspector', version: '1.0.0', origin: 'studio', category: 'sala', descKey: 'studio.inspector', packets: 'room', thumb: 'inspector', updated: STUDIO_DATE },
+      { id: 'logger', name: 'Packet logger', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.logger', packets: 'read-all', thumb: 'logger', updated: STUDIO_DATE },
+      { id: 'injector', name: 'Packet injector', version: '1.0.0', origin: 'studio', category: 'utilidades', descKey: 'studio.injector', packets: 'send', glyph: '{h:2103}{i:1}', glyphColor: '#ffd38f', updated: STUDIO_DATE },
     ];
     const PERM = { 'read-incoming': 'perm.in', 'read-all': 'perm.all', send: 'perm.send', room: 'perm.room' };
     const $ = (id) => document.getElementById(id);
-    const state = { cat: 'all', q: '', items: [], favs: new Set(), status: 'loading' };
+    const state = { cat: 'all', q: '', sort: 'recent', items: [], favs: new Set(), status: 'loading', order: [] };
     try { state.favs = new Set(JSON.parse(localStorage.getItem('habbui:favs') || '[]')); } catch { /* sin almacenamiento */ }
     const saveFavs = () => { try { localStorage.setItem('habbui:favs', JSON.stringify([...state.favs])); } catch { /* sin almacenamiento */ } };
 
+    // el filtro vive en la URL: ?q=…&cat=…&sort=…
+    {
+      const p = new URLSearchParams(location.search);
+      state.q = p.get('q') ?? '';
+      const c = p.get('cat');
+      if (c === 'fav' || CATS.includes(c)) state.cat = c;
+      if (p.get('sort') === 'name') state.sort = 'name';
+      $('q').value = state.q; $('sort').value = state.sort;
+    }
+    const syncUrl = () => {
+      const p = new URLSearchParams(location.search);
+      for (const [k, v, d] of [['q', state.q.trim(), ''], ['cat', state.cat, 'all'], ['sort', state.sort, 'recent']]) { if (v && v !== d) p.set(k, v); else p.delete(k); }
+      const qs = p.toString();
+      history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+    };
+
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-    const svg = (paths, cls) => {
+    const svg = (paths) => {
       const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls);
+      s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
       const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', paths); s.append(p); return s;
     };
     const textOf = (m) => ({
@@ -464,34 +569,52 @@
       by: m.origin === 'studio' ? tr('mk.by.studio') : `${m.author ?? 'Habbui'} · ${tr('mk.by.official')}`,
       perms: m.packets && PERM[m.packets] ? tr(PERM[m.packets]) : '',
     });
-    const visible = () => {
-      const q = state.q.trim().toLowerCase();
-      return state.items.filter((m) => {
-        if (state.cat !== 'all' && m.category !== state.cat) return false;
-        if (!q) return true;
-        const t = textOf(m);
-        return `${m.name} ${t.by} ${t.desc} ${t.perms}`.toLowerCase().includes(q);
-      });
+    const matches = (m, q) => {
+      if (!q) return true;
+      const t = textOf(m);
+      return `${m.name} ${t.by} ${t.desc} ${t.perms} ${tr(`cat.${m.category}`)}`.toLowerCase().includes(q);
+    };
+    const inCat = (m) => state.cat === 'all' || (state.cat === 'fav' ? state.favs.has(m.id) : m.category === state.cat);
+    const sorted = (list) => {
+      const by = state.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => (b.updated ?? '').localeCompare(a.updated ?? '') || a.name.localeCompare(b.name);
+      const out = [...list].sort(by);
+      // en «Todos», los favoritos primero
+      if (state.cat === 'all') out.sort((a, b) => Number(state.favs.has(b.id)) - Number(state.favs.has(a.id)));
+      return out;
+    };
+
+    // ---- miniaturas: la imagen del módulo o, para los de Studio, lo que de verdad dibujan
+    const thumbFor = (m) => {
+      const th = el('div', 'thumb');
+      if (m.image) { const img = el('img'); img.src = `../${m.image}`; img.alt = ''; img.loading = 'lazy'; th.append(img); }
+      else if (m.thumb === 'inspector') {
+        const room = el('div', 'room');
+        const img = el('img'); img.src = '../media/room.png'; img.alt = ''; img.loading = 'lazy'; room.append(img);
+        for (const l of INSPECTOR) { const b = el('span', `lb${l.name ? ' nm' : ''}`, l.text); b.style.left = `${l.x}%`; b.style.top = `${l.y}%`; room.append(b); }
+        th.append(room);
+      } else if (m.thumb === 'logger') {
+        const mini = el('div', 'mini');
+        for (const [dir, name, expr] of LOGGER_LINES) { const ln = el('div', `ln ${dir}`); ln.append(el('b', null, name), expr); mini.append(ln); }
+        th.append(mini);
+      } else { const g = el('span', 'glyph', m.glyph ?? m.name); g.style.color = m.glyphColor ?? '#c3ceff'; th.append(g); }
+      return th;
     };
 
     const card = (m) => {
       const t = textOf(m);
-      const on = state.favs.has(m.id);
       const art = el('article', 'mk-card');
-      const thumb = el('div', 'thumb');
-      if (m.image) { const img = el('img'); img.src = `../${m.image}`; img.alt = ''; img.loading = 'lazy'; thumb.append(img); }
-      else { const g = el('span', 'glyph', m.glyph ?? m.name); g.style.color = m.glyphColor ?? '#c3ceff'; thumb.append(g); }
+      const thumb = thumbFor(m);
       const fav = el('button', 'fav');
       fav.type = 'button';
-      fav.setAttribute('aria-pressed', String(on));
-      fav.setAttribute('aria-label', tr(on ? 'mk.unfav' : 'mk.fav', { name: m.name }));
+      fav.dataset.id = m.id;
+      fav.setAttribute('aria-pressed', String(state.favs.has(m.id)));
+      fav.setAttribute('aria-label', tr('mk.favLabel', { name: m.name }));
       fav.append(svg('M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z'));
       fav.addEventListener('click', () => {
         if (state.favs.has(m.id)) state.favs.delete(m.id); else state.favs.add(m.id);
         saveFavs();
-        const now = state.favs.has(m.id);
-        fav.setAttribute('aria-pressed', String(now));
-        fav.setAttribute('aria-label', tr(now ? 'mk.unfav' : 'mk.fav', { name: m.name }));
+        fav.setAttribute('aria-pressed', String(state.favs.has(m.id)));
+        updateChips(); // el foco se queda en el corazón: la lista no se reordena hasta el siguiente filtro
       });
       thumb.append(fav);
       const body = el('div', 'mk-body');
@@ -500,30 +623,56 @@
       body.append(top, el('p', 'by', t.by), el('p', 'desc', t.desc));
       if (t.perms) { const p = el('p', 'perms'); p.append(svg('M4 7h16M4 12h10M4 17h7'), t.perms); body.append(p); }
       const foot = el('div', 'mk-foot');
-      const inst = el('a', 'btn ink', tr('mk.install'));
       // Los módulos se instalan desde el menú de Habbui Studio (portada, sección Studio)
+      const inst = el('a', 'btn ink', tr('mk.install'));
       inst.href = '../#studio';
       inst.setAttribute('aria-label', tr('mk.installAria', { name: m.name }));
-      foot.append(inst);
+      inst.setAttribute('aria-describedby', `note-${m.id}`);
+      const note = el('span', 'inst-note', tr('mk.installNote')); note.id = `note-${m.id}`;
+      foot.append(inst, note);
       body.append(foot);
       art.append(thumb, body);
       return art;
     };
 
-    const render = () => {
-      const chips = $('chips'), grid = $('grid'), st = $('state'), count = $('count');
-      // chips
-      const counts = (c) => (c === 'all' ? state.items.length : state.items.filter((m) => m.category === c).length);
-      chips.replaceChildren(...CATS.map((c) => {
-        const b = el('button', 'chip');
+    // ---- chips: se crean una vez y se actualizan en su sitio (así el foco no se pierde)
+    const chipBtns = new Map();
+    const chipsEl = $('chips');
+    const buildChips = () => {
+      for (const c of ['all', 'fav', ...CATS]) {
+        const b = el('button', `chip is-${c === 'all' ? 'all' : c === 'fav' ? 'fav' : 'cat'}`);
         b.type = 'button';
-        b.setAttribute('aria-pressed', String(state.cat === c));
-        b.append(tr(`cat.${c}`) + ' ', el('span', null, String(counts(c))));
-        b.addEventListener('click', () => { state.cat = c; render(); });
-        return b;
-      }));
+        const label = document.createTextNode('');
+        const n = el('span');
+        b.append(label, n);
+        b.addEventListener('click', () => {
+          if (b.getAttribute('aria-disabled') === 'true') return;
+          state.cat = c; render();
+        });
+        chipsEl.append(b);
+        chipBtns.set(c, { b, label, n });
+      }
+    };
+    const count = (c) => (c === 'all' ? state.items.length : c === 'fav' ? state.items.filter((m) => state.favs.has(m.id)).length : state.items.filter((m) => m.category === c).length);
+    const updateChips = () => {
+      for (const [c, { b, label, n }] of chipBtns) {
+        const k = count(c), on = state.cat === c;
+        label.nodeValue = `${c === 'fav' ? tr('cat.fav') : tr(`cat.${c}`)} `;
+        n.textContent = String(k);
+        b.setAttribute('aria-pressed', String(on));
+        b.hidden = c === 'fav' && k === 0 && !on;
+        const empty = c !== 'all' && c !== 'fav' && k === 0 && !on;
+        b.classList.toggle('is-empty', empty);
+        if (empty) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+      }
+    };
+
+    const render = () => {
+      updateChips();
+      syncUrl();
+      const grid = $('grid'), st = $('state'), cnt = $('count');
       if (state.status !== 'ready') {
-        grid.hidden = true; count.textContent = ''; st.hidden = false; st.replaceChildren();
+        grid.hidden = true; cnt.textContent = ''; st.hidden = false; st.replaceChildren();
         if (state.status === 'loading') { st.append(el('i'), el('span', null, tr('mk.loading'))); }
         else {
           const retry = el('button', 'btn', tr('mk.retry')); retry.type = 'button';
@@ -532,15 +681,23 @@
         }
         return;
       }
-      const list = visible();
-      count.replaceChildren();
-      const b = el('b', null, String(list.length));
-      count.append(b, ` ${tr(list.length === 1 ? 'mk.count.one' : 'mk.count.other')}`);
+      const q = state.q.trim().toLowerCase();
+      const list = sorted(state.items.filter((m) => inCat(m) && matches(m, q)));
+      cnt.replaceChildren();
+      cnt.append(el('b', null, String(list.length)), ` ${tr(list.length === 1 ? 'mk.count.one' : 'mk.count.other')}`);
       if (!list.length) {
-        grid.hidden = true; st.hidden = false; st.replaceChildren(el('span', null, tr('mk.none')));
-        const clear = el('button', 'btn', tr('mk.clear')); clear.type = 'button';
-        clear.addEventListener('click', () => { state.q = ''; state.cat = 'all'; $('q').value = ''; render(); });
-        st.append(clear);
+        grid.hidden = true; st.hidden = false; st.replaceChildren();
+        if (q) {
+          st.append(el('span', null, tr('mk.none', { q: state.q.trim() })));
+          const clear = el('button', 'btn', tr('mk.clear')); clear.type = 'button';
+          clear.addEventListener('click', () => { state.q = ''; state.cat = 'all'; $('q').value = ''; render(); $('q').focus(); });
+          st.append(clear);
+        } else if (state.cat === 'fav') {
+          st.append(el('span', null, tr('mk.nofav')));
+        } else {
+          st.append(el('span', null, tr('mk.emptyCat', { cat: tr(`cat.${state.cat}`) })));
+          const a = el('a', 'btn', tr('mk.own.a')); a.href = T[current]['studio.guideHref']; st.append(a);
+        }
         return;
       }
       st.hidden = true; grid.hidden = false;
@@ -550,7 +707,20 @@
       grid.replaceChildren(...list.map(card), own);
     };
     listeners.push(render);
+
     $('q').addEventListener('input', (e) => { state.q = e.target.value; render(); });
+    $('sort').addEventListener('change', (e) => { state.sort = e.target.value; render(); });
+    // «/» lleva a la búsqueda (salvo que ya se esté escribiendo en un campo); Esc la vacía
+    document.addEventListener('keydown', (e) => {
+      const t = e.target;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t?.isContentEditable)) {
+        e.preventDefault(); $('q').focus(); $('q').select();
+      }
+    });
+    $('q').addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if ($('q').value) { e.preventDefault(); $('q').value = ''; state.q = ''; render(); } else $('q').blur();
+    });
 
     async function load() {
       state.status = 'loading'; render();
@@ -567,6 +737,7 @@
       }
       render();
     }
+    buildChips();
     apply();
     load();
   </script>

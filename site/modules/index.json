@@ -9,7 +9,8 @@
       "url": "https://habbui.deniolabs.dev/modules/fluidos.js",
       "category": "visual",
       "packets": "read-incoming",
-      "image": "media/fluidos.jpg"
+      "image": "media/fluidos.jpg",
+      "updated": "2026-11-28"
     }
   ]
 }

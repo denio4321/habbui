@@ -41,6 +41,8 @@ export interface RoomOptions {
   light?: boolean;
   /** 'auto' (default): the logger floats over the room's right side when the room is 760 px wide or more. 'dock': always in `loggerDock` (or below the room). */
   loggerPlacement?: 'auto' | 'dock';
+  /** Loading progress: `pct` 0-100 over the whole start-up; `loaded`/`total` are the engine's bytes (content-length of the WebAssembly download). */
+  onProgress?: (p: { phase: string; pct: number; loaded: number; total: number }) => void;
 }
 
 export interface RoomHandle {
@@ -52,6 +54,8 @@ export interface RoomHandle {
   /** Dresses .Denio as a user of habbo.<hotel> (public API). Rejects with Error('notfound' | 'private' | …). */
   useAvatar(hotel: string, name: string): Promise<{ name: string; figure: string }>;
   resetAvatar(): void;
+  /** Changes the cap of the 'auto' height (CSS px) and re-fits, for pages whose available height changes. */
+  setMaxHeight(px: number): void;
   /** Starts loading now, even if the container is still far from the viewport. */
   load(): void;
   destroy(): void;
@@ -89,10 +93,10 @@ const ROOM_CSS = `
 .hb-room canvas:focus-visible { outline: 2px solid var(--hb-focus); outline-offset: -2px; }
 .hb-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .hb-label { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
-  background: rgba(14,17,26,.88); color: #eef1f5; font: 600 11px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums;
+  background: rgba(10,12,20,.96); color: #eef1f5; font: 600 11px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums;
   line-height: normal; padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(255,255,255,.14); }
 .hb-label i { width: 6px; height: 6px; border-radius: 50%; background: #94aaff; }
-.hb-label.hb-name { background: rgba(92,112,230,.94); color: #fff; }
+.hb-label.hb-name { background: rgb(52,66,190); color: #fff; }
 .hb-box { position: absolute; left: 0; top: 0; border: 2px solid rgba(108,140,255,.9); border-radius: 6px; box-sizing: border-box; }
 .hb-room.hb-no-overlays .hb-layer { display: none; }
 .hb-loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center;
@@ -113,6 +117,9 @@ const ROOM_CSS = `
 .hb-light .hb-loading .pi-btn { color: #161a26; border-color: #e6e8ef; background: #fff; }
 .hb-loading.hb-failed strong { color: var(--hb-danger); }
 .hb-loading.hb-failed .hb-bar { display: none; }
+.hb-room .pi-input::placeholder, .hb-dock .pi-input::placeholder { color: #a3adc8; opacity: 1; }
+.hb-room .pi-check, .hb-dock .pi-check { min-height: 24px; }
+.hb-room .pi-check input, .hb-dock .pi-check input { width: 16px; height: 16px; }
 .hb-dock { margin-top: 14px; }
 .hb-dock:empty { display: none; }
 .hb-dock .pi-panel { position: relative !important; left: auto !important; top: auto !important; width: auto !important; max-width: none;
@@ -193,17 +200,21 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
   // ---------- carga ----------
   let phase: 'idle' | 'engine' | 'data' | 'libs' | 'ready' | 'failed' = 'idle';
   let wasmLoaded = 0;
+  let wasmTotal = WASM_SIZE;
   let resolveReady!: () => void, rejectReady!: (e: unknown) => void;
   const ready = new Promise<void>((res, rej) => { resolveReady = res; rejectReady = rej; });
   ready.catch(() => {});
   const showStep = () => {
     if (phase === 'failed') return;
     loadTitle.textContent = t('loading.title');
-    if (phase === 'ready') return;
+    canvas.setAttribute('aria-label', t('room.label'));
+    if (phase === 'ready') { opts.onProgress?.({ phase, pct: 100, loaded: wasmLoaded, total: wasmTotal }); return; }
     loadStep.textContent = phase === 'idle' ? '' : t(`loading.${phase}`);
-    const engineShare = Math.min(1, wasmLoaded / WASM_SIZE) * 0.6;
+    const engineShare = Math.min(1, wasmLoaded / wasmTotal) * 0.6;
     const rest = phase === 'idle' || phase === 'engine' ? 0 : phase === 'data' ? 0.1 : 0.15 + 0.25 * (fetched / Math.max(1, fetched + pending));
-    bar.style.width = `${Math.round((engineShare + rest) * 100)}%`;
+    const pct = Math.round((engineShare + rest) * 100);
+    bar.style.width = `${pct}%`;
+    opts.onProgress?.({ phase, pct, loaded: wasmLoaded, total: wasmTotal });
   };
   const fail = (err: unknown) => {
     console.error('[habbui demo]', err);
@@ -220,6 +231,8 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
   async function fetchWasm(url: URL): Promise<ArrayBuffer> {
     const r = await realFetch(url);
     if (!r.ok || !r.body) throw new Error(`${url.pathname}: HTTP ${r.status}`);
+    const len = Number(r.headers.get('content-length'));
+    if (len > 0) wasmTotal = len;
     const reader = r.body.getReader();
     const chunks: Uint8Array[] = [];
     for (;;) {
@@ -576,6 +589,7 @@ export function mountRoom(container: HTMLElement, options: RoomOptions = {}): Ro
       return found;
     },
     resetAvatar() { void dress(DENIO_FIGURE, ME.name); },
+    setMaxHeight(px) { opts.maxHeight = px; fit(); },
     load,
     destroy() {
       visible = false;
