@@ -8,7 +8,7 @@ It runs inside the client itself, so you don't need G-Earth or a proxy. It has n
 | Package | What it is |
 | --- | --- |
 | [`habbui`](packages/sdk) | The SDK, published on npm. UI on top of Pixi v8, packets with the G-Node API, the client connection and room overlays. Usable on its own, without modules. |
-| [`habbui-studio`](packages/studio) | A Chrome extension in the spirit of G-Earth: module manager, packet logger, packet injector and room inspector. Built with the SDK. |
+| [`habbui-studio`](packages/studio) | A Chrome extension in the spirit of G-Earth: module manager, packet logger and packet injector. Built with the SDK. |
 
 ## What it does
 

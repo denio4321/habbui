@@ -77,6 +77,13 @@ Habbui.modules.register({
 });
 ```
 
+**Versão da Chrome Web Store.** Lá os módulos de terceiros rodam como scripts de usuário do Chrome: ative **Permitir
+scripts de usuário** nos detalhes da extensão (o menu mostra um botão **Activar** que abre essa página). A revisão é uma
+janela separada da extensão com o código **completo**, a origem, o aviso e a caixa, e nada é registrado até você aceitar
+ali; o módulo deve declarar um `id: '…'` literal, que o Studio lê antes de executar qualquer coisa. No ZIP do GitHub
+(descompactada) e no playground a revisão continua dentro do jogo e o código é avaliado, como antes. Os módulos da
+versão anterior (guardados na página do jogo) são oferecidos para migração ("Tienes N módulos de la versión anterior").
+
 No menu do Studio (botão na borda esquerda ou Alt+H) → **Instalar módulo** (a interface do Studio está em espanhol,
 e o rótulo é o mesmo): a partir de um arquivo `.js`, colando o código ou a partir de uma URL `https://`. Antes de executá-lo, o
 Studio mostra de onde ele vem, o tamanho e as primeiras linhas, e pede confirmação: o código roda dentro do jogo com
@@ -88,7 +95,7 @@ Entradas mais rápidas: solte um `.js` em qualquer lugar do menu para ir direto 
 módulos instalados por URL são verificados ao abrir o menu (no máximo a cada 10 minutos) e mostram uma pílula
 **Actualizar**. Em um instalado a partir de arquivo, **Vigilar archivo** (Chromium, File System Access API) o recarrega
 toda vez que você salva: o ciclo de desenvolvimento. Depois de recarregar a página, use **Reanudar vigilancia** para
-conceder o acesso de novo. A lista **Módulos oficiales**, no fim, instala do catálogo oficial com um só botão.
+conceder o acesso de novo. A lista **Catálogo**, no fim, instala as demos do catálogo do Habbui com um só botão.
 
 `module.exports = { id, name, setup }` também funciona.
 

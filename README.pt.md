@@ -8,7 +8,7 @@ v8). Roda dentro do próprio cliente, então não é preciso G-Earth nem proxy. 
 | Pacote | O que é |
 | --- | --- |
 | [`habbui`](packages/sdk) | O SDK, publicado no npm. Interface sobre o Pixi v8, pacotes com a API do G-Node, conexão com o cliente e overlays sobre o quarto. Pode ser usado sozinho, sem módulos. |
-| [`habbui-studio`](packages/studio) | Extensão do Chrome no estilo do G-Earth: gerenciador de módulos, packet logger, injetor de pacotes e inspetor de quarto. Construída com o SDK. |
+| [`habbui-studio`](packages/studio) | Extensão do Chrome no estilo do G-Earth: gerenciador de módulos, packet logger e injetor de pacotes. Construída com o SDK. |
 
 ## O que faz
 

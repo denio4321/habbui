@@ -82,12 +82,20 @@ file, by pasting the code, or from an `https://` URL. Before running it, Studio 
 and its first lines, and asks for confirmation: the code runs inside the game with access to the account. Installed
 modules are saved and loaded automatically; each one has its own switch and a **Remove** ("Quitar") button.
 
+**Chrome Web Store version.** There, third-party modules run as Chrome user scripts, so turn on **Allow User Scripts**
+("Permitir secuencias de comandos del usuario" in a Spanish Chrome, "Permitir scripts de usuário" in Brazilian Portuguese) in the extension's details (the menu shows an **Activar** button that opens that page).
+The review is a separate extension window with the **complete** code, the origin, the warning and the checkbox, and
+nothing is registered until you accept there; the module code is declared with a literal `id: '…'` that Studio reads
+before running anything. In the GitHub ZIP / unpacked build and the playground, the review stays inside the game and the
+code is evaluated, as before. Modules from the previous version (stored in the game page) are offered for migration
+("Tienes N módulos de la versión anterior").
+
 Faster ways in: drop a `.js` file anywhere on the menu to go straight to the review, or pick one of the three buttons
 (file, URL, paste). Updating an installed module from the same origin needs one click and no checkbox. Modules installed
 from a URL are checked for changes when the menu opens (at most every 10 minutes) and get an **Actualizar** pill. For a
 module installed from a file, **Vigilar archivo** (Chromium, File System Access API) reloads it every time you save the
 file: the developer loop. After reloading the page, press **Reanudar vigilancia** to grant access again. The
-**Módulos oficiales** list at the bottom installs from the official catalog with a single button.
+**Catálogo** list at the bottom installs the demos from the Habbui catalog with a single button.
 
 `module.exports = { id, name, setup }` also works.
 
