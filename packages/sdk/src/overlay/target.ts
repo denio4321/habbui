@@ -26,6 +26,7 @@ export class PixiTarget {
   private _root?: Container;
   private _before = new Set<FrameCallback>();
   private _after = new Set<FrameCallback>();
+  private _screenOpts = new WeakSet<object>();
   private _probe: any;
   private _classes: DiscoveredClasses = {};
 
@@ -43,12 +44,15 @@ export class PixiTarget {
     // el ticker de la Application o un bucle propio del anfitrión.
     this._probe = {
       prerender: (opts: any) => {
-        if (!this.isScreenRender(opts)) return;
+        if (!this.isScreenRender(opts)) { if (opts) this._screenOpts.delete(opts); return; }
+        if (opts) this._screenOpts.add(opts);
         if (opts?.container) this._root = opts.container;
         for (const cb of [...this._before]) safe(cb, this);
       },
       postrender: (opts: any) => {
-        if (!this.isScreenRender(opts)) return;
+        // Desde el build 119 (Pixi más nuevo), al llegar a postrender opts.target ya es una Texture aunque en
+        // prerender fuera la pantalla: el fotograma de pantalla se reconoce por su objeto de opciones.
+        if (!(opts && this._screenOpts.has(opts)) && !this.isScreenRender(opts)) return;
         for (const cb of [...this._after]) safe(cb, this);
       },
     };
