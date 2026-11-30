@@ -9,3 +9,4 @@ Thumbs.db
 dist-dev/
 _site/
 packages/sdk/playground/menu/dist/
+packages/studio/registry-keys.dev.json

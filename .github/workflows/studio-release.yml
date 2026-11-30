@@ -1,0 +1,92 @@
+name: Studio release
+
+# Compila Habbui Studio (con la guarda anti-eval del build y las claves del registro) en cada push a main que toque el
+# código y deja el ZIP como artefacto de la ejecución. Con un tag studio-vX.Y.Z además comprueba que la versión del tag
+# coincide con manifest.json y package.json y adjunta el ZIP a la release de GitHub; ese ZIP es el que se sube a mano a
+# la Chrome Web Store.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/studio-release.yml'
+    tags:
+      - 'studio-v*.*.*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Falla si algún dist/*.js contiene `new Function`, `eval(` o `habbui:hot`.
+      # HABBUI_RELEASE=1 hace que el build falle si packages/studio/registry-keys.json no tiene claves.
+      - run: npm run build
+        env:
+          HABBUI_RELEASE: '1'
+      - run: npm run typecheck
+      - run: npm test
+      - name: La versión del tag coincide con manifest.json y package.json
+        if: startsWith(github.ref, 'refs/tags/studio-v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#studio-v}"
+          manifest="$(node -p "require('./packages/studio/manifest.json').version")"
+          pkg="$(node -p "require('./packages/studio/package.json').version")"
+          echo "tag=$version manifest=$manifest package=$pkg"
+          [ "$version" = "$manifest" ] && [ "$version" = "$pkg" ] || { echo "::error::Las versiones no coinciden"; exit 1; }
+      - name: ZIP (manifest.json en la raíz, sin dist-dev, sin key y sin mapas de fuente)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/studio-v* ]]; then
+            version="${TAG#studio-v}"
+          else
+            version="$(node -p "require('./packages/studio/manifest.json').version")-${GITHUB_SHA::7}"
+          fi
+          grep -q '"key"' packages/studio/dist/manifest.json && { echo "::error::El manifest no puede llevar key"; exit 1; }
+          find packages/studio/dist -name '*.map' | grep . && { echo "::error::Hay mapas de fuente en dist"; exit 1; }
+          grep -rqE 'localhost|127\.0\.0\.1' packages/studio/dist/*.js && { echo "::error::La build lleva el origen de desarrollo"; exit 1; }
+          (cd packages/studio/dist && zip -r -X "../habbui-studio-${version}.zip" .)
+          unzip -l "packages/studio/habbui-studio-${version}.zip" | grep -E " manifest.json$"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-zip
+          path: packages/studio/habbui-studio-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/studio-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: studio-zip
+          path: release
+      - name: Adjuntar a la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#studio-v}"
+          zip="release/habbui-studio-${version}.zip"
+          if gh release view "$TAG" --repo ${{ github.repository }} >/dev/null 2>&1; then
+            gh release upload "$TAG" "$zip" --clobber --repo ${{ github.repository }}
+          else
+            gh release create "$TAG" "$zip" --title "Habbui Studio ${version}" --generate-notes --repo ${{ github.repository }}
+          fi
