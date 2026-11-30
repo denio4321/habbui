@@ -1,8 +1,12 @@
 // Compila el SDK:
-//   dist/esm/          ESM con un punto de entrada por subpaquete (habbui, /overlay, /protocol, /client, /modules)
+//   dist/esm/          ESM con un punto de entrada por subpaquete (habbui, /overlay, /protocol, /client, /modules, /modules/core, /modules/eval, /modules/peek)
 //   dist/habbui.iife*  script suelto con el global `Habbui` (núcleo, sin módulos) para userscripts y extensiones
 // y la app de prueba del playground.
 import { build } from 'esbuild';
+import { rmSync } from 'node:fs';
+
+// Los chunks llevan hash en el nombre: sin limpiar, quedarían los de compilaciones anteriores.
+rmSync('dist/esm', { recursive: true, force: true });
 
 const banner = { js: '/*! Habbui — SDK para el cliente HTML5 de Habbo · MIT */' };
 // pixi.js solo aporta tipos: nunca se empaqueta. Habbui no tiene dependencias.
@@ -17,6 +21,9 @@ await Promise.all([
       protocol: 'src/protocol/index.ts',
       client: 'src/client/index.ts',
       modules: 'src/modules.ts',
+      'modules-core': 'src/modules-core.ts',
+      'modules-eval': 'src/modules-eval.ts',
+      'modules-peek': 'src/modules-peek.ts',
     },
     format: 'esm',
     splitting: true,

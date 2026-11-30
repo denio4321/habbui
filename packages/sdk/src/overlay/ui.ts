@@ -48,7 +48,11 @@ export const UI_CSS = `
   --hb-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
   --hb-ease-out: cubic-bezier(.16, 1, .3, 1); --hb-ease-in: cubic-bezier(.55, 0, .75, .2);
   accent-color: var(--hb-accent); caret-color: var(--hb-accent-soft); color-scheme: dark;
+  /* Fuente propia: la página anfitriona (el juego) no puede cambiarla; los números y el código usan --hb-mono. */
+  --hb-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 400 13px/1.45 var(--hb-font); font-style: normal; letter-spacing: normal; text-transform: none; text-align: left; direction: ltr;
 }
+.pi-frame :is(button, input, select, textarea) { font-family: inherit; }
 .pi-frame ::selection { background: rgba(92,112,230,.55); color: #fff; }
 .pi-frame * { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.22) transparent; }
 .pi-frame *::-webkit-scrollbar { width: 8px; height: 8px; }

@@ -1,7 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- Studio menu is now a draggable hub (header drag with mouse/touch, arrow keys 16/64 px, double-click or "Recolocar" to reset,
+  clamped to the viewport, position remembered per origin) with tabs (Resumen, Módulos, Catálogo, Instalar), collapsible
+  sections, a user-scripts status chip and footer links. Resumen shows live connection info: packets and bytes per second
+  (in/out, last 60 s, SVG), session totals, names loaded and latency measured from the client's ping exchange (2103 / 636).
+  New options `version`, `builtinIds`, `stats` (`StatsSource`), new `openModule()`, `StatsCollector`, `createViewGate`.
+- Menu sections only redraw when what they show changes, so clicks no longer get lost when `change` events burst.
+- New subpaths: `habbui/modules/core` (the module manager without evaluating text), `habbui/modules/eval` (`evaluate`,
+  `enableEval`: the only `new Function`) and `habbui/modules/peek` (`peekModule`, no dependencies). `habbui/modules` is
+  unchanged for consumers: core plus eval, enabled.
+- `ManagerOptions.host?: ModuleHost` (`install`, `uninstall`, `list`, `checkUpdates`, `applyUpdate`, `status`, optional
+  `openSettings` and `onChange`). With a host the manager never evaluates text, delegates storage and updates to it,
+  disables file watching, shows a notice when user scripts are off and offers to migrate modules saved by older
+  versions in `localStorage['habbui:installed']` (the key is deleted once the host has them all).
+- Module queue `globalThis.__habbuiQueue` (`{ id, factory, fresh? }`): drained at `start()` and processed on every
+  push, so it does not matter whether the module script or the manager runs first. New `ModuleManager.runFactory()`,
+  `attach()`, `useEvaluator()` and the helpers `runModuleFactory`, `bindQueue`, `selectMigratable`.
+- `install()` now returns `Promise<ModuleDefinition | undefined>` (`undefined` with a host: the module arrives through
+  the queue once the user accepts the review).
+- Saving a module's on/off state keeps the state of modules that are not registered yet (they may still be arriving).
 - `HabboRoom.transformObject(id, { dx, dy, tiles, alpha, hidden, scale })` (+ `transformedObjects()`, `clearTransforms()`,
   `ctx.room.transformObject` in modules): client-side visual move/fade/hide/scale of room objects, applied each frame
   before overlays.

@@ -1,6 +1,6 @@
 {
   "name": "habbui",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "SDK para el cliente HTML5 de Habbo: interfaz sobre Pixi v8, paquetes con la API de G-Node y overlays sobre la sala. Sin dependencias.",
   "license": "MIT",
   "funding": "https://ko-fi.com/denio4321",
@@ -31,6 +31,18 @@
       "types": "./dist/types/modules.d.ts",
       "import": "./dist/esm/modules.js"
     },
+    "./modules/core": {
+      "types": "./dist/types/modules-core.d.ts",
+      "import": "./dist/esm/modules-core.js"
+    },
+    "./modules/eval": {
+      "types": "./dist/types/modules-eval.d.ts",
+      "import": "./dist/esm/modules-eval.js"
+    },
+    "./modules/peek": {
+      "types": "./dist/types/modules-peek.d.ts",
+      "import": "./dist/esm/modules-peek.js"
+    },
     "./iife": "./dist/habbui.iife.js",
     "./iife.min": "./dist/habbui.iife.min.js",
     "./package.json": "./package.json"
@@ -42,10 +54,12 @@
     "LICENSE"
   ],
   "sideEffects": [
+    "./src/modules.ts",
     "./dist/esm/index.js",
     "./dist/esm/overlay.js",
     "./dist/esm/client.js",
     "./dist/esm/modules.js",
+    "./dist/esm/modules-core.js",
     "./dist/esm/chunks/*.js",
     "./dist/habbui.iife*.js"
   ],

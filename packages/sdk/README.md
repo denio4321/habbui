@@ -196,6 +196,17 @@ ui.pixi.add(new Graphics().circle(0, 0, 8).fill(0xffd23f));
 Optional. This is what Habbui Studio uses: units that can be turned on and off and that clean up everything when
 turned off. See [docs/modules.md](https://github.com/denio4321/habbui/blob/main/docs/modules.md).
 
+Three entry points:
+
+- `habbui/modules`: the full manager. Users can install modules from a file, URL or pasted code, which are evaluated
+  with `new Function` (nothing changes for existing code).
+- `habbui/modules/core`: the same manager **without** evaluating text. Use it where remote code is not allowed (the
+  Chrome Web Store build of Studio). Third-party modules arrive through the `globalThis.__habbuiQueue` queue
+  (`{ id, factory }`, drained at `start()` and processed on every push) and storage and updates are delegated to a
+  `ModuleHost` passed as `modules.start({ host })`. With a host the manager never evaluates text and file watching is off.
+- `habbui/modules/eval`: the only place that calls `new Function` (`evaluate`, `enableEval`). `habbui/modules` already
+  enables it; with `core` you can call `enableEval()` yourself.
+
 ## Support the project
 
 Free and open source. If you find it useful: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).

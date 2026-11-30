@@ -191,6 +191,12 @@ ui.pixi.add(new Graphics().circle(0, 0, 8).fill(0xffd23f));
 
 ## Módulos (`habbui/modules`)
 
+Tres puntos de entrada: `habbui/modules` (el gestor completo, con instalación desde texto evaluado con `new Function`,
+como siempre), `habbui/modules/core` (el mismo gestor **sin** evaluar texto, para donde no se permite código remoto,
+como la versión de la Chrome Web Store de Studio: los módulos de terceros llegan por la cola
+`globalThis.__habbuiQueue` y el almacenamiento y las actualizaciones se delegan en un `ModuleHost` que se pasa con
+`modules.start({ host })`) y `habbui/modules/eval` (el único sitio con `new Function`; `habbui/modules` ya lo activa).
+
 Opcional. Es lo que usa Habbui Studio: unidades que se activan y desactivan y que lo limpian todo al desactivarse.
 Ver [docs/modules.es.md](../../docs/modules.es.md).
 
