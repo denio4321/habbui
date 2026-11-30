@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Habbui Studio · Revisar instalación</title>
+<style>
+  /* Claro por defecto; oscuro con prefers-color-scheme. Contraste de texto >= 4.5:1 en los dos. */
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --panel: #f4f6fb; --line: #d5d9e4; --text: #1b2030; --muted: #4f586e;
+    --accent: #3a4fd0; --danger: #b3261e; --danger-text: #b3261e; --danger-soft: rgba(179,38,30,.07); --danger-line: rgba(179,38,30,.4);
+    --focus: #3a4fd0; --ok: #0b6b3a; --code-bg: #eef0f6; --bar-bg: rgba(255,255,255,.96);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161e; --panel: #1a2030; --line: #2a3347; --text: #e6eaf5; --muted: #a3adc6;
+      --accent: #4558d3; --danger: #b83a42; --danger-text: #ff8a8a; --danger-soft: rgba(255,138,138,.09); --danger-line: rgba(255,138,138,.32);
+      --focus: #94aaff; --ok: #7be0b0; --code-bg: rgba(0,0,0,.35); --bar-bg: rgba(18,22,30,.96);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 20px 96px; display: grid; gap: 14px; }
+  h1 { font-size: 17px; margin: 0; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0; }
+  .item { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+  .name { font-weight: 600; font-size: 15px; }
+  .meta { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .tag.ok { color: var(--ok); border-color: var(--ok); }
+  pre { margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+        font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+        direction: ltr; unicode-bidi: isolate; }
+  .inv { color: var(--danger-text); background: var(--danger-soft); border-radius: 3px; padding: 0 2px; }
+  .hash { font: 11px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .warn { display: grid; gap: 4px; padding: 10px 12px; border-radius: 9px; background: var(--danger-soft); border: 1px solid var(--danger-line); font-size: 13px; }
+  .warn b { color: var(--danger-text); font-weight: 600; }
+  .note { padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  label.agree { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font-size: 13px; cursor: pointer; }
+  label.agree input { margin-top: 3px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 20px; background: var(--bar-bg); border-top: 1px solid var(--line); }
+  .bar > div { max-width: 640px; margin: 0 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 16px; color: #fff; background: var(--accent); }
+  button.danger { background: var(--danger); }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  #status { color: var(--muted); font-size: 13px; }
+  #status.err { color: var(--danger-text); }
+  @media (prefers-reduced-motion: no-preference) { .item { animation: in .18s ease-out; } @keyframes in { from { opacity: 0; transform: translateY(4px); } } }
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"><p class="sub">Cargando…</p></main>
+<script src="install.js"></script>
+</body>
+</html>

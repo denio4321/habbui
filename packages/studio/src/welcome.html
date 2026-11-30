@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Habbui Studio</title>
+<style>
+  /* Claro por defecto; oscuro con prefers-color-scheme. Contraste de texto >= 4.5:1 en los dos. */
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --panel: #f4f6fb; --line: #d5d9e4; --text: #1b2030; --muted: #4f586e;
+    --btn: #3a4fd0; --btn-text: #ffffff; --focus: #3a4fd0; --warn: #b26a00; --warn-bg: #fff6e0; --ok: #0b6b3a;
+    /* maqueta de la página de extensiones de Chrome */
+    --m-bg: #ffffff; --m-text: #202124; --m-desc: #5f6368; --m-sep: #e0e0e0; --m-skel: #dadce0;
+    --m-hi-bg: #fff4cc; --m-hi: #b04e00;
+    --t-off-track: #bdc1c6; --t-off-knob: #ffffff; --t-on-track: #a8c7fa; --t-on-knob: #1a73e8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161e; --panel: #1a2030; --line: #2a3347; --text: #e6eaf5; --muted: #a3adc6;
+      --btn: #4558d3; --btn-text: #ffffff; --focus: #94aaff; --warn: #ffd23f; --warn-bg: rgba(255,210,63,.07); --ok: #7be0b0;
+      --m-bg: #202124; --m-text: #e8eaed; --m-desc: #a8abb0; --m-sep: #3c4043; --m-skel: #3c4043;
+      --m-hi-bg: rgba(253,214,99,.12); --m-hi: #fdd663;
+      --t-off-track: #5f6368; --t-off-knob: #bdc1c6; --t-on-track: #3f5f94; --t-on-knob: #8ab4f8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 660px; margin: 0 auto; padding: 28px 20px 48px; display: grid; gap: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #status { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); font-weight: 600; }
+  #status .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex: none; }
+  #status[data-s="on"] { border-color: var(--ok); } #status[data-s="on"] .dot { background: var(--ok); }
+  #status[data-s="waiting"] .dot { animation: pulse 1.4s ease-in-out infinite; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; counter-reset: s; }
+  li { counter-increment: s; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px 14px 56px; position: relative; display: grid; gap: 8px; }
+  li::before { content: counter(s); position: absolute; left: 16px; top: 14px; width: 28px; height: 28px; border-radius: 50%; background: var(--btn); color: var(--btn-text); display: grid; place-items: center; font-weight: 700; }
+  li h2 { font-size: 15px; margin: 0; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 9px 16px; color: var(--btn-text); background: var(--btn); justify-self: start; }
+  button:focus-visible, li:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  #reload { display: none; gap: 8px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--warn); background: var(--warn-bg); }
+  #reload.show { display: grid; }
+  #notice { margin: 0; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--warn); background: var(--warn-bg); font-weight: 600; }
+  #notice[hidden] { display: none; }
+
+  /* ---- ilustración de la fila de Chrome ---- */
+  .mock { background: var(--m-bg); color: var(--m-text); border-radius: 10px; border: 1px solid var(--line); padding: 0 16px; font: 14px/1.4 Roboto, "Segoe UI", system-ui, sans-serif; user-select: none; }
+  .mrow { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--m-sep); }
+  .mrow:last-child { border-bottom: 0; }
+  .mtxt { flex: 1; display: grid; gap: 4px; min-width: 0; }
+  .mt { font-size: 14px; color: var(--m-text); }
+  .md { font-size: 12px; color: var(--m-desc); line-height: 1.45; }
+  .bar { display: block; height: 10px; border-radius: 5px; background: var(--m-skel); }
+  .bar.thin { height: 8px; }
+  .mrow.target { margin: 0 -16px; padding: 14px 16px; background: var(--m-hi-bg); outline: 2px solid var(--m-hi); outline-offset: -2px; border-radius: 8px; border-bottom-color: transparent; }
+  .tgs { display: flex; align-items: center; gap: 8px; flex: none; }
+  .tg { position: relative; width: 34px; height: 14px; border-radius: 7px; background: var(--t-off-track); flex: none; transition: background-color .35s ease; }
+  .tg i { position: absolute; left: -3px; top: -3px; width: 20px; height: 20px; border-radius: 50%; background: var(--t-off-knob); box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .35s ease, background-color .35s ease; }
+  .tg.on, .mock.on #tg { background: var(--t-on-track); }
+  .tg.on i, .mock.on #tg i { transform: translateX(20px); background: var(--t-on-knob); }
+  .ptr { color: var(--m-hi); font-weight: 700; font-size: 13px; white-space: nowrap; }
+  /* sin animación: se enseñan los dos estados, apagado y encendido */
+  .pair { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    #tg { display: none; } .pair { display: flex; align-items: center; gap: 8px; }
+    .pair .arrow { color: var(--m-desc); }
+  }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { #status[data-s="waiting"] .dot { animation: none; } .tg, .tg i { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="notice" role="note" hidden></p>
+  <p class="muted" id="builtin"></p>
+  <div id="status" data-s="waiting" role="status" aria-live="polite"><span class="dot"></span><span id="status-text"></span></div>
+  <div id="reload"><p id="reload-help" class="muted"></p><button id="reload-btn" type="button"></button></div>
+  <ol>
+    <li><h2 id="s1-title"></h2><p class="muted" id="s1-text"></p><button id="open" type="button"></button></li>
+    <li id="step2" tabindex="0"><h2 id="s2-title"></h2><p class="muted" id="s2-text"></p>
+      <div class="mock" id="mock" aria-hidden="true">
+        <div class="mrow"><div class="mtxt"><span class="bar" style="width:44%"></span><span class="bar thin" style="width:78%"></span></div><span class="tg"><i></i></span></div>
+        <div class="mrow target">
+          <div class="mtxt"><span class="mt" id="mock-label"></span><span class="md" id="mock-desc"></span></div>
+          <span class="tgs">
+            <span class="tg" id="tg"><i></i></span>
+            <span class="pair"><span class="tg"><i></i></span><span class="arrow">→</span><span class="tg on"><i></i></span></span>
+            <span class="ptr">◀</span>
+          </span>
+        </div>
+        <div class="mrow"><div class="mtxt"><span class="bar" style="width:52%"></span><span class="bar thin" style="width:66%"></span></div><span class="tg"><i></i></span></div>
+      </div>
+    </li>
+    <li><h2 id="s3-title"></h2><p class="muted" id="s3-text"></p></li>
+  </ol>
+</main>
+<script src="welcome.js"></script>
+</body>
+</html>

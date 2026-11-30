@@ -1,0 +1,67 @@
+{
+  "appName": {
+    "message": "Habbui Studio"
+  },
+  "appDesc": {
+    "message": "Registro e inyección de paquetes y módulos para el cliente HTML5 de Habbo. Proyecto independiente."
+  },
+  "userScriptsLabel": {
+    "message": "Permitir secuencias de comandos del usuario"
+  },
+  "userScriptsDesc": {
+    "message": "La extensión podrá ejecutar código que Google no haya revisado. Puede que no sea seguro, por lo que solo debes habilitar esta opción si sabes lo que haces."
+  },
+  "welcomeTitle": {
+    "message": "Bienvenido a Habbui Studio"
+  },
+  "welcomeBuiltin": {
+    "message": "Las herramientas integradas (registro de paquetes e inyector) ya funcionan, sin configurar nada más. Este interruptor solo hace falta para instalar módulos de terceros."
+  },
+  "statusWaiting": {
+    "message": "Esperando a que lo actives…"
+  },
+  "statusOn": {
+    "message": "Listo: ya puedes instalar módulos"
+  },
+  "statusReload": {
+    "message": "¿Ya lo activaste y no cambia nada? Puede que Studio tenga que reiniciarse para notarlo."
+  },
+  "step1Title": {
+    "message": "Abrir los ajustes de Studio"
+  },
+  "step1Text": {
+    "message": "Chrome guarda este interruptor en la página de detalles de la propia extensión."
+  },
+  "step1Btn": {
+    "message": "Abrir los ajustes de Studio"
+  },
+  "step2Title": {
+    "message": "Activa «$label$»",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "step2Text": {
+    "message": "Busca una fila como esta y pulsa su interruptor. Es una ilustración: la página de Chrome puede verse algo distinta."
+  },
+  "step3Title": {
+    "message": "Vuelve al juego"
+  },
+  "step3Text": {
+    "message": "Esta página y el menú de Studio en el juego lo detectan solos. Si abriste el juego antes, recárgalo una vez."
+  },
+  "reloadBtn": {
+    "message": "Recargar Studio"
+  },
+  "reloadHelp": {
+    "message": "Reinicia solo la extensión Studio (no el navegador ni la pestaña del juego). Tus módulos instalados se conservan."
+  },
+  "noticeReloaded": {
+    "message": "Studio se ha reiniciado. Recarga tus pestañas de Habbo para que el juego vuelva a conectar con él."
+  },
+  "noticeMoved": {
+    "message": "Tus módulos se han movido: ahora viven en Studio y ya no en la página del juego. Para instalarlos de nuevo, activa el interruptor de abajo y migra desde el menú de Studio en el juego."
+  }
+}

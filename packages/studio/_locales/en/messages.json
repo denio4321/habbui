@@ -1,0 +1,67 @@
+{
+  "appName": {
+    "message": "Habbui Studio"
+  },
+  "appDesc": {
+    "message": "Packet logger and injector, and modules for the Habbo HTML5 client. Independent, unofficial project."
+  },
+  "userScriptsLabel": {
+    "message": "Allow User Scripts"
+  },
+  "userScriptsDesc": {
+    "message": "The extension will be able to run code which has not been reviewed by Google. It may be unsafe and you should only enable this if you know what you are doing."
+  },
+  "welcomeTitle": {
+    "message": "Welcome to Habbui Studio"
+  },
+  "welcomeBuiltin": {
+    "message": "The built-in tools (packet logger and packet injector) already work, with nothing else to set up. You only need the switch below to install third-party modules."
+  },
+  "statusWaiting": {
+    "message": "Waiting for you to turn it on…"
+  },
+  "statusOn": {
+    "message": "Ready: you can install modules now"
+  },
+  "statusReload": {
+    "message": "Turned it on and nothing changes? Studio may need to restart to notice."
+  },
+  "step1Title": {
+    "message": "Open Studio's settings"
+  },
+  "step1Text": {
+    "message": "Chrome keeps this switch on the extension's own details page."
+  },
+  "step1Btn": {
+    "message": "Open Studio settings"
+  },
+  "step2Title": {
+    "message": "Turn on “$label$”",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "step2Text": {
+    "message": "Look for a row like this one and click its switch. This is an illustration; Chrome's page may look slightly different."
+  },
+  "step3Title": {
+    "message": "Go back to the game"
+  },
+  "step3Text": {
+    "message": "This page and the Studio menu in the game notice it on their own. If you opened the game before, reload it once."
+  },
+  "reloadBtn": {
+    "message": "Reload Studio"
+  },
+  "reloadHelp": {
+    "message": "This restarts the Studio extension only (not the browser or your game tab). Your installed modules are kept."
+  },
+  "noticeReloaded": {
+    "message": "Studio has restarted. Reload your Habbo tabs so the game reconnects to it."
+  },
+  "noticeMoved": {
+    "message": "Your modules have moved: they now live in Studio instead of the game page. To get them back, turn on the switch below and migrate from the Studio menu in the game."
+  }
+}

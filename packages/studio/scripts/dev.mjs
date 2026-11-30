@@ -5,11 +5,15 @@
 //
 // Carga una vez la extensión de desarrollo (packages/studio/dist-dev) en chrome://extensions.
 // A partir de ahí no hace falta tocar nada en Chrome.
+// El build de desarrollo conserva la recarga en caliente (que usa eval); el de la tienda (`npm run build`) no puede.
+// Los módulos de terceros van por chrome.userScripts igual que en producción: activa «Allow User Scripts» (ver src/welcome.html).
 import { context } from 'esbuild';
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, watch } from 'node:fs';
 import { resolve, relative, sep } from 'node:path';
+import { makeBridge } from './bridge.mjs';
+import { loadRegistryConfig } from './registry-keys.mjs';
 
 const PORT = 5199;
 const OUT = 'dist-dev';
@@ -18,6 +22,11 @@ const STUDIO = resolve('src');
 // Solo el código que lleve este token puede pedirle al juego que cargue código nuevo.
 const TOKEN = randomBytes(16).toString('hex');
 
+// Claves del Market: las de producción (si ya están) y las del Market local (registry-keys.dev.json, fuera del repo).
+// En desarrollo nunca falla por no tenerlas.
+const REGISTRY = loadRegistryConfig({ dev: true, release: false });
+const hasDevKeys = existsSync('registry-keys.dev.json');
+
 mkdirSync(OUT, { recursive: true });
 
 // ---------- extensión de desarrollo ----------
@@ -25,11 +34,12 @@ const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));
 const habbo = manifest.content_scripts[0].matches;
 writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ...manifest,
-  name: `${manifest.name} (dev)`,
+  // El nombre del manifiesto es __MSG_appName__: aquí tiene que ser literal para poder añadir «(dev)».
+  name: 'Habbui Studio (dev)',
   background: { service_worker: 'background.js' },
   // storage: el service worker apunta qué build cargó y si hay que recargar el juego tras recargarse.
-  permissions: [...(manifest.permissions ?? []), 'storage'],
-  host_permissions: [`http://localhost:${PORT}/*`, ...habbo, ...(manifest.host_permissions ?? [])],
+  permissions: [...new Set([...(manifest.permissions ?? []), 'storage'])],
+  host_permissions: [...new Set([`http://localhost:${PORT}/*`, ...habbo, ...(manifest.host_permissions ?? [])])],
   content_scripts: [
     ...manifest.content_scripts,
     // Mundo aislado: recibe el código del service worker y se lo pasa a la página.
@@ -37,25 +47,44 @@ writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ],
 }, null, 2));
 cpSync('dev', OUT, { recursive: true });
-for (const f of ['sw.js', 'fetch-bridge.js']) cpSync(`src/${f}`, `${OUT}/${f}`);
+cpSync('_locales', `${OUT}/_locales`, { recursive: true });
+for (const f of ['install.html', 'welcome.html']) cpSync(`src/${f}`, `${OUT}/${f}`);
+writeFileSync(`${OUT}/fetch-bridge.js`, await makeBridge(`habbui-dev-${TOKEN.slice(0, 12)}`));
 if (!existsSync('icons/128.png')) (await import('./icons.mjs')).generateIcons();
 cpSync('icons', `${OUT}/icons`, { recursive: true });
 
 // ---------- compilación ----------
-const ctx = await context({
-  entryPoints: ['src/content.ts'],
+const base = {
   bundle: true,
   format: 'iife',
   target: 'es2022',
-  outfile: `${OUT}/content.js`,
   sourcemap: 'inline',
   external: ['pixi.js'],
+  define: { __HABBUI_REGISTRY__: JSON.stringify(REGISTRY) },
   // En desarrollo el SDK se compila desde sus fuentes: los cambios se ven al momento.
-  alias: { 'habbui/modules': `${SDK}/modules.ts`, habbui: `${SDK}/index.ts` },
-  define: { __HABBUI_DEV__: 'true', __HABBUI_DEV_TOKEN__: JSON.stringify(TOKEN) },
+  alias: {
+    'habbui/modules/core': `${SDK}/modules-core.ts`,
+    'habbui/modules/eval': `${SDK}/modules-eval.ts`,
+    'habbui/modules/peek': `${SDK}/modules-peek.ts`,
+    'habbui/modules': `${SDK}/modules.ts`,
+    habbui: `${SDK}/index.ts`,
+  },
   logLevel: 'warning',
+};
+const ctx = await context({
+  ...base,
+  entryPoints: ['src/content.ts'],
+  outfile: `${OUT}/content.js`,
+  define: { __HABBUI_DEV__: 'true', __HABBUI_DEV_TOKEN__: JSON.stringify(TOKEN), __STUDIO_VERSION__: JSON.stringify(`${manifest.version}-dev`), __STUDIO_CHANNEL__: JSON.stringify(`habbui-dev-${TOKEN.slice(0, 12)}`) },
 });
-await ctx.rebuild();
+// Service worker (gestor de módulos; lo carga background.js con importScripts) y página de revisión de instalación.
+const others = await Promise.all([
+  context({ ...base, entryPoints: ['src/sw.ts'], outfile: `${OUT}/sw.js` }),
+  context({ ...base, entryPoints: ['src/install.ts'], outfile: `${OUT}/install.js` }),
+  context({ ...base, entryPoints: ['src/welcome.ts'], outfile: `${OUT}/welcome.js` }),
+]);
+const rebuildAll = () => Promise.all([ctx.rebuild(), ...others.map((c) => c.rebuild())]);
+await rebuildAll();
 
 // ---------- servidor: /content.js y WebSocket /ws ----------
 const sockets = new Set();
@@ -96,13 +125,16 @@ setInterval(() => broadcast({ kind: 'ping' }), 20000);
 let pending = null, sdkChanged = false;
 const onChange = (root) => (_event, file) => {
   if (!file || /(^|[\\/])\./.test(file)) return;
-  if (root === SDK) sdkChanged = true;
+  // El service worker, la página de instalación y el puente no se recargan en caliente: piden recargar la extensión.
+  if (root === SDK || /^(sw|install|welcome|fetch-bridge|lib[\\/])/.test(file)) sdkChanged = true;
   clearTimeout(pending);
   pending = setTimeout(async () => {
     const kind = sdkChanged ? 'full' : 'hot';
     sdkChanged = false;
     try {
-      await ctx.rebuild();
+      await rebuildAll();
+      for (const f of ['install.html', 'welcome.html']) cpSync(`src/${f}`, `${OUT}/${f}`);
+      writeFileSync(`${OUT}/fetch-bridge.js`, await makeBridge(`habbui-dev-${TOKEN.slice(0, 12)}`));
       broadcast({ kind, token: TOKEN, at: Date.now() });
       console.log(`${new Date().toLocaleTimeString()}  ${kind === 'hot' ? 'módulos recargados en caliente' : 'SDK cambiado: recargando extensión y juego'} (${sockets.size} conectado/s)`);
     } catch {
@@ -113,6 +145,11 @@ const onChange = (root) => (_event, file) => {
 watch(STUDIO, { recursive: true }, onChange(STUDIO));
 watch(SDK, { recursive: true }, onChange(SDK));
 
+if (!hasDevKeys) {
+  console.log(`Sin Market local: crea packages/studio/registry-keys.dev.json (no va al repo) para verificar firmas con él:
+    { "origin": "http://localhost:5183", "keys": [{ "id": "<id>", "publicKey": "<clave de http://localhost:5183/registry/keys.json>" }] }
+`);
+}
 console.log(`Habbui Studio dev en http://localhost:${PORT}
   1. Carga una vez la extensión: chrome://extensions -> Cargar descomprimida -> ${relative(resolve('../..'), resolve(OUT)).split(sep).join('/')}
      (quita la versión normal de Studio mientras usas esta)

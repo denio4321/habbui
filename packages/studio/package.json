@@ -1,6 +1,6 @@
 {
   "name": "habbui-studio",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
   "description": "Habbui Studio: herramienta tipo G-Earth para el cliente HTML5 de Habbo, como extensión de Chrome.",
   "license": "MIT",
@@ -9,9 +9,10 @@
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc -p . --noEmit",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "dependencies": {
-    "habbui": "0.1.1"
+    "habbui": "0.2.0"
   }
 }

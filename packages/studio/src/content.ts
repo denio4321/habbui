@@ -3,41 +3,38 @@
  * arranca en el del cliente HTML5. Registra los módulos integrados y abre el gestor.
  */
 import * as Habbui from 'habbui';
-import { modules } from 'habbui/modules';
+// `core`: el gestor sin `habbui/modules/eval`. Los módulos de terceros llegan por la cola `__habbuiQueue` (user scripts).
+import { modules } from 'habbui/modules/core';
+import { configureRpc, createModuleHost, rpcFetch } from './module-host';
 import { packetNames } from './packet-names';
 import { packetLogger } from './modules/packet-logger';
 import { packetInjector } from './modules/packet-injector';
-import { roomInspector } from './modules/room-inspector';
 
 declare const __HABBUI_DEV__: boolean;
 declare const __HABBUI_DEV_TOKEN__: string;
+declare const __STUDIO_VERSION__: string;
+/** Identificador de esta build: el puente solo atiende los mensajes de su propio canal. */
+declare const __STUDIO_CHANNEL__: string;
 
 const isClientFrame = () =>
   location.pathname.startsWith('/client/') ||
   Array.from(document.scripts).some((s) => /HabboAirLauncher/.test(s.src));
 
-if (isClientFrame()) {
+const Gs = globalThis as any;
+if (isClientFrame() && Gs.__habbuiStudio && Gs.__habbuiStudio.channel !== __STUDIO_CHANNEL__) {
+  // Dos copias de Studio en la misma página (p. ej. la descomprimida y la de la tienda): solo manda la primera.
+  console.warn(`[habbui studio] ya hay otra copia de Studio activa en esta página (v${Gs.__habbuiStudio.version}); esta (v${__STUDIO_VERSION__}) no se carga. Desactiva una de las dos en chrome://extensions.`);
+} else if (isClientFrame()) {
   const G = globalThis as any;
+  G.__habbuiStudio = { version: __STUDIO_VERSION__, channel: __STUDIO_CHANNEL__ };
+  configureRpc({ channel: __STUDIO_CHANNEL__ });
   // El SDK queda disponible para scripts de usuario (consola, userscripts) como window.Habbui.
   G.Habbui = { ...Habbui, modules };
-  // Descargas a través del service worker de Studio (solo la tabla de nombres de Sulek): el SDK lo usa solo.
-  if (!G.__habbuiFetch) {
-    let seq = 0;
-    G.__habbuiFetch = (url: string) => new Promise<string>((resolve, reject) => {
-      const id = `${Date.now()}-${++seq}`;
-      const done = (ev: MessageEvent) => {
-        if (ev.source !== window || ev.data?.type !== 'habbui:fetch:done' || ev.data.id !== id) return;
-        window.removeEventListener('message', done);
-        ev.data.ok ? resolve(ev.data.text) : reject(new Error(ev.data.error ?? 'fetch'));
-      };
-      window.addEventListener('message', done);
-      window.postMessage({ type: 'habbui:fetch', id, url }, location.origin);
-      setTimeout(() => { window.removeEventListener('message', done); reject(new Error('timeout')); }, 15000);
-    });
-  }
+  // Descargas a través del service worker (solo la tabla de nombres de Sulek): el SDK lo usa solo.
+  G.__habbuiFetch ??= rpcFetch;
   // Si ya había módulos con el mismo id (recarga en caliente), register() los sustituye.
-  for (const m of [packetLogger, packetInjector, roomInspector]) modules.register(m);
-  modules.start({ packetNames, title: 'Habbui Studio' }).catch((e) => console.error('[habbui studio]', e));
+  for (const m of [packetLogger, packetInjector]) modules.register(m);
+  modules.start({ packetNames, title: 'Habbui Studio', version: __STUDIO_VERSION__, builtinIds: [packetLogger.id, packetInjector.id], host: createModuleHost(), movedModules: [{ id: 'room-inspector', name: 'El inspector de sala', url: 'https://habbui.deniolabs.dev/modules/room-inspector.js' }] }).catch((e) => console.error('[habbui studio]', e));
 
   // Solo en `npm run dev`: recibir el código nuevo y ejecutarlo sin recargar el juego.
   if (__HABBUI_DEV__ && !G.__habbuiDevListener) {
