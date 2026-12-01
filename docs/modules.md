@@ -46,7 +46,7 @@ export const latency: ModuleDefinition = {
 | `ctx.ext` | An already connected `Extension` (G-Node API), with Studio's name table. |
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. `ctx.room.raw` is the full `HabboRoom`. |
 | `ctx.ui` | `panel()` (remembers its position per module), `toast()`, `h()`. `ctx.ui.raw` is the full injection. |
-| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, separate per module but **not private** (see below). |
+| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, separate per module; with Studio it lives in the extension, without Studio it is not private (see below). |
 | `ctx.log(...)` | Console output prefixed with the module name. |
 | `ctx.onCleanup(fn)` | Called when the module is turned off. |
 
@@ -57,14 +57,17 @@ If `setup` throws, the module is left turned off and the error shows in the Stud
 Modules are **not isolated** from each other. Studio runs them in the same JavaScript context as the Habbo page, because
 they need direct access to the client.
 
-- `ctx.storage` stores in the page's `localStorage` under the `habbui:<id>:` prefix. The prefix avoids name clashes but
-  protects nothing: any other module and the page's own code can read and change it.
+- With Studio, `ctx.storage` lives in the extension's storage, separate per module and behind a capability that only that
+  module's script carries: reading the page's `localStorage` no longer reveals it to the page, an XSS, other extensions or
+  other modules, and it is deleted when the module is uninstalled. Without Studio (the SDK in a userscript or another
+  extension) the data stays in the page's `localStorage` under the `habbui:<id>:` prefix, which protects nothing.
 - A module can replace global or SDK functions and intercept what other modules do.
 - Do not keep passwords, API tokens or anything another installed module should not read in `ctx.storage`.
 
-Planned: keep `ctx.storage` in the extension's storage, separate per module, so the page and other modules cannot read
-it directly. Even then it is no barrier against a malicious module in the same context, which could intercept the data
-while another module uses it: the real protection is installing only reviewed or trusted modules.
+What is still not protected, even under Studio: code in the same page context (a malicious module, an XSS or an extension
+in the MAIN world) that actively hooks the SDK, `chrome.runtime.sendMessage` or the module itself can intercept the data
+while the module uses it. The settings of the built-in modules (packet-logger, packet-injector) and panel positions
+still live in `localStorage`. The real protection is installing only reviewed or trusted modules.
 
 ## Installing a module in Studio without building anything
 
