@@ -173,3 +173,86 @@ export function buildReviewItem(item: ParsedItem, source: string, downloaded: bo
     sha256: extra?.sha256 ?? '', prevSha256: existing?.hash, signed: extra?.signed,
   };
 }
+
+// ---------- almacenamiento por módulo (`ctx.storage` bajo Studio) ----------
+
+export const STORE_MAX_KEY = 128;
+export const STORE_MAX_VALUE = 64 * 1024;
+export const STORE_MAX_KEYS = 512;
+export const STORE_MAX_MODULE = 1024 * 1024;
+export const STORE_WRITE_WINDOW = 10_000;
+export const STORE_WRITE_MAX = 50;
+export const STORE_LOAD_WINDOW = 60_000;
+export const STORE_LOAD_MAX = 20;
+
+export interface ExternalSenderLike { id?: string; origin?: string; url?: string; tab?: { id?: number } }
+
+/** ¿Viene el mensaje externo de una página de Habbo (no de otra extensión) con pestaña? */
+export function isHabboPageSender(sender: ExternalSenderLike | undefined): boolean {
+  if (!sender || sender.id !== undefined || typeof sender.origin !== 'string' || typeof sender.url !== 'string' || sender.tab?.id == null) return false;
+  try {
+    const ok = (s: string) => { const u = new URL(s); return u.protocol === 'https:' && (HABBO_HOSTS as readonly string[]).includes(u.hostname); };
+    return ok(sender.origin) && ok(sender.url);
+  } catch { return false; }
+}
+
+export interface StoreMessage {
+  op: 'load' | 'write'; id: string; cap: string;
+  /** `write`: clave → JSON o `null` para borrar. */
+  entries?: Record<string, string | null>;
+  /** `load`: claves antiguas de localStorage a migrar. */
+  legacy?: Record<string, string>;
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+
+/** Fija la forma del mensaje. Lanza `forbidden` si no es de almacenamiento o no cuadra. */
+export function parseStoreMessage(msg: any): StoreMessage {
+  if (!msg || msg.type !== 'habbui:store' || (msg.op !== 'load' && msg.op !== 'write') || typeof msg.id !== 'string' || !msg.id
+    || typeof msg.cap !== 'string' || !Array.isArray(msg.args)) throw new Error('forbidden');
+  const a = msg.args[0];
+  if (msg.op === 'write') {
+    if (!isPlain(a) || !Object.values(a).every((v) => v === null || typeof v === 'string')) throw new Error('forbidden');
+    return { op: 'write', id: msg.id, cap: msg.cap, entries: a as Record<string, string | null> };
+  }
+  const legacy = a === undefined || a === null ? undefined : (a as any).legacy;
+  if (legacy !== undefined && (!isPlain(legacy) || !Object.values(legacy).every((v) => typeof v === 'string'))) throw new Error('forbidden');
+  return { op: 'load', id: msg.id, cap: msg.cap, legacy: legacy as Record<string, string> | undefined };
+}
+
+/** Comparación en tiempo constante (la longitud sí se nota). */
+export function capEquals(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const storeSize = (m: Record<string, string>) => Object.entries(m).reduce((n, [k, v]) => n + k.length + v.length, 0);
+const fits = (k: string, v: string) => k.length <= STORE_MAX_KEY && v.length <= STORE_MAX_VALUE;
+
+/** Aplica un lote de escritura de forma atómica: si algo excede un límite lanza `quota` y no cambia nada. */
+export function applyStoreWrite(current: Record<string, string>, entries: Record<string, string | null>): { next: Record<string, string> } {
+  const next: Record<string, string> = { ...current };
+  for (const [k, v] of Object.entries(entries)) {
+    if (k.length > STORE_MAX_KEY) throw new Error('quota');
+    if (v === null) { delete next[k]; continue; }
+    if (!fits(k, v)) throw new Error('quota');
+    next[k] = v;
+  }
+  if (Object.keys(next).length > STORE_MAX_KEYS || storeSize(next) > STORE_MAX_MODULE) throw new Error('quota');
+  return { next };
+}
+
+/** Migra claves antiguas: solo añade las que faltan y caben. `accepted` = añadidas + ya presentes (gana lo guardado). */
+export function mergeLegacy(current: Record<string, string>, legacy: Record<string, string>): { next: Record<string, string>; accepted: string[] } {
+  const next: Record<string, string> = { ...current };
+  const accepted: string[] = [];
+  let size = storeSize(next), count = Object.keys(next).length;
+  for (const [k, v] of Object.entries(legacy)) {
+    if (Object.prototype.hasOwnProperty.call(current, k)) { accepted.push(k); continue; }
+    if (!fits(k, v) || count + 1 > STORE_MAX_KEYS || size + k.length + v.length > STORE_MAX_MODULE) continue;
+    next[k] = v; size += k.length + v.length; count++; accepted.push(k);
+  }
+  return { next, accepted };
+}

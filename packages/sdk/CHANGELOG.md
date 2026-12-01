@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+- `ctx.storage` with a host (Habbui Studio 0.3.0) now lives in the extension's storage, separate per module, instead of the
+  page's `localStorage`. The module API is unchanged: `get` is still synchronous (the module's store is preloaded before
+  `setup`) and `set` returns nothing (writes are coalesced and saved asynchronously, flushed on `pagehide`).
+- New `QueueItem.storage` (`{ claim(): StorageBackend }`): the SDK claims it once, as soon as the item reaches the queue.
+  New exports `ModuleStorage`, `localStorageStorage`, `StorageBackend`, `StorageApi` (`habbui/modules/core`).
+- Fail-closed: if the preload fails or takes more than 5 s, the module does not start and shows an error; there is never a
+  fallback to `localStorage` when a backend exists.
+- Settings saved by older versions under `habbui:<id>:*` are migrated to the extension on the first run and removed from
+  `localStorage` only once the extension has accepted them.
+- Without a host (userscripts, other extensions, the playground), built-in modules and modules whose queue item has no
+  `storage`: unchanged, page `localStorage` with the `habbui:<id>:` prefix.
+
 ## 0.2.0
 
 - Studio menu is now a draggable hub (header drag with mouse/touch, arrow keys 16/64 px, double-click or "Recolocar" to reset,

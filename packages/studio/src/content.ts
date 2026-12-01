@@ -4,7 +4,7 @@
  */
 import * as Habbui from 'habbui';
 // `core`: el gestor sin `habbui/modules/eval`. Los módulos de terceros llegan por la cola `__habbuiQueue` (user scripts).
-import { modules } from 'habbui/modules/core';
+import { modules, burnQueue } from 'habbui/modules/core';
 import { configureRpc, createModuleHost, rpcFetch } from './module-host';
 import { packetNames } from './packet-names';
 import { packetLogger } from './modules/packet-logger';
@@ -52,4 +52,8 @@ if (isClientFrame() && Gs.__habbuiStudio && Gs.__habbuiStudio.channel !== __STUD
       }
     });
   }
+} else {
+  // Los user scripts de los módulos corren en todos los frames: aquí no hay gestor, así que se quema la capacidad de
+  // almacenamiento de cada elemento de la cola para que no quede ninguna sin reclamar al alcance de otro código.
+  burnQueue();
 }

@@ -20,8 +20,11 @@ import type { PacketInfoJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
 import { h, ICONS, type Panel, type PanelOptions } from './overlay/ui';
 import * as SDK from './index';
+import { ModuleStorage, type StorageBackend } from './modules-storage';
 import { peekModule, createToggleWatcher, userScriptsLabel, scanInvisibles, type ToggleWatcher } from './modules-peek';
 
+export { ModuleStorage, localStorageStorage } from './modules-storage';
+export type { StorageBackend, StorageApi } from './modules-storage';
 export { peekModule, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles, INVISIBLE_RE } from './modules-peek';
 export type { ToggleWatcher, ToggleWatcherOptions, InvisibleMark, InvisibleScan } from './modules-peek';
 import { StatsCollector, createClientStats, createSeriesChart, makeDraggable, createViewGate, fmtBytes, fmtCount, fmtDuration, HUB_CSS, LATENCY_OUT, LATENCY_IN, type StatsSource } from './modules-hub';
@@ -50,7 +53,12 @@ export interface ModuleContext {
   readonly room: ScopedRoom;
   /** Interfaz: paneles que se cierran al desactivar. */
   readonly ui: ScopedUI;
-  /** localStorage de la página con prefijo por módulo. No es privado: otros módulos y la página pueden leerlo. */
+  /**
+   * Con Habbui Studio: el almacenamiento de la extensión, separado por módulo y cargado antes de `setup`. `get` es
+   * síncrono; `set` se guarda de forma asíncrona. Sin Studio: localStorage de la página con el prefijo `habbui:<id>:`.
+   * No es una barrera frente a código de la misma página que enganche el SDK o el propio módulo. No guardes contraseñas
+   * ni tokens.
+   */
   readonly storage: { get<T>(key: string, fallback: T): T; set(key: string, value: unknown): void };
   log(...args: unknown[]): void;
   onCleanup(fn: Cleanup): void;
@@ -162,6 +170,8 @@ export interface QueueItem {
   factory: ModuleFactory;
   /** Primera instalación: el módulo arranca activado si el usuario no había elegido antes. */
   fresh?: boolean;
+  /** Capacidad de almacenamiento del módulo (solo con Studio): el SDK la reclama una vez al recibir el elemento. */
+  storage?: { claim(): StorageBackend };
 }
 export type ModuleFactory = (Habbui: any, module: { exports: any }, exports: any) => void;
 
@@ -490,6 +500,8 @@ export class ModuleManager extends Emitter {
     track(ext, () => ext.dispose());
     const room = this.#room!;
     const ui = this.#ui!;
+    // Se asigna antes de `setup`: con Studio hace falta la carga previa (asíncrona) del almacén del módulo.
+    let storage: ModuleContext['storage'] | undefined;
     const ctx: ModuleContext = {
       id,
       ext,
@@ -516,15 +528,13 @@ export class ModuleManager extends Emitter {
         toast: (msg, ms) => ui.toast(msg, ms),
         h,
       },
-      storage: {
-        get: (k, fallback) => { try { const v = localStorage.getItem(`habbui:${id}:${k}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
-        set: (k, v) => localStorage.setItem(`habbui:${id}:${k}`, JSON.stringify(v)),
-      },
+      storage: { get: (k, fallback) => storage!.get(k, fallback), set: (k, v) => storage!.set(k, v) },
       log: (...a) => console.log(`%c[${m.definition.name}]`, 'color:#8fd3ff', ...a),
       onCleanup: (fn) => { cleanups.push(fn); },
     };
     try {
       await ext.run();
+      storage = await this.#storage.open(id, !!this.#opts.host);
       const undo = await m.definition.setup(ctx);
       if (typeof undo === 'function') cleanups.push(undo);
       m.running = true;
@@ -563,6 +573,7 @@ export class ModuleManager extends Emitter {
   /** Con host, nada se carga hasta conocer la lista de módulos del host (así un script ajeno no puede colarse por la cola). */
   #hostReady = false;
   #qbuf: QueueItem[] = [];
+  #storage = new ModuleStorage((msg) => this.#toast(msg));
   #placeholderTimer: unknown;
   /** Ids que Studio ha desactivado por una retirada del Market (se avisa una vez por carga). */
   #retired = new Set<string>();
@@ -628,6 +639,7 @@ export class ModuleManager extends Emitter {
       this.#hostLoaded.delete(id);
       this.#installedIds.delete(id);
       this.#updates.delete(id);
+      this.#storage.drop(id);
       host.uninstall(id).catch((e) => this.#toast(`No se pudo desinstalar: ${e instanceof Error ? e.message : e}`));
       this.unregister(id);
       return;
@@ -718,6 +730,7 @@ export class ModuleManager extends Emitter {
   #onQueue(item: QueueItem) {
     const id = item?.id;
     if (typeof id !== 'string' || !id || typeof item.factory !== 'function') return;
+    if (this.#opts.host) this.#storage.claim(item); // enseguida, antes de esperar a la lista: la capacidad es de un solo uso
     if (this.#opts.host && (!this.#hostReady || !this.#hostRecs.some((r) => r.id === id))) {
       // Aún no se sabe qué módulos tiene el host (o este id no figura): se espera a la lista y entonces se decide.
       if (this.#qbuf.length < 100) this.#qbuf.push(item);
@@ -732,7 +745,7 @@ export class ModuleManager extends Emitter {
     const items = this.#qbuf.splice(0);
     for (const it of items) {
       if (this.#hostRecs.some((r) => r.id === it.id)) this.#loadItem(it);
-      else console.warn(`[habbui] se ignora el módulo «${it.id}»: no está instalado en Studio`);
+      else { this.#storage.discard(it.id); console.warn(`[habbui] se ignora el módulo «${it.id}»: no está instalado en Studio`); }
     }
   }
 
@@ -740,6 +753,7 @@ export class ModuleManager extends Emitter {
     const id = item.id;
     if (this.#hostRecs.find((r) => r.id === id)?.revoked) return; // retirado por el Market: no se carga aunque llegue por la cola
     this.#retired.delete(id);
+    if (this.#opts.host) this.#storage.prefetch(id);
     this.#installedIds.add(id);
     this.#hostLoaded.add(id);
     try {
@@ -1959,3 +1973,11 @@ const MENU_CSS = `
 const G = globalThis as any;
 /** Gestor compartido por todos los scripts de la página. */
 export const modules: ModuleManager = (G.__habbuiModules ??= new ModuleManager());
+
+/**
+ * Para los frames donde Studio no aloja módulos pero los user scripts (`allFrames`) sí dejan elementos en la cola:
+ * reclama (quema) la capacidad de almacenamiento de cada uno y lo descarta, para que nadie la encuentre sin reclamar.
+ */
+export function burnQueue(g: { __habbuiQueue?: unknown } = globalThis as any): void {
+  bindQueue(g, (item) => { try { item?.storage?.claim(); } catch { /* ya reclamada */ } });
+}

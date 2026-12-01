@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_appName__",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "minimum_chrome_version": "138",
   "description": "__MSG_appDesc__",
   "default_locale": "en",
@@ -52,6 +52,19 @@
   ],
   "background": {
     "service_worker": "sw.js"
+  },
+  "externally_connectable": {
+    "matches": [
+      "https://www.habbo.com/*",
+      "https://www.habbo.com.br/*",
+      "https://www.habbo.com.tr/*",
+      "https://www.habbo.de/*",
+      "https://www.habbo.es/*",
+      "https://www.habbo.fi/*",
+      "https://www.habbo.fr/*",
+      "https://www.habbo.it/*",
+      "https://www.habbo.nl/*"
+    ]
   },
   "permissions": [
     "userScripts",

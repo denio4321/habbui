@@ -9,8 +9,11 @@
  *   `install.html` (ventana de la extensión) con el código completo; solo se registra tras el clic del usuario allí.
  *   El código lo baja este worker (o lo trae la página y entonces pide consentimiento y no deja URL de actualización).
  * - Storage: `unlimitedStorage` (manifest) existe solo para que los módulos guardados (hasta 2 MB cada uno, 6 MB por
- *   migración en lote) no choquen con la cuota de 10 MB de `storage.local`. Justificación para la ficha de la tienda:
- *   «guarda localmente el código de los módulos que el usuario instala». No se usa para nada más.
+ *   migración en lote) y los ajustes por módulo (hasta 1 MB cada uno, solo en local) no choquen con la cuota de 10 MB de
+ *   `storage.local`. Justificación para la ficha de la tienda: «guarda localmente el código de los módulos que el
+ *   usuario instala y sus ajustes». No se usa para nada más.
+ * - `ctx.storage` de los módulos: canal directo `externally_connectable` (punto a punto, no `window.postMessage`), con una
+ *   capacidad (`cap:<id>`) que solo lleva el user script de ese módulo. Los datos van en `data:<id>`.
  * - Además descarga la tabla de nombres de paquetes de Sulek (`habbui:fetch`), restringida a `/releases/`.
  * - Market de Habbui (`lib/registry.ts`): lo que se descarga de `/registry/` se instala solo si su firma Ed25519 es
  *   válida con una clave FIJADA en el build, y `revocations.json` (firmado) desactiva los módulos retirados.
@@ -25,8 +28,10 @@ import {
   type RevocationState, type SignedModule,
 } from './lib/registry';
 import {
-  HABBO_MATCHES, MAX_SOURCE, buildReviewItem, isAllowedFetchUrl, isHabboSender, isInstallPageSender, isRpcOp,
-  normalizeUrl, parseInstallRequest, versionLt, type ParsedItem, type ReviewItem, type RpcOp, type SenderLike,
+  HABBO_MATCHES, MAX_SOURCE, STORE_LOAD_MAX, STORE_LOAD_WINDOW, STORE_WRITE_MAX, STORE_WRITE_WINDOW, applyStoreWrite,
+  buildReviewItem, capEquals, isAllowedFetchUrl, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
+  mergeLegacy, normalizeUrl, parseInstallRequest, parseStoreMessage, versionLt,
+  type ExternalSenderLike, type ParsedItem, type ReviewItem, type RpcOp, type SenderLike,
 } from './lib/policy';
 
 declare const chrome: any;
@@ -62,6 +67,10 @@ const REVOCATIONS_EVERY = 10 * 60 * 1000;
 const REVOCATIONS_WAIT = 3000;
 const REVOCATIONS_MAX = 1024 * 1024;
 const STALE_GRACE = 3_600_000;
+const CAP = (id: string) => `cap:${id}`;
+const DATA = (id: string) => `data:${id}`;
+const WRAP_VERSION = 2;
+const WRAP_VERSION_KEY = 'wrapVersion';
 
 // ---------- utilidades ----------
 
@@ -94,6 +103,31 @@ function rateLimit(op: string, sender: SenderLike) {
   if (last != null && t - last < RATE_MS) throw new Error('rate-limited');
   if (lastOp.size > 200) lastOp.clear();
   lastOp.set(key, t);
+}
+
+/** Límite de almacenamiento por pestaña, módulo y operación (ventana fija). */
+const storeRate = new Map<string, { start: number; n: number }>();
+function storeRateLimit(key: string, windowMs: number, max: number) {
+  const t = Date.now(), e = storeRate.get(key);
+  if (!e || t - e.start >= windowMs) {
+    if (storeRate.size > 500) storeRate.clear();
+    storeRate.set(key, { start: t, n: 1 });
+    return;
+  }
+  if (++e.n > max) throw new Error('rate-limited');
+}
+
+/** Capacidad de almacenamiento de un módulo: la crea si falta (módulos anteriores a 0.3.0) o la renueva con `rotate`. */
+async function ensureCap(id: string, opts: { rotate?: boolean } = {}): Promise<string> {
+  const key = CAP(id);
+  if (!opts.rotate) {
+    const have = (await chrome.storage.local.get(key))[key];
+    if (typeof have === 'string' && have) return have;
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const cap = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  await chrome.storage.local.set({ [key]: cap });
+  return cap;
 }
 
 async function sha256(text: string): Promise<string> {
@@ -271,7 +305,8 @@ function applyRevocations(): Promise<void> {
 // ---------- user scripts ----------
 
 async function upsertScript(id: string, source: string) {
-  const script = { id: SCRIPT(id), matches: HABBO_MATCHES, allFrames: true, runAt: 'document_idle', world: 'MAIN', js: [{ code: wrap(id, source) }] };
+  const cap = await ensureCap(id);
+  const script = { id: SCRIPT(id), matches: HABBO_MATCHES, allFrames: true, runAt: 'document_idle', world: 'MAIN', js: [{ code: wrap(id, source, { cap, extId: chrome.runtime.id }) }] };
   const existing = await chrome.userScripts.getScripts({ ids: [script.id] });
   if (existing.length) await chrome.userScripts.update([script]);
   else await chrome.userScripts.register([script]);
@@ -296,16 +331,20 @@ function syncRegistrations(): Promise<void> {
       await chrome.userScripts.unregister({ ids: tombs.map(SCRIPT) }).catch(() => {});
       await setTombs([]);
     }
+    // Los scripts registrados por versiones anteriores llevan el wrap antiguo (sin `storage`): se reescriben una vez.
+    const rewrap = (await chrome.storage.local.get(WRAP_VERSION_KEY))[WRAP_VERSION_KEY] !== WRAP_VERSION;
+    let rewrapOk = rewrap;
     const recs = await getRecords();
     const revoked = revokedBy(await getRevocations());
     // Un módulo desactivado o retirado no puede quedar registrado en el navegador.
     const blocked = (rec: Rec | undefined) => !rec || !rec.enabled || !!rec.revoked || revoked.has(rec.hash);
     const have = new Set<string>((await chrome.userScripts.getScripts()).map((s: { id: string }) => s.id));
     for (const rec of Object.values(recs)) {
-      if (blocked(rec) || have.has(SCRIPT(rec.id))) continue;
+      if (blocked(rec) || (have.has(SCRIPT(rec.id)) && !rewrap)) continue;
       const source = await getSource(rec.id);
-      if (source != null) { try { await upsertScript(rec.id, source); } catch (e) { console.warn('[habbui sw] registro', rec.id, e); } }
+      if (source != null) { try { await upsertScript(rec.id, source); } catch (e) { rewrapOk = false; console.warn('[habbui sw] registro', rec.id, e); } }
     }
+    if (rewrap && rewrapOk && Object.keys(recs).length) await chrome.storage.local.set({ [WRAP_VERSION_KEY]: WRAP_VERSION });
     const orphans = [...have].filter((sid) => sid.startsWith('m:') && blocked(recs[sid.slice(2)]));
     if (orphans.length) await chrome.userScripts.unregister({ ids: orphans }).catch(() => {});
   });
@@ -318,11 +357,12 @@ function syncRegistrations(): Promise<void> {
 async function hotExecute(p: { tabId?: number; frameId?: number; documentId?: string }, id: string, source: string, fresh: boolean): Promise<string | undefined> {
   if (p.tabId == null) return undefined;
   try {
+    const cap = await ensureCap(id);
     const results = await chrome.userScripts.execute({
       target: p.documentId ? { tabId: p.tabId, documentIds: [p.documentId] } : { tabId: p.tabId, frameIds: [p.frameId ?? 0] },
       world: 'MAIN',
       injectImmediately: true,
-      js: [{ code: wrap(id, source, { fresh }) }],
+      js: [{ code: wrap(id, source, { fresh, cap, extId: chrome.runtime.id }) }],
     });
     const err = (Array.isArray(results) ? results : []).find((r: any) => r?.error)?.error;
     return err ? String(err.message ?? err).slice(0, 300) : undefined;
@@ -448,6 +488,8 @@ async function confirmInstall(token: string, consent: boolean): Promise<{ instal
         const fresh = !recs[item.id];
         // Se apunta antes de escribir nada: si algo falla a medias, el deshacer también limpia este módulo.
         done.push({ item, fresh });
+        // Instalación nueva: capacidad nueva y sin datos (también limpia restos de una desinstalación a medias).
+        if (fresh) { await ensureCap(item.id, { rotate: true }); await chrome.storage.local.remove(DATA(item.id)); }
         await upsertScript(item.id, item.source);
         await chrome.storage.local.set({ [`src:${item.id}`]: item.source });
         recs[item.id] = {
@@ -460,7 +502,8 @@ async function confirmInstall(token: string, consent: boolean): Promise<{ instal
       if (tombsBefore.length) await setTombs(tombsBefore.filter((t) => !recs[t]));
     } catch (e) {
       // Nada a medias: se deshace lo ya registrado.
-      for (const { item } of done) {
+      for (const { item, fresh } of done) {
+        if (fresh) await chrome.storage.local.remove([CAP(item.id), DATA(item.id)]).catch(() => {});
         const prev = prevSources.get(item.id);
         if (prev == null) { await chrome.storage.local.remove(`src:${item.id}`).catch(() => {}); await dropScript(item.id); }
         else { await chrome.storage.local.set({ [`src:${item.id}`]: prev }).catch(() => {}); await upsertScript(item.id, prev).catch(() => {}); }
@@ -499,7 +542,7 @@ async function uninstall(id: unknown, sender: SenderLike) {
     const existed = !!recs[id];
     delete recs[id];
     await chrome.storage.local.set({ [RECORDS]: recs });
-    await chrome.storage.local.remove(`src:${id}`);
+    await chrome.storage.local.remove([`src:${id}`, CAP(id), DATA(id)]);
     // Con el interruptor apagado no se puede quitar el registro del navegador: queda una lápida que aplica syncRegistrations.
     if (existed) { const t = await getTombs(); if (!t.includes(id)) await setTombs([...t, id]); }
     if (await userScriptsOn()) {
@@ -585,6 +628,43 @@ async function handleRpc(op: RpcOp, args: unknown[], sender: SenderLike): Promis
       return null;
   }
 }
+
+/** `habbui:store` (canal directo de la página): solo con la capacidad del módulo, y todo pasa por `serial()`. */
+async function handleStore(msg: unknown, sender: ExternalSenderLike): Promise<unknown> {
+  const m = parseStoreMessage(msg);
+  const tab = sender.tab!.id;
+  if (m.op === 'write') storeRateLimit(`${tab}:${m.id}:write`, STORE_WRITE_WINDOW, STORE_WRITE_MAX);
+  else storeRateLimit(`${tab}:${m.id}:load`, STORE_LOAD_WINDOW, STORE_LOAD_MAX);
+  return serial(async () => {
+    const rec = (await getRecords())[m.id];
+    const stored = (await chrome.storage.local.get(CAP(m.id)))[CAP(m.id)];
+    if (!rec || !rec.enabled || rec.revoked || !capEquals(m.cap, stored)) throw new Error('forbidden');
+    const key = DATA(m.id);
+    const current: Record<string, string> = (await chrome.storage.local.get(key))[key] ?? {};
+    if (m.op === 'load') {
+      let store = current, accepted: string[] = [];
+      if (m.legacy && Object.keys(m.legacy).length) {
+        const r = mergeLegacy(current, m.legacy);
+        accepted = r.accepted;
+        store = r.next;
+        if (Object.keys(r.next).length !== Object.keys(current).length) await chrome.storage.local.set({ [key]: r.next });
+      }
+      return { store, accepted };
+    }
+    const { next } = applyStoreWrite(current, m.entries!);
+    if (Object.keys(next).length) await chrome.storage.local.set({ [key]: next }); else await chrome.storage.local.remove(key);
+    return null;
+  });
+}
+
+chrome.runtime.onMessageExternal?.addListener((msg: unknown, sender: ExternalSenderLike, reply: (r: unknown) => void) => {
+  if (!isHabboPageSender(sender)) { reply({ ok: false, error: 'remitente no permitido' }); return false; }
+  handleStore(msg, sender).then(
+    (result) => reply({ ok: true, result }),
+    (e) => reply({ ok: false, error: errText(e) }),
+  );
+  return true;
+});
 
 chrome.runtime.onMessage.addListener((msg: any, sender: SenderLike, reply: (r: unknown) => void) => {
   if (msg?.type === 'habbui:rpc') {

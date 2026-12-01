@@ -6,6 +6,7 @@ import { loadTs } from './load.mjs';
 const ID = 'testextensionidtestextensionid12';
 const INSTALL = `chrome-extension://${ID}/install.html`;
 const GAME = { id: ID, url: 'https://www.habbo.es/client/x', tab: { id: 7 }, frameId: 2 };
+const PAGE = { url: 'https://www.habbo.es/client/x', origin: 'https://www.habbo.es', tab: { id: 7 } };
 const POPUP = { id: ID, url: `${INSTALL}#tok` };
 
 function makeChrome({ userScripts = true } = {}) {
@@ -21,7 +22,7 @@ function makeChrome({ userScripts = true } = {}) {
   const scripts = new Map();
   const calls = { execute: [], windows: [], tabs: [], events: [], updates: [] };
   const chrome = {
-    runtime: { id: ID, getURL: (p) => `chrome-extension://${ID}/${p}`, onMessage: { addListener: (fn) => { chrome.listener = fn; } }, onInstalled: { addListener: (fn) => { chrome.onInstalled = fn; } }, onStartup: { addListener() {} } },
+    runtime: { id: ID, getURL: (p) => `chrome-extension://${ID}/${p}`, onMessage: { addListener: (fn) => { chrome.listener = fn; } }, onMessageExternal: { addListener: (fn) => { chrome.external = fn; } }, onInstalled: { addListener: (fn) => { chrome.onInstalled = fn; } }, onStartup: { addListener() {} } },
     storage: { local: area(), session: area() },
     windows: { create: async (o) => { calls.windows.push(o); return { id: 99 }; }, get: async () => ({}), update: async (id, o) => { calls.updates.push([id, o]); }, onRemoved: { addListener() {} } },
     tabs: { create: async (o) => { calls.tabs.push(o); }, query: async () => [{ id: 7 }, { id: 8 }], sendMessage: async (tab, msg, opts) => { calls.events.push([tab, msg, opts]); } },
@@ -47,7 +48,11 @@ async function boot(opts) {
     const async_ = chrome.listener(msg, sender, resolve);
     if (!async_) setTimeout(() => resolve({ ok: false, error: 'sin respuesta asíncrona' }), 0);
   });
-  return { chrome, call };
+  const ext = (msg, sender = PAGE) => new Promise((resolve) => {
+    const async_ = chrome.external(msg, sender, resolve);
+    if (!async_) setTimeout(() => resolve({ ok: false, error: 'sin respuesta asíncrona' }), 0);
+  });
+  return { chrome, call, ext };
 }
 
 // El límite por pestaña mira Date.now(): las pruebas lo adelantan para no depender del reloj real.
@@ -475,4 +480,226 @@ test('sin registros fijados en el build (__HABBUI_REGISTRY__ vacío) no se pide 
   await call(rpc('checkUpdates'), GAME);
   assert.deepEqual(urls, []);
   assert.equal('revocations' in chrome.storage.local.data, false);
+});
+
+// ---------- ctx.storage por módulo (canal directo externally_connectable) ----------
+
+const RATE_PAUSE = 5000;
+async function installMod(b, source = SRC, consent = true) {
+  await b.call(rpc('install', { source, origin: 'código pegado', kind: 'paste' }), GAME);
+  const tokens = Object.keys(b.chrome.storage.session.data).filter((k) => k.startsWith('pending:'));
+  const token = tokens[tokens.length - 1].slice('pending:'.length);
+  const done = await b.call({ type: 'habbui:install:confirm', token, consent }, POPUP);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  advance(RATE_PAUSE);
+}
+const smsg = (op, arg, cap, id = 'mi-mod') => ({ type: 'habbui:store', op, id, cap, args: [arg] });
+const capOf = (b, id = 'mi-mod') => b.chrome.storage.local.data[`cap:${id}`];
+
+test('storage: el user script lleva la extensión y la capacidad, y esta no sale en ninguna función', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  assert.match(cap, /^[A-Za-z0-9_-]{43}$/);
+  const code = b.chrome.scripts.get('m:mi-mod').js[0].code;
+  assert.ok(code.includes(ID) && code.includes(cap));
+  assert.equal(code.slice(0, code.indexOf('}});})(')).includes(cap), false, 'el secreto no está en la fábrica ni en el módulo');
+  assert.ok(b.chrome.calls.execute[0].js[0].code.includes(cap), 'la inyección en caliente lleva la misma capacidad');
+  // Se ejecuta de verdad: el secreto no se ve en el texto de ninguna función que escape y viaja solo por sendMessage(extId, …).
+  const sent = [];
+  const g = { chrome: { runtime: { lastError: undefined, sendMessage: (x, m, cb) => { sent.push([x, m]); b.chrome.external(m, PAGE, cb); } } } };
+  new Function('globalThis', code)(g);
+  const item = g.__habbuiQueue[0];
+  assert.equal(JSON.stringify(item).includes(cap), false);
+  const backend = item.storage.claim();
+  assert.throws(() => item.storage.claim(), /storage-claimed/);
+  for (const f of [item.factory, item.storage.claim, backend.load, backend.write]) assert.equal(String(f).includes(cap), false);
+  assert.deepEqual(await backend.load(), { store: {}, accepted: [] });
+  await backend.write({ a: '1' });
+  assert.deepEqual((await backend.load()).store, { a: '1' });
+  assert.equal(sent[0][0], ID);
+  assert.equal(sent[0][1].type, 'habbui:store');
+});
+
+test('storage: load, write y borrado con la capacidad correcta', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  assert.deepEqual(await b.ext(smsg('load', {}, cap)), { ok: true, result: { store: {}, accepted: [] } });
+  assert.deepEqual(await b.ext(smsg('write', { a: '1', b: '"x"' }, cap)), { ok: true, result: null });
+  assert.deepEqual((await b.ext(smsg('load', {}, cap))).result.store, { a: '1', b: '"x"' });
+  await b.ext(smsg('write', { a: null }, cap));
+  assert.deepEqual((await b.ext(smsg('load', {}, cap))).result.store, { b: '"x"' });
+  await b.ext(smsg('write', { b: null }, cap));
+  assert.equal('data:mi-mod' in b.chrome.storage.local.data, false, 'vacío = sin clave');
+});
+
+test('storage: capacidad ajena, id desconocido, módulo desactivado o retirado dan forbidden y no escriben', async () => {
+  const b = await boot();
+  await installMod(b);
+  await installMod(b, SRC.replace(/mi-mod/g, 'otro'));
+  const cap = capOf(b), otra = capOf(b, 'otro');
+  assert.notEqual(cap, otra);
+  const bad = [smsg('write', { x: '1' }, 'mala'), smsg('write', { x: '1' }, otra), smsg('write', { x: '1' }, cap, 'nadie'), smsg('write', { x: '1' }, '')];
+  for (const m of bad) assert.deepEqual(await b.ext(m), { ok: false, error: 'forbidden' });
+  const recs = b.chrome.storage.local.data.records;
+  recs['mi-mod'].enabled = false;
+  assert.equal((await b.ext(smsg('write', { x: '1' }, cap))).error, 'forbidden');
+  recs['mi-mod'].enabled = true; recs['mi-mod'].revoked = { at: 1, version: '1', revokedAt: 'x' };
+  assert.equal((await b.ext(smsg('load', {}, cap))).error, 'forbidden');
+  assert.equal('data:mi-mod' in b.chrome.storage.local.data, false);
+  assert.equal('data:otro' in b.chrome.storage.local.data, false);
+});
+
+test('storage: solo páginas de Habbo; el RPC interno no conoce load ni write', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b), m = smsg('write', { x: '1' }, cap);
+  for (const sender of [{ ...PAGE, origin: 'https://evil.example', url: 'https://evil.example/' }, { ...PAGE, id: 'otraextension' }, { url: PAGE.url, origin: PAGE.origin }, { ...PAGE, url: 'http://www.habbo.es/' }, null]) {
+    assert.deepEqual(await b.ext(m, sender), { ok: false, error: 'remitente no permitido' });
+  }
+  assert.equal((await b.ext({ type: 'otra', op: 'write', id: 'mi-mod', cap, args: [{}] })).error, 'forbidden');
+  assert.equal((await b.ext({ ...m, args: [{ x: 5 }] })).error, 'forbidden');
+  assert.equal((await b.call(rpc('load', {}), GAME)).error, 'unknown-op');
+  assert.equal((await b.call(rpc('write', { x: '1' }), GAME)).error, 'unknown-op');
+  assert.equal('data:mi-mod' in b.chrome.storage.local.data, false);
+});
+
+test('storage: límites de clave, valor, número de claves y total por módulo; el lote es atómico', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  const q = async (e) => { advance(10_000); return b.ext(smsg('write', e, cap)); };
+  assert.equal((await q({ ok: '1', ['k'.repeat(129)]: '1' })).error, 'quota');
+  assert.equal((await q({ ok: '1', big: 'v'.repeat(64 * 1024 + 1) })).error, 'quota');
+  assert.equal('data:mi-mod' in b.chrome.storage.local.data, false, 'nada del lote se aplicó');
+  assert.equal((await q({ ['k'.repeat(128)]: 'v'.repeat(64 * 1024) })).ok, true);
+  await q({ ['k'.repeat(128)]: null });
+  const many = Object.fromEntries(Array.from({ length: 512 }, (_, i) => [`k${i}`, '1']));
+  assert.equal((await q(many)).ok, true);
+  assert.equal((await q({ extra: '1' })).error, 'quota', 'la clave 513');
+  assert.equal((await q({ extra: '1', k0: null })).ok, true, 'borrar libera hueco dentro del mismo lote');
+  await q(Object.fromEntries([...Array.from({ length: 512 }, (_, i) => [`k${i}`, null]), ['extra', null]]));
+  const chunk = 'v'.repeat(64 * 1024);
+  assert.equal((await q(Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`c${i}`, chunk])))).ok, true);
+  assert.equal((await q({ c15: chunk, c16: chunk })).error, 'quota', 'total por módulo (1 MB)');
+  assert.equal(Object.keys(b.chrome.storage.local.data['data:mi-mod']).length, 15);
+});
+
+test('storage: tope de escrituras (50 por 10 s) y de cargas (20 por 60 s)', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  for (let i = 0; i < 50; i++) assert.equal((await b.ext(smsg('write', { a: String(i) }, cap))).ok, true);
+  assert.equal((await b.ext(smsg('write', { a: 'x' }, cap))).error, 'rate-limited');
+  advance(10_000);
+  assert.equal((await b.ext(smsg('write', { a: 'x' }, cap))).ok, true);
+  for (let i = 0; i < 20; i++) assert.equal((await b.ext(smsg('load', {}, cap))).ok, true);
+  assert.equal((await b.ext(smsg('load', {}, cap))).error, 'rate-limited');
+  advance(60_000);
+  assert.equal((await b.ext(smsg('load', {}, cap))).ok, true);
+});
+
+test('storage: migración de claves antiguas solo añade las ausentes, es idempotente y respeta los límites', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  await b.ext(smsg('write', { a: '"nuevo"' }, cap));
+  const legacy = { a: '"viejo"', b: '2', ['k'.repeat(129)]: '3', grande: 'v'.repeat(64 * 1024 + 1) };
+  const r1 = await b.ext(smsg('load', { legacy }, cap));
+  assert.deepEqual(r1.result.store, { a: '"nuevo"', b: '2' }, 'gana lo guardado');
+  assert.deepEqual([...r1.result.accepted].sort(), ['a', 'b']);
+  const before = structuredClone(b.chrome.storage.local.data['data:mi-mod']);
+  const r2 = await b.ext(smsg('load', { legacy }, cap));
+  assert.deepEqual(r2.result, r1.result);
+  assert.deepEqual(b.chrome.storage.local.data['data:mi-mod'], before);
+});
+
+test('storage: desinstalar borra cap y data; reinstalar da otra capacidad, la vieja no vale y no hay datos', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  await b.ext(smsg('write', { a: '1' }, cap));
+  assert.ok('data:mi-mod' in b.chrome.storage.local.data);
+  assert.equal((await b.call(rpc('uninstall', 'mi-mod'), GAME)).ok, true);
+  assert.equal('cap:mi-mod' in b.chrome.storage.local.data, false);
+  assert.equal('data:mi-mod' in b.chrome.storage.local.data, false);
+  assert.equal((await b.ext(smsg('write', { a: '2' }, cap))).error, 'forbidden');
+  await installMod(b);
+  assert.notEqual(capOf(b), cap);
+  assert.equal((await b.ext(smsg('load', {}, cap))).error, 'forbidden');
+  assert.deepEqual((await b.ext(smsg('load', {}, capOf(b)))).result.store, {});
+});
+
+test('storage: una escritura que compite con la desinstalación no recrea data:', async () => {
+  for (const writeFirst of [true, false]) {
+    const b = await boot();
+    await installMod(b);
+    const cap = capOf(b);
+    const w = () => b.ext(smsg('write', { a: '1' }, cap));
+    const u = () => b.call(rpc('uninstall', 'mi-mod'), GAME);
+    const res = writeFirst ? (await Promise.all([w(), u()]))[0] : (await Promise.all([u(), w()]))[1];
+    assert.equal(res.ok, writeFirst);
+    assert.equal('data:mi-mod' in b.chrome.storage.local.data, false);
+    assert.equal('cap:mi-mod' in b.chrome.storage.local.data, false);
+  }
+});
+
+test('storage: actualizar (misma id, módulo ya instalado) conserva la capacidad y los datos', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  await b.ext(smsg('write', { a: '1' }, cap));
+  await installMod(b, `${SRC}\n// v2`);
+  assert.equal(capOf(b), cap);
+  assert.deepEqual((await b.ext(smsg('load', {}, cap))).result.store, { a: '1' });
+  const last = b.chrome.calls.execute[b.chrome.calls.execute.length - 1].js[0].code;
+  assert.ok(last.includes(cap));
+  assert.equal(last.includes('fresh: true'), false);
+  assert.ok(b.chrome.scripts.get('m:mi-mod').js[0].code.includes(cap));
+});
+
+test('storage: un wrapVersion antiguo o ausente reescribe los scripts ya registrados', async () => {
+  const b = await boot();
+  await installMod(b);
+  const cap = capOf(b);
+  b.chrome.scripts.get('m:mi-mod').js[0].code = '/* wrap 0.2.x */';
+  await b.chrome.storage.local.remove('wrapVersion');
+  await b.chrome.onInstalled({ reason: 'update', previousVersion: '0.2.2' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(b.chrome.scripts.get('m:mi-mod').js[0].code.includes(cap));
+  assert.equal(b.chrome.storage.local.data.wrapVersion, 2);
+  // Con la versión al día no se vuelve a escribir.
+  b.chrome.scripts.get('m:mi-mod').js[0].code = '/* marca */';
+  await b.chrome.onInstalled({ reason: 'update', previousVersion: '0.3.0' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(b.chrome.scripts.get('m:mi-mod').js[0].code, '/* marca */');
+});
+
+test('storage: un módulo instalado antes de 0.3.0 (sin cap) recibe una capacidad al reescribirse', async () => {
+  const b = await boot();
+  await installMod(b);
+  delete b.chrome.storage.local.data['cap:mi-mod'];
+  await b.chrome.storage.local.remove('wrapVersion');
+  await b.chrome.onInstalled({ reason: 'update', previousVersion: '0.2.2' });
+  await new Promise((r) => setTimeout(r, 30));
+  const cap = capOf(b);
+  assert.ok(cap && b.chrome.scripts.get('m:mi-mod').js[0].code.includes(cap));
+});
+
+test('storage: la migración funciona de extremo a extremo con el wrap real (legacy llega al worker y vuelve accepted)', async () => {
+  const b = await boot();
+  await installMod(b);
+  const code = b.chrome.scripts.get('m:mi-mod').js[0].code;
+  const g = { chrome: { runtime: { lastError: undefined, sendMessage: (x, m, cb) => { b.chrome.external(m, PAGE, cb); } } } };
+  new Function('globalThis', code)(g);
+  const backend = g.__habbuiQueue[0].storage.claim();
+  const legacy = { a: '1', b: '"x"', ['k'.repeat(129)]: '3' };
+  const r = await backend.load(legacy);
+  assert.deepEqual([...r.accepted].sort(), ['a', 'b']);
+  assert.deepEqual(r.store, { a: '1', b: '"x"' });
+  assert.deepEqual(b.chrome.storage.local.data['data:mi-mod'], { a: '1', b: '"x"' });
+  const again = await backend.load(legacy);
+  assert.deepEqual(again, r, 'idempotente');
+  assert.deepEqual((await backend.load()).store, { a: '1', b: '"x"' });
 });

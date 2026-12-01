@@ -1,7 +1,7 @@
 // Cola de módulos, host y migración. Se importan desde el paquete compilado: `npm run build` antes.
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { StatsCollector, createViewGate, clampPos, fmtBytes, fmtDuration, ModuleManager, bindQueue, runModuleFactory, selectMigratable, UserScriptsOffError, normalizeModuleUrl, isUnderBase, isOfficialSource } from 'habbui/modules/core';
+import { ModuleStorage, burnQueue, StatsCollector, createViewGate, clampPos, fmtBytes, fmtDuration, ModuleManager, bindQueue, runModuleFactory, selectMigratable, UserScriptsOffError, normalizeModuleUrl, isUnderBase, isOfficialSource } from 'habbui/modules/core';
 import { peekModule, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles } from 'habbui/modules/peek';
 
 const store = new Map();
@@ -9,6 +9,8 @@ globalThis.localStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
   setItem: (k, v) => void store.set(k, String(v)),
   removeItem: (k) => void store.delete(k),
+  key: (i) => [...store.keys()][i] ?? null,
+  get length() { return store.size; },
 };
 beforeEach(() => { store.clear(); delete globalThis.__habbuiQueue; });
 
@@ -519,4 +521,262 @@ test('scanInvisibles marca cada rango con su etiqueta y no cuenta un BOM inicial
   const limpio = scanInvisibles('const x = "áé ñ 😀";');
   assert.deepEqual(limpio, { parts: ['const x = "áé ñ 😀";'], count: 0, leadingBom: false });
   assert.equal(scanInvisibles('x\u202Ey\u202Ez').count, 2);
+});
+
+// ---------- ctx.storage con Studio (respaldo en la extensión) ----------
+
+/** Respaldo simulado: `hold` deja las escrituras colgadas hasta `release()`; `failWith` las rechaza esa vez. */
+function fakeBackend(initial = {}, over = {}) {
+  const data = { ...initial };
+  const b = {
+    loads: [], writes: [], pending: [], failWith: [],
+    load: async (legacy) => {
+      b.loads.push(legacy);
+      if (over.loadError) throw new Error(over.loadError);
+      if (over.loadHang) return new Promise(() => {});
+      const accepted = over.accept ? over.accept(legacy) : Object.keys(legacy ?? {});
+      for (const k of accepted) if (!(k in data)) data[k] = legacy[k];
+      return { store: { ...data }, accepted };
+    },
+    write: (entries) => {
+      b.writes.push(entries);
+      const err = b.failWith.shift();
+      if (err) return Promise.reject(new Error(err));
+      if (over.hold) return new Promise((res) => b.pending.push(() => { for (const [k, v] of Object.entries(entries)) { if (v === null) delete data[k]; else data[k] = v; } res(); }));
+      for (const [k, v] of Object.entries(entries)) { if (v === null) delete data[k]; else data[k] = v; }
+      return Promise.resolve();
+    },
+    release: () => b.pending.splice(0).forEach((f) => f()),
+  };
+  return b;
+}
+const itemOf = (id, backend) => ({ id, storage: { claim: () => backend } });
+const lsCalls = (id) => {
+  const seen = [];
+  const o = { g: localStorage.getItem, s: localStorage.setItem, r: localStorage.removeItem };
+  localStorage.getItem = (k) => { if (String(k).startsWith(`habbui:${id}:`)) seen.push(['get', k]); return o.g(k); };
+  localStorage.setItem = (k, v) => { if (String(k).startsWith(`habbui:${id}:`)) seen.push(['set', k]); return o.s(k, v); };
+  localStorage.removeItem = (k) => { if (String(k).startsWith(`habbui:${id}:`)) seen.push(['remove', k]); return o.r(k); };
+  return { seen, restore: () => { localStorage.getItem = o.g; localStorage.setItem = o.s; localStorage.removeItem = o.r; } };
+};
+
+test('almacenamiento con respaldo: setup ve lo precargado, set se ve al momento y se agrupa en una escritura', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const be = fakeBackend({ n: '1', o: '{"a":2}' });
+  const ms = new ModuleStorage();
+  ms.claim(itemOf('m', be));
+  const st = await ms.open('m', true);
+  assert.equal(st.get('n', 0), 1);
+  assert.deepEqual(st.get('o', null), { a: 2 });
+  assert.equal(st.get('falta', 'por-defecto'), 'por-defecto');
+  st.set('x', 1); st.set('x', 2); st.set('y', 'z'); st.set('n', undefined);
+  assert.equal(st.get('x', 0), 2, 'visible de inmediato');
+  assert.equal(st.get('n', 'borrado'), 'borrado');
+  assert.equal(be.writes.length, 0);
+  t.mock.timers.tick(200); await tick();
+  assert.deepEqual(be.writes, [{ x: '2', y: '"z"', n: null }], 'una sola escritura, gana el último valor');
+  assert.equal(localStorage.length, 0, 'localStorage no se toca');
+});
+
+test('almacenamiento con respaldo: un set durante una escritura en vuelo va en una segunda escritura después', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const be = fakeBackend({}, { hold: true });
+  const ms = new ModuleStorage();
+  ms.claim(itemOf('m', be));
+  const st = await ms.open('m', true);
+  st.set('a', 1);
+  t.mock.timers.tick(200); await tick();
+  assert.equal(be.writes.length, 1);
+  st.set('a', 2); st.set('b', 3);
+  t.mock.timers.tick(200); await tick();
+  assert.equal(be.writes.length, 1, 'la primera sigue en vuelo: no se manda otra');
+  be.release(); await tick(); await tick();
+  t.mock.timers.tick(0); await tick();
+  assert.equal(be.writes.length, 2);
+  assert.deepEqual(be.writes[1], { a: '2', b: '3' });
+  be.release(); await tick();
+});
+
+test('almacenamiento con respaldo: si la carga falla o tarda, open lanza y no hay vuelta a localStorage', async (t) => {
+  const spy = lsCalls('m');
+  const ms1 = new ModuleStorage();
+  ms1.claim(itemOf('m', fakeBackend({}, { loadError: 'forbidden' })));
+  await assert.rejects(ms1.open('m', true), /No se pudo leer el almacenamiento del módulo/);
+  const ms2 = new ModuleStorage();
+  ms2.claim(itemOf('m', fakeBackend({}, { loadError: 'stale' })));
+  await assert.rejects(ms2.open('m', true), /se ha actualizado, recarga/);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ms3 = new ModuleStorage();
+  ms3.claim(itemOf('m', fakeBackend({}, { loadHang: true })));
+  const p = assert.rejects(ms3.open('m', true), /No se pudo leer el almacenamiento del módulo/);
+  t.mock.timers.tick(5000);
+  await p;
+  spy.restore();
+  assert.deepEqual(spy.seen, [], 'ni lectura ni escritura de habbui:m:*');
+  // Un fallo no deja un almacén roto: el siguiente intento vuelve a pedir la carga.
+  const be = fakeBackend({ k: '1' });
+  const ms4 = new ModuleStorage();
+  ms4.claim(itemOf('m', { load: (l) => (be.loads.length ? be.load(l) : (be.loads.push(l), Promise.reject(new Error('sin respuesta')))), write: be.write }));
+  await assert.rejects(ms4.open('m', true));
+  assert.equal((await ms4.open('m', true)).get('k', 0), 1);
+});
+
+test('almacenamiento: migra habbui:<id>:* como legacy y borra solo las claves aceptadas', async () => {
+  localStorage.setItem('habbui:m:a', '1');
+  localStorage.setItem('habbui:m:grande', '"x"');
+  localStorage.setItem('habbui:otro:a', '9');
+  localStorage.setItem('habbui:modules', '{}');
+  const be = fakeBackend({}, { accept: (l) => Object.keys(l).filter((k) => k !== 'grande') });
+  const warn = console.warn; const warned = []; console.warn = (...a) => warned.push(a.join(' '));
+  try {
+    const ms = new ModuleStorage();
+    ms.claim(itemOf('m', be));
+    const st = await ms.open('m', true);
+    assert.deepEqual(be.loads[0], { a: '1', grande: '"x"' });
+    assert.equal(localStorage.getItem('habbui:m:a'), null, 'aceptada: borrada');
+    assert.equal(localStorage.getItem('habbui:m:grande'), '"x"', 'rechazada: se queda');
+    assert.equal(localStorage.getItem('habbui:otro:a'), '9');
+    assert.equal(localStorage.getItem('habbui:modules'), '{}');
+    assert.equal(st.get('a', 0), 1);
+    assert.ok(warned.some((w) => w.includes('siguen en localStorage')));
+  } finally { console.warn = warn; }
+});
+
+test('almacenamiento: los ids de los espacios del SDK o con caracteres raros no mandan legacy', async () => {
+  const warn = console.warn; console.warn = () => {};
+  try {
+    for (const id of ['moved', 'module', 'modules', 'installed', 'menu', 'packetinfo', 'a:b', 'con espacio']) {
+      localStorage.setItem(`habbui:${id}:k`, '1');
+      const be = fakeBackend();
+      const ms = new ModuleStorage();
+      ms.claim(itemOf(id, be));
+      await ms.open(id, true);
+      assert.deepEqual(be.loads[0], {}, id);
+      assert.equal(localStorage.getItem(`habbui:${id}:k`), '1', `${id}: no se toca`);
+    }
+  } finally { console.warn = warn; }
+});
+
+test('almacenamiento sin host, o módulo sin respaldo: localStorage con el mismo formato de siempre', async () => {
+  const ms = new ModuleStorage();
+  const a = await ms.open('m', false);
+  a.set('k', { v: 1 });
+  assert.equal(localStorage.getItem('habbui:m:k'), '{"v":1}');
+  assert.deepEqual(a.get('k', null), { v: 1 });
+  const warn = console.warn; const warned = []; console.warn = (m) => warned.push(m);
+  try {
+    ms.claim({ id: 'viejo' }); // wrap antiguo: sin `storage`
+    const b = await ms.open('viejo', true);
+    b.set('z', 1);
+    assert.equal(localStorage.getItem('habbui:viejo:z'), '1');
+    assert.equal(warned.length, 1);
+    const c = await ms.open('integrado', true); // integrado: nunca pasa por la cola
+    c.set('q', 2);
+    assert.equal(localStorage.getItem('habbui:integrado:q'), '2');
+  } finally { console.warn = warn; }
+});
+
+test('almacenamiento: reclamar dos veces, o que otro código ya lo reclamó, hace fallar al módulo', async () => {
+  let used = false;
+  const claim = () => { if (used) throw new Error('storage-claimed'); used = true; return fakeBackend(); };
+  const ms = new ModuleStorage();
+  ms.claim({ id: 'm', storage: { claim } });
+  assert.ok(await ms.open('m', true));
+  ms.claim({ id: 'm', storage: { claim } });
+  await assert.rejects(ms.open('m', true), /almacenamiento ya reclamado por otro código/);
+  const ms2 = new ModuleStorage();
+  used = true; // alguien lo reclamó antes que el SDK
+  ms2.claim({ id: 'n', storage: { claim } });
+  await assert.rejects(ms2.open('n', true), /reclamado/);
+  assert.equal(localStorage.length, 0);
+});
+
+test('almacenamiento: desinstalar suelta la caché y lo pendiente; pagehide manda lo pendiente al instante', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const handlers = {};
+  globalThis.addEventListener = (name, fn) => { handlers[name] = fn; };
+  try {
+    const be = fakeBackend();
+    const ms = new ModuleStorage();
+    ms.claim(itemOf('m', be));
+    const st = await ms.open('m', true);
+    st.set('a', 1);
+    handlers.pagehide(); await tick();
+    assert.deepEqual(be.writes, [{ a: '1' }]);
+    st.set('b', 2);
+    ms.drop('m');
+    t.mock.timers.tick(5000); await tick();
+    assert.equal(be.writes.length, 1, 'no hay escritura tras desinstalar');
+    assert.equal(st.get('b', 'nada'), 'nada');
+    st.set('c', 3); // no hace nada, no lanza
+    t.mock.timers.tick(5000); await tick();
+    assert.equal(be.writes.length, 1);
+  } finally { delete globalThis.addEventListener; }
+});
+
+test('almacenamiento: rate-limited reintenta con el lote fusionado sin pisar valores más nuevos', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const be = fakeBackend();
+  be.failWith.push('rate-limited');
+  const ms = new ModuleStorage();
+  ms.claim(itemOf('m', be));
+  const st = await ms.open('m', true);
+  st.set('a', 1); st.set('b', 1);
+  t.mock.timers.tick(200); await tick();
+  assert.equal(be.writes.length, 1);
+  st.set('a', 2); // más nuevo que lo que falló
+  t.mock.timers.tick(2000); await tick(); await tick();
+  assert.equal(be.writes.length, 2);
+  assert.deepEqual(be.writes[1], { a: '2', b: '1' });
+  assert.equal(st.get('a', 0), 2);
+});
+
+test('almacenamiento: quota avisa una vez y descarta el lote; los límites de clave y valor lanzan al momento', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const be = fakeBackend();
+  be.failWith.push('quota', 'quota');
+  const toasts = [];
+  const ms = new ModuleStorage((m) => toasts.push(m));
+  ms.claim(itemOf('m', be));
+  const st = await ms.open('m', true);
+  assert.throws(() => st.set('k'.repeat(129), 1), (e) => e.name === 'QuotaExceededError');
+  assert.throws(() => st.set('k', 'v'.repeat(64 * 1024)), (e) => e.name === 'QuotaExceededError');
+  st.set('a', 1);
+  t.mock.timers.tick(200); await tick();
+  st.set('b', 1);
+  t.mock.timers.tick(200); await tick();
+  assert.equal(toasts.length, 1);
+  assert.equal(be.writes.length, 2);
+  assert.equal(st.get('a', 0), 1, 'la caché conserva el valor en esta sesión');
+});
+
+test('con host, el SDK reclama la capacidad al recibir el elemento de la cola; sin host no la toca', async () => {
+  let claimed = 0;
+  const be = fakeBackend({ v: '7' });
+  const item = { ...itemOf('a', be), factory: factoryFor('a') };
+  item.storage = { claim: () => { claimed++; return be; } };
+  const m = new ModuleManager();
+  m.attach({ host: fakeHost({ records: recs('a') }) });
+  globalThis.__habbuiQueue.push(item);
+  assert.equal(claimed, 1, 'se reclama ya, antes de conocer la lista del host');
+  await tick(); await tick();
+  assert.equal(claimed, 1);
+  assert.equal(be.loads.length, 1, 'precarga al cargar el módulo');
+  delete globalThis.__habbuiQueue;
+  const sinHost = new ModuleManager();
+  sinHost.attach({});
+  globalThis.__habbuiQueue.push({ ...item, id: 'b', factory: factoryFor('b') });
+  assert.equal(claimed, 1, 'sin host no se reclama');
+});
+
+test('burnQueue: reclama la capacidad de cada elemento y lo descarta, también los que llegan después', () => {
+  const g = {};
+  let claimed = 0;
+  const item = () => ({ id: 'x', factory() {}, storage: { claim: () => { claimed++; } } });
+  g.__habbuiQueue = [item()];
+  burnQueue(g);
+  assert.equal(claimed, 1);
+  g.__habbuiQueue.push(item(), { id: 'sin-storage' }, { id: 'y', storage: { claim() { throw new Error('ya'); } } });
+  assert.equal(claimed, 2);
+  assert.equal(g.__habbuiQueue.length, 0);
 });

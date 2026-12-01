@@ -14,11 +14,12 @@ const P = await loadTs('lib/policy.ts');
 const W = await loadTs('lib/welcome.ts');
 
 const ID = 'abcdefghijklmnopabcdefghijklmnop';
+const W_OPTS = { cap: 'CAPSECRETO', extId: ID };
 
 test('wrap(): empuja { id, factory } a la cola y cierra bien aunque el módulo acabe en un comentario', () => {
-  const code = wrap('hola', 'Habbui.modules.register({ id: "hola", setup() {} }) // fin');
-  assert.match(code, /^\(globalThis\.__habbuiQueue \|\|= \[\]\)\.push\(\{id: "hola", factory: function\(Habbui, module, exports\)\{"use strict";\n/);
-  assert.ok(code.includes('// fin\n}});\n'));
+  const code = wrap('hola', 'Habbui.modules.register({ id: "hola", setup() {} }) // fin', W_OPTS);
+  assert.match(code, /^\(function\(storage\)\{\(globalThis\.__habbuiQueue \|\|= \[\]\)\.push\(\{id:"hola", storage, factory: function\(Habbui, module, exports\)\{"use strict";\n/);
+  assert.ok(code.includes('// fin\n}});})('));
   assert.ok(code.endsWith('//# sourceURL=habbui-module-hola.js'));
   // Es JavaScript válido y, ejecutado, deja la fábrica en la cola sin tocar el módulo.
   const g = {};
@@ -33,7 +34,7 @@ test('wrap(): empuja { id, factory } a la cola y cierra bien aunque el módulo a
 
 test('wrap(): fresh solo en la inyección en caliente y el id se escapa', () => {
   const g = {};
-  new Function('globalThis', wrap('a"b\\c', '', { fresh: true }))(g);
+  new Function('globalThis', wrap('a"b\\c', '', { fresh: true, ...W_OPTS }))(g);
   assert.equal(g.__habbuiQueue[0].id, 'a"b\\c');
   assert.equal(g.__habbuiQueue[0].fresh, true);
   assert.equal(typeof g.__habbuiQueue[0].factory, 'function');
@@ -42,7 +43,7 @@ test('wrap(): fresh solo en la inyección en caliente y el id se escapa', () => 
 test('wrap(): usa la cola existente en vez de crear otra', () => {
   const q = [];
   const g = { __habbuiQueue: q };
-  new Function('globalThis', wrap('x', ''))(g);
+  new Function('globalThis', wrap('x', '', W_OPTS))(g);
   assert.equal(g.__habbuiQueue, q);
   assert.equal(q.length, 1);
 });
