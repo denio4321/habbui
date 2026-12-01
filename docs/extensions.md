@@ -79,7 +79,7 @@ What `ctx` gives you:
 | `ctx.ext` | A connected `Extension` (G-Node API) with Studio's packet names. |
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. |
 | `ctx.ui` | `panel()`, `toast()`, `h()`. Panels remember position and size, can be pinned, and their ✕ turns the module off. |
-| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, per module. |
+| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, per module, in the page's `localStorage`: not private ([see](modules.md#isolation-and-secrets)). |
 | `ctx.log(...)` | Console output prefixed with the module name. |
 | `ctx.onCleanup(fn)` | Runs when the module is turned off. |
 

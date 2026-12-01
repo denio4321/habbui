@@ -46,11 +46,26 @@ export const latencia: ModuleDefinition = {
 | `ctx.ext` | Una `Extension` ya conectada (API de G-Node), con la tabla de nombres de Studio. |
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. `ctx.room.raw` es el `HabboRoom` completo. |
 | `ctx.ui` | `panel()` (recuerda su posición por módulo), `toast()`, `h()`. `ctx.ui.raw` es la inyección completa. |
-| `ctx.storage` | `get(clave, porDefecto)` / `set(clave, valor)`, guardado por módulo. |
+| `ctx.storage` | `get(clave, porDefecto)` / `set(clave, valor)`, separado por módulo pero **no privado** (ver abajo). |
 | `ctx.log(...)` | Consola con el nombre del módulo. |
 | `ctx.onCleanup(fn)` | Se llama al desactivar. |
 
 Si `setup` lanza un error, el módulo queda desactivado y el error aparece en el panel de Studio.
+
+## Aislamiento y secretos
+
+Los módulos **no están aislados** entre sí. Studio los ejecuta en el mismo contexto JavaScript que la página de Habbo,
+porque necesitan acceso directo al cliente.
+
+- `ctx.storage` guarda en el `localStorage` de la página con el prefijo `habbui:<id>:`. El prefijo evita choques de
+  nombres, pero no protege: cualquier otro módulo y el propio código de la página pueden leerlo y cambiarlo.
+- Un módulo puede sustituir funciones globales o del SDK e interceptar lo que hacen los demás.
+- No guardes en `ctx.storage` contraseñas, tokens de APIs ni nada que no quieras que lea otro módulo instalado.
+
+Previsto: guardar `ctx.storage` en el almacenamiento de la extensión, separado por módulo, para que la página y los
+demás módulos no puedan leerlo directamente. Ni siquiera así sería una barrera contra un módulo malicioso del mismo
+contexto, que podría interceptar los datos cuando otro módulo los usa: la protección real es instalar solo módulos
+revisados o de confianza.
 
 ## Instalar un módulo en Studio sin compilar nada
 

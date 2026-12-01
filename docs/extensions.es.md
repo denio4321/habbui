@@ -80,7 +80,7 @@ Lo que te da `ctx`:
 | `ctx.ext` | Una `Extension` conectada (API de G-Node) con los nombres de paquetes de Studio. |
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. |
 | `ctx.ui` | `panel()`, `toast()`, `h()`. Los paneles recuerdan posición y tamaño, se pueden fijar, y su ✕ apaga el módulo. |
-| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, por módulo. |
+| `ctx.storage` | `get(key, fallback)` / `set(key, value)`, por módulo, en el `localStorage` de la página: no es privado ([ver](modules.es.md#aislamiento-y-secretos)). |
 | `ctx.log(...)` | Salida de consola con el nombre del módulo como prefijo. |
 | `ctx.onCleanup(fn)` | Se ejecuta cuando el módulo se apaga. |
 

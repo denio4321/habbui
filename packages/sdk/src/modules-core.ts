@@ -50,7 +50,7 @@ export interface ModuleContext {
   readonly room: ScopedRoom;
   /** Interfaz: paneles que se cierran al desactivar. */
   readonly ui: ScopedUI;
-  /** Almacenamiento propio del módulo (localStorage). */
+  /** localStorage de la página con prefijo por módulo. No es privado: otros módulos y la página pueden leerlo. */
   readonly storage: { get<T>(key: string, fallback: T): T; set(key: string, value: unknown): void };
   log(...args: unknown[]): void;
   onCleanup(fn: Cleanup): void;
