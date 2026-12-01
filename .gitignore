@@ -12,3 +12,4 @@ packages/sdk/playground/menu/dist/
 packages/studio/registry-keys.dev.json
 
 site/demo/
+packages/studio/scripts/publish-cws.ps1
