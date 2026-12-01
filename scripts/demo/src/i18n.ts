@@ -33,7 +33,7 @@ export const T = {
     'me.private': 'El perfil de {name} no es público.',
     'me.error': 'No se pudo preguntar a habbo.{hotel} ({e}).',
     'me.done': 'Ahora eres {name}. Su ropa llega de images.habbo.com.',
-    'footer.engine': 'La sala la pinta braindance, el motor del cliente de Habbo compilado a WebAssembly. Los datos del hotel van congelados en esta página; furnis y ropa llegan de images.habbo.com.',
+    'footer.engine': 'Los datos del hotel van congelados en esta página; furnis y ropa llegan de images.habbo.com.',
     'footer.disclaimer': 'Proyecto independiente, sin relación con Sulake ni con Habbo. Los gráficos de la sala son de Habbo y de Sulake.',
   },
   en: {
@@ -69,7 +69,7 @@ export const T = {
     'me.private': '{name}\'s profile is not public.',
     'me.error': 'Could not ask habbo.{hotel} ({e}).',
     'me.done': 'You are {name} now. The clothes come from images.habbo.com.',
-    'footer.engine': 'The room is drawn by braindance, the Habbo client\'s engine compiled to WebAssembly. The hotel data is frozen into this page; furni and clothes come from images.habbo.com.',
+    'footer.engine': 'The hotel data is frozen into this page; furni and clothes come from images.habbo.com.',
     'footer.disclaimer': 'Independent project, not affiliated with Sulake or Habbo. The room\'s graphics belong to Habbo and Sulake.',
   },
   pt: {
@@ -105,7 +105,7 @@ export const T = {
     'me.private': 'O perfil de {name} não é público.',
     'me.error': 'Não foi possível perguntar a habbo.{hotel} ({e}).',
     'me.done': 'Agora você é {name}. As roupas vêm de images.habbo.com.',
-    'footer.engine': 'O quarto é desenhado pelo braindance, o motor do cliente do Habbo compilado para WebAssembly. Os dados do hotel vão congelados nesta página; mobis e roupas vêm de images.habbo.com.',
+    'footer.engine': 'Os dados do hotel vão congelados nesta página; mobis e roupas vêm de images.habbo.com.',
     'footer.disclaimer': 'Projeto independente, sem relação com a Sulake ou o Habbo. Os gráficos do quarto são do Habbo e da Sulake.',
   },
 } as const;
