@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0
 
 - New `ModuleDefinition.network` (literal list of lowercase hostnames, max 20) and `ctx.net`: `fetch(url, init)`, plus
   `authorize`, `secret` and `forget` for per-module sessions kept by the host. Only declared hosts are reachable (`net-host`

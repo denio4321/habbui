@@ -42,7 +42,7 @@ es: {
  'meta.title': 'Privacidad · Habbui Studio', 'nav.modules': 'Módulos', 'nav.docs': 'Docs', 'nav.demo': 'Demo', 'nav.theme': 'Tema oscuro',
  'guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
  'footer.by': 'Hecho por', 'footer.disclaimer': 'Proyecto independiente, sin relación con Sulake ni con Habbo. Los términos de uso de Habbo no permiten herramientas que modifiquen el cliente: úsalo bajo tu responsabilidad.',
- 'title': 'Política de privacidad de Habbui Studio', 'date': 'Última actualización: 29 de noviembre de 2026',
+ 'title': 'Política de privacidad de Habbui Studio', 'date': 'Última actualización: 2 de diciembre de 2026',
  'body': `
 <h2>1. Quién es el responsable</h2>
 <p>Habbui Studio es la extensión de Chrome del proyecto Habbui (<a href="https://habbui.deniolabs.dev">habbui.deniolabs.dev</a>), publicada por <strong>deniolabs</strong>. Para cualquier duda sobre esta política, escribe a <a href="mailto:contact@deniolabs.dev">contact@deniolabs.dev</a>.</p>
@@ -54,17 +54,20 @@ es: {
 <li>tus ajustes;</li>
 <li>los módulos que has instalado y su código;</li>
 <li>si cada módulo está activado o desactivado;</li>
-<li>una caché con los nombres de los paquetes del cliente.</li>
+<li>una caché con los nombres de los paquetes del cliente;</li>
+<li>las sesiones que inicies en webs para un módulo (un token de acceso por web): se guardan solo en la extensión, nunca se dan a la página ni al módulo, solo se envían a esa web y se borran al cerrar la sesión desde el módulo, al desinstalarlo o si el Market lo retira.</li>
 </ul>
-<p>Nada de esto sale de tu dispositivo, salvo lo que se indica en el apartado siguiente.</p>
+<p>Nada de esto sale de tu dispositivo, salvo lo que se indica en el apartado siguiente y los tokens de sesión, que solo se envían a la web que los emitió.</p>
 <h2>4. Conexiones de red y qué lleva cada una</h2>
 <ul>
 <li><strong><code>api.sulek.dev</code></strong>: Studio descarga de aquí la tabla pública de nombres de paquetes de la versión del cliente que estás usando. Este servicio recibe la versión del cliente.</li>
 <li><strong><code>habbui.deniolabs.dev</code></strong>: de aquí salen el catálogo de módulos, el registro firmado y la lista de revocaciones. Ahora mismo el sitio se sirve con GitHub Pages detrás de Cloudflare, que procesan direcciones IP según sus propias políticas.</li>
+<li><strong>Las webs que declara cada módulo y que aceptas al instalarlo</strong>: Studio hace esas peticiones por el módulo, sin tus cookies ni tu sesión. Esas webs reciben tu dirección IP y lo que el módulo les envíe (por ejemplo, datos del juego o un token que tú le hayas dado). Studio no guarda ni lee esas respuestas: se las entrega al módulo.</li>
 <li><strong>Las direcciones de los módulos que decidas instalar</strong>: Studio hace la petición a los servidores de esas direcciones.</li>
 </ul>
+<p><strong>Datos que Studio maneja</strong> (declarados en Chrome Web Store): información de autenticación (esos tokens) y contenido de sitios web (lo que un módulo envía desde la página del juego a las webs que aceptaste). Studio no los recoge para sí ni los envía al desarrollador.</p>
 <h2>5. Módulos de terceros</h2>
-<p>Los módulos de terceros son código independiente que eliges tú. Se ejecutan dentro de la página del juego, con tu sesión, y pueden manejar datos del juego. Studio te muestra su código y te pide consentimiento antes de instalarlos. Habbui no se hace responsable de los módulos de terceros.</p>
+<p>Los módulos de terceros son código independiente que eliges tú. Se ejecutan dentro de la página del juego, con tu sesión, y pueden manejar datos del juego. Studio te muestra su código y te pide consentimiento antes de instalarlos. Un módulo solo puede conectarse a otras webs si las declara; Studio te las enseña antes de instalarlo o actualizarlo. Habbui no se hace responsable de los módulos de terceros.</p>
 <h2>6. Uso limitado de los datos (Limited Use)</h2>
 <p>El uso de la información recibida de las API de Chrome se ajusta a la Política de datos de usuario de Chrome Web Store, incluidos los requisitos de Uso limitado.</p>
 <p lang="en">The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
@@ -77,7 +80,7 @@ en: {
  'meta.title': 'Privacy · Habbui Studio', 'nav.modules': 'Modules', 'nav.docs': 'Docs', 'nav.demo': 'Demo', 'nav.theme': 'Dark theme',
  'guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.md',
  'footer.by': 'Made by', 'footer.disclaimer': "Independent project, not affiliated with Sulake or Habbo. Habbo's terms of use do not allow tools that modify the client: use it at your own risk.",
- 'title': 'Habbui Studio privacy policy', 'date': 'Last updated: 29 November 2026',
+ 'title': 'Habbui Studio privacy policy', 'date': 'Last updated: 2 December 2026',
  'body': `
 <h2>1. Who is responsible</h2>
 <p>Habbui Studio is the Chrome extension of the Habbui project (<a href="https://habbui.deniolabs.dev">habbui.deniolabs.dev</a>), published by <strong>deniolabs</strong>. For any question about this policy, write to <a href="mailto:contact@deniolabs.dev">contact@deniolabs.dev</a>.</p>
@@ -89,17 +92,20 @@ en: {
 <li>your settings;</li>
 <li>the modules you installed and their code;</li>
 <li>whether each module is on or off;</li>
-<li>a cache of the client's packet names.</li>
+<li>a cache of the client's packet names;</li>
+<li>sign-in sessions you start on websites for a module (one access token per website): kept only in the extension, never given to the web page or the module, sent only to that website, and deleted when you sign out from the module, uninstall it or the Market withdraws it.</li>
 </ul>
-<p>None of this leaves your device, except as listed in the next section.</p>
+<p>None of this leaves your device, except as listed in the next section and the session tokens, which are sent only to the website that issued them.</p>
 <h2>4. Network requests and what each one carries</h2>
 <ul>
 <li><strong><code>api.sulek.dev</code></strong>: Studio downloads the public table of packet names for the client version you are using. This service receives the client version.</li>
 <li><strong><code>habbui.deniolabs.dev</code></strong>: the module catalogue, the signed registry and the revocation list come from here. The site is currently served through GitHub Pages behind Cloudflare, which process IP addresses under their own policies.</li>
+<li><strong>The websites each module declares and you accept when installing it</strong>: Studio makes those requests on behalf of the module, without your cookies or session. Those websites receive your IP address and whatever the module sends them (for example, game data or a token you gave it). Studio does not store or read those responses: it hands them to the module.</li>
 <li><strong>The URLs of modules you choose to install</strong>: Studio sends the request to the servers behind those URLs.</li>
 </ul>
+<p><strong>Data Studio handles</strong> (declared in the Chrome Web Store): authentication information (those tokens) and website content (what a module sends from the game page to the websites you accepted). Studio does not collect it for itself and does not send it to the developer.</p>
 <h2>5. Third-party modules</h2>
-<p>Third-party modules are independent code that you choose. They run inside the game page with your session and may handle game data. Studio shows you their code and asks for your consent before installing them. Habbui is not responsible for third-party modules.</p>
+<p>Third-party modules are independent code that you choose. They run inside the game page with your session and may handle game data. Studio shows you their code and asks for your consent before installing them. A module can only connect to other websites if it declares them; Studio shows you them before installing or updating it. Habbui is not responsible for third-party modules.</p>
 <h2>6. Limited Use</h2>
 <p>The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
 <h2>7. Not affiliated with Sulake</h2>
@@ -111,7 +117,7 @@ pt: {
  'meta.title': 'Privacidade · Habbui Studio', 'nav.modules': 'Módulos', 'nav.docs': 'Docs', 'nav.demo': 'Demo', 'nav.theme': 'Tema escuro',
  'guideHref': 'https://github.com/denio4321/habbui/blob/main/docs/extensions.es.md',
  'footer.by': 'Feito por', 'footer.disclaimer': 'Projeto independente, sem relação com a Sulake ou o Habbo. Os termos de uso do Habbo não permitem ferramentas que modificam o cliente: use por sua conta e risco.',
- 'title': 'Política de privacidade do Habbui Studio', 'date': 'Última atualização: 29 de novembro de 2026',
+ 'title': 'Política de privacidade do Habbui Studio', 'date': 'Última atualização: 2 de dezembro de 2026',
  'body': `
 <h2>1. Quem é o responsável</h2>
 <p>O Habbui Studio é a extensão do Chrome do projeto Habbui (<a href="https://habbui.deniolabs.dev">habbui.deniolabs.dev</a>), publicada pela <strong>deniolabs</strong>. Para qualquer dúvida sobre esta política, escreva para <a href="mailto:contact@deniolabs.dev">contact@deniolabs.dev</a>.</p>
@@ -123,17 +129,20 @@ pt: {
 <li>suas configurações;</li>
 <li>os módulos que você instalou e o código deles;</li>
 <li>se cada módulo está ligado ou desligado;</li>
-<li>um cache com os nomes dos pacotes do cliente.</li>
+<li>um cache com os nomes dos pacotes do cliente;</li>
+<li>as sessões que você inicia em sites para um módulo (um token de acesso por site): ficam só na extensão, nunca são dadas à página nem ao módulo, são enviadas apenas a esse site e são apagadas ao sair da sessão pelo módulo, ao desinstalá-lo ou se o Market o retirar.</li>
 </ul>
-<p>Nada disso sai do seu dispositivo, exceto o que consta na seção seguinte.</p>
+<p>Nada disso sai do seu dispositivo, exceto o que consta na seção seguinte e os tokens de sessão, que são enviados apenas ao site que os emitiu.</p>
 <h2>4. Conexões de rede e o que cada uma leva</h2>
 <ul>
 <li><strong><code>api.sulek.dev</code></strong>: o Studio baixa daqui a tabela pública de nomes de pacotes da versão do cliente que você está usando. Este serviço recebe a versão do cliente.</li>
 <li><strong><code>habbui.deniolabs.dev</code></strong>: daqui vêm o catálogo de módulos, o registro assinado e a lista de revogações. No momento o site é servido pelo GitHub Pages por trás da Cloudflare, que processam endereços IP conforme as próprias políticas.</li>
+<li><strong>As webs que cada módulo declara e que você aceita ao instalá-lo</strong>: o Studio faz essas requisições pelo módulo, sem seus cookies nem sua sessão. Essas webs recebem seu endereço IP e o que o módulo enviar a elas (por exemplo, dados do jogo ou um token que você deu a ele). O Studio não guarda nem lê essas respostas: entrega-as ao módulo.</li>
 <li><strong>Os endereços dos módulos que você decidir instalar</strong>: o Studio faz a requisição aos servidores desses endereços.</li>
 </ul>
+<p><strong>Dados que o Studio manipula</strong> (declarados na Chrome Web Store): informações de autenticação (esses tokens) e conteúdo de sites (o que um módulo envia da página do jogo às webs que você aceitou). O Studio não os coleta para si nem os envia ao desenvolvedor.</p>
 <h2>5. Módulos de terceiros</h2>
-<p>Módulos de terceiros são código independente que você escolhe. Eles rodam dentro da página do jogo, com a sua sessão, e podem lidar com dados do jogo. O Studio mostra o código deles e pede seu consentimento antes de instalar. O Habbui não se responsabiliza por módulos de terceiros.</p>
+<p>Módulos de terceiros são código independente que você escolhe. Eles rodam dentro da página do jogo, com a sua sessão, e podem lidar com dados do jogo. O Studio mostra o código deles e pede seu consentimento antes de instalar. Um módulo só pode se conectar a outras webs se as declarar; o Studio mostra essas webs antes de instalar ou atualizar o módulo. O Habbui não se responsabiliza por módulos de terceiros.</p>
 <h2>6. Uso limitado (Limited Use)</h2>
 <p>O uso das informações recebidas das APIs do Chrome segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado.</p>
 <p lang="en">The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
