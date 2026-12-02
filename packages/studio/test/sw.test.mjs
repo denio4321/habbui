@@ -722,3 +722,149 @@ test('network: la casilla de conexiones es obligatoria y el permiso aceptado que
   assert.equal((await call({ type: 'habbui:install:get', token }, POPUP)).result.items[0].needsNetConsent, true, 'pegado: sustitución, todo nuevo');
   await call({ type: 'habbui:install:cancel', token }, POPUP);
 });
+
+// ---------- habbui:net (el service worker hace las peticiones del módulo) ----------
+
+const NETSRC = SRC.replace('setup()', "network: ['famhabbo.army'], setup()");
+const nreq = (o = {}) => ({ url: 'https://famhabbo.army/api/ping', method: 'GET', headers: [], body: null, timeoutMs: 15000, auth: false, ...o });
+const nmsg = (cap, o = {}, id = 'mi-mod', op = 'fetch') => ({ type: 'habbui:net', op, id, cap, args: [op === 'fetch' ? nreq(o) : o] });
+async function installNet(b, source = NETSRC) {
+  await b.call(rpc('install', { source, origin: 'código pegado', kind: 'paste' }), GAME);
+  const tokens = Object.keys(b.chrome.storage.session.data).filter((k) => k.startsWith('pending:'));
+  const token = tokens[tokens.length - 1].slice('pending:'.length);
+  const done = await b.call({ type: 'habbui:install:confirm', token, consent: true, netConsent: true }, POPUP);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  advance(RATE_PAUSE);
+}
+const okRes = (o = {}) => ({ status: 200, statusText: 'OK', type: 'basic', headers: new Headers({ 'content-type': 'text/plain', 'set-cookie': 'a=b', 'x-other': '1', 'x-ratelimit-remaining': '9' }), arrayBuffer: async () => new TextEncoder().encode('hola').buffer, ...o });
+function stubFetch(impl) {
+  const calls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push([url, init]); return impl(url, init); };
+  return { calls, restore: () => { globalThis.fetch = real; } };
+}
+
+test('net: con la capacidad y el host concedido el SW hace la petición con las opciones fijas', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b);
+    const cap = capOf(b);
+    const res = await b.ext(nmsg(cap, { headers: [['Accept', 'a'], ['x-fam-client', '1']] }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(f.calls.length, 1);
+    const [url, init] = f.calls[0];
+    assert.equal(url, 'https://famhabbo.army/api/ping');
+    assert.deepEqual([init.credentials, init.redirect, init.cache, init.referrerPolicy, init.method], ['omit', 'manual', 'no-store', 'no-referrer', 'GET']);
+    assert.deepEqual(init.headers, [['accept', 'a'], ['x-fam-client', '1']]);
+    assert.deepEqual(res.result, { status: 200, statusText: 'OK', url, headers: [['content-type', 'text/plain'], ['x-ratelimit-remaining', '9']], body: 'hola' });
+    f.restore();
+    const g = stubFetch(async () => okRes({ status: 404, statusText: 'Not Found' }));
+    advance(RATE_PAUSE);
+    const nf = await b.ext(nmsg(cap));
+    assert.deepEqual([nf.ok, nf.result.status], [true, 404], 'un 404 no es un error de red');
+    g.restore();
+  } finally { f.restore(); }
+});
+
+test('net: capacidad ajena, id desconocido, desactivado o retirado dan forbidden; host no concedido da net-host', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b);
+    await installNet(b, SRC.replace("id: 'mi-mod'", "id: 'otro'"));
+    const cap = capOf(b), otra = capOf(b, 'otro');
+    for (const m of [nmsg('mala'), nmsg(otra), nmsg(cap, {}, 'nadie'), nmsg('')]) assert.equal((await b.ext(m)).error, 'forbidden');
+    assert.equal((await b.ext(nmsg(otra, {}, 'otro'))).error, 'net-host', 'el otro módulo no tiene concesión');
+    assert.equal((await b.ext(nmsg(cap, { url: 'https://sub.famhabbo.army/' }))).error, 'net-host');
+    assert.equal((await b.ext(nmsg(cap, { url: 'https://evil.example.com/' }))).error, 'net-host');
+    assert.equal(f.calls.length, 0, 'ninguna petición salió');
+    const recs = b.chrome.storage.local.data.records;
+    recs['mi-mod'].enabled = false;
+    assert.equal((await b.ext(nmsg(cap))).error, 'forbidden');
+    recs['mi-mod'].enabled = true; recs['mi-mod'].revoked = { at: 1, version: '1', revokedAt: 'x' };
+    assert.equal((await b.ext(nmsg(cap))).error, 'forbidden');
+    assert.equal(f.calls.length, 0);
+  } finally { f.restore(); }
+});
+
+test('net: remitente no permitido, y habbui:net no entra por el RPC interno', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b);
+    const cap = capOf(b);
+    assert.deepEqual(await b.ext(nmsg(cap), { ...PAGE, origin: 'https://evil.example', url: 'https://evil.example/' }), { ok: false, error: 'remitente no permitido' });
+    assert.equal((await b.call({ type: 'habbui:rpc', op: 'habbui:net', args: [nreq()] }, GAME)).error, 'unknown-op');
+    assert.equal((await b.call(rpc('fetch', 'https://famhabbo.army/api/ping'), GAME)).ok, false);
+    assert.equal(f.calls.length, 0);
+  } finally { f.restore(); }
+});
+
+test('net: redirección, fallo, tiempo, tamaño y HEAD', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  const run = async (impl, o) => { const f = stubFetch(impl); try { advance(RATE_PAUSE); return await b.ext(nmsg(cap, o)); } finally { f.restore(); } };
+  assert.equal((await run(async () => ({ type: 'opaqueredirect', status: 0, headers: new Headers() }))).error, 'net-redirect');
+  assert.equal((await run(async () => { throw new TypeError('Failed to fetch'); })).error, 'net-failed');
+  assert.equal((await run(async () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); })).error, 'net-timeout');
+  assert.equal((await run(async () => okRes({ headers: new Headers({ 'content-length': String(2 * 1024 * 1024 + 1) }) }))).error, 'net-too-large');
+  const chunk = new Uint8Array(1024 * 1024);
+  const streamed = () => okRes({ arrayBuffer: undefined, body: { getReader: () => { let n = 0; return { read: async () => (n++ < 3 ? { done: false, value: chunk } : { done: true }), cancel: async () => {} }; } } });
+  assert.equal((await run(async () => streamed())).error, 'net-too-large');
+  const head = await run(async () => okRes(), { method: 'HEAD' });
+  assert.deepEqual([head.ok, head.result.body], [true, '']);
+  assert.equal((await run(async () => { throw new Error('secreto interno'); })).error, 'net-failed', 'el texto de la excepción no sale');
+});
+
+test('net: 30 por 10 s, 4 simultáneas por pestaña y módulo', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  const f = stubFetch(async () => okRes());
+  try {
+    for (let i = 0; i < 30; i++) assert.equal((await b.ext(nmsg(cap))).ok, true, String(i));
+    assert.equal((await b.ext(nmsg(cap))).error, 'rate-limited');
+    advance(10_000);
+    assert.equal((await b.ext(nmsg(cap))).ok, true);
+  } finally { f.restore(); }
+  advance(10_000);
+  const release = [];
+  let open = false;
+  const g = stubFetch(() => new Promise((res) => { if (open) res(okRes()); else release.push(() => res(okRes())); }));
+  try {
+    const pend = [0, 1, 2, 3].map(() => b.ext(nmsg(cap)));
+    for (let i = 0; i < 50 && release.length < 4; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(release.length, 4);
+    assert.equal((await b.ext(nmsg(cap))).error, 'net-busy');
+    open = true; release.forEach((r) => r());
+    assert.ok((await Promise.all(pend)).every((r) => r.ok));
+    assert.equal((await b.ext(nmsg(cap))).ok, true, 'liberadas, vuelve a pasar');
+  } finally { g.restore(); }
+});
+
+test('net: secret, forget, authorize y auth: true quedan cerrados hasta la caja fuerte', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b);
+    const cap = capOf(b);
+    assert.equal((await b.ext({ type: 'habbui:net', op: 'secret', id: 'mi-mod', cap: 'mala', args: ['famhabbo.army'] })).error, 'forbidden');
+    for (const op of ['secret', 'forget']) assert.equal((await b.ext({ type: 'habbui:net', op, id: 'mi-mod', cap, args: ['famhabbo.army'] })).error, 'net-unavailable');
+    assert.equal((await b.ext(nmsg(cap, { host: 'famhabbo.army', url: 'https://famhabbo.army/x' }, 'mi-mod', 'authorize'))).error, 'net-unavailable');
+    assert.equal((await b.ext(nmsg(cap, { auth: true }))).error, 'net-no-secret');
+    assert.equal((await b.ext(nmsg(cap, { auth: true, headers: [['authorization', 'Bearer x']] }))).error, 'net-header');
+    assert.equal(f.calls.length, 0);
+  } finally { f.restore(); }
+});
+
+test('net: con el wrapper real, item.net.claim().fetch llega a la petición', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b);
+    const code = [...b.chrome.scripts.values()][0].js[0].code;
+    const g = { __habbuiQueue: [], chrome: { runtime: { sendMessage: (ext, m, cb) => { b.ext(m).then((r) => cb(r)); } } } };
+    new Function('globalThis', code)(g);
+    const net = g.__habbuiQueue[0].net.claim();
+    const res = await net.fetch(nreq());
+    assert.equal(res.status, 200);
+    assert.equal(f.calls.length, 1);
+  } finally { f.restore(); }
+});

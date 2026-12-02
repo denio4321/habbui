@@ -2,7 +2,7 @@
  * Reglas de confianza del service worker, sin tocar `chrome.*` para poder probarlas:
  * quién puede hablarle, qué URL descarga y qué instalaciones piden consentimiento.
  */
-import { peekModule, peekNetwork } from 'habbui/modules/peek';
+import { isNetworkHost, peekModule, peekNetwork } from 'habbui/modules/peek';
 import { REGISTRY } from './registry';
 
 export const HABBO_HOSTS = [
@@ -235,6 +235,91 @@ export function parseStoreMessage(msg: any): StoreMessage {
   const legacy = a === undefined || a === null ? undefined : (a as any).legacy;
   if (legacy !== undefined && (!isPlain(legacy) || !Object.values(legacy).every((v) => typeof v === 'string'))) throw new Error('forbidden');
   return { op: 'load', id: msg.id, cap: msg.cap, legacy: legacy as Record<string, string> | undefined };
+}
+
+// ---------- habbui:net (proxy de red del módulo) ----------
+
+export const NET_MAX_REQUEST = 256 * 1024;
+export const NET_MAX_RESPONSE = 2 * 1024 * 1024;
+export const NET_TIMEOUT_MIN = 1000;
+export const NET_TIMEOUT_MAX = 30_000;
+export const NET_TIMEOUT_DEFAULT = 15_000;
+export const NET_WINDOW = 10_000;
+export const NET_MAX = 30;
+export const NET_CONCURRENCY = 4;
+export const NET_CONCURRENCY_MODULE = 8;
+export const NET_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type NetMethodName = (typeof NET_METHODS)[number];
+export const NET_OPS = ['fetch', 'authorize', 'secret', 'forget'] as const;
+export type NetOp = (typeof NET_OPS)[number];
+
+const NET_HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+const NET_HEADERS_OK = new Set(['accept', 'accept-language', 'authorization', 'content-type', 'if-match', 'if-none-match', 'if-modified-since', 'cache-control']);
+/** ¿Puede el módulo mandar esta cabecera (nombre ya en minúsculas)? */
+export function isAllowedRequestHeader(name: string): boolean {
+  if (NET_HEADERS_OK.has(name)) return true;
+  return /^x-[a-z0-9-]+$/.test(name) && !name.startsWith('x-forwarded-') && name !== 'x-real-ip' && !name.startsWith('x-habbui-');
+}
+const NET_RESPONSE_HEADERS = new Set(['content-type', 'content-length', 'content-language', 'cache-control', 'expires', 'last-modified', 'etag', 'retry-after', 'date', 'x-request-id']);
+/** ¿Se le devuelve esta cabecera de respuesta al módulo? */
+export function isExposedResponseHeader(name: string): boolean {
+  const n = name.toLowerCase();
+  return NET_RESPONSE_HEADERS.has(n) || n.startsWith('ratelimit-') || n.startsWith('x-ratelimit-');
+}
+
+export interface NetFetchRequest {
+  url: string; method: NetMethodName; headers: Array<[string, string]>; body: string | null; timeoutMs: number; auth: boolean;
+}
+export type NetMessage =
+  | { op: 'fetch'; id: string; cap: string; req: NetFetchRequest }
+  | { op: 'authorize'; id: string; cap: string; arg: { host: string; url: string } }
+  | { op: 'secret' | 'forget'; id: string; cap: string; host: string };
+
+/** Valida la petición de red de un módulo (solo forma y reglas; la concesión de host se mira en el SW). */
+export function parseNetRequest(a: Record<string, unknown>): NetFetchRequest {
+  if (typeof a.url !== 'string' || a.url.length > 2048) throw new Error('net-url');
+  let u: URL;
+  try { u = new URL(a.url); } catch { throw new Error('net-url'); }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port !== '' || !isNetworkHost(u.hostname)) throw new Error('net-url');
+  u.hash = '';
+  const method = a.method;
+  if (typeof method !== 'string' || !(NET_METHODS as readonly string[]).includes(method)) throw new Error('net-method');
+  const body = a.body === undefined ? null : a.body;
+  if (body !== null && typeof body !== 'string') throw new Error('net-body');
+  if (body !== null && (method === 'GET' || method === 'HEAD')) throw new Error('net-body');
+  if (body !== null && new TextEncoder().encode(body).byteLength > NET_MAX_REQUEST) throw new Error('net-body');
+  if (!Array.isArray(a.headers) || a.headers.length > 32) throw new Error('net-header');
+  const seen = new Set<string>(), headers: Array<[string, string]> = [];
+  let total = 0;
+  for (const h of a.headers) {
+    if (!Array.isArray(h) || h.length !== 2 || typeof h[0] !== 'string' || typeof h[1] !== 'string') throw new Error('net-header');
+    const name = h[0].toLowerCase(), value = h[1];
+    if (!NET_HEADER_NAME.test(name) || value.length > 4096 || /[\r\n\0]/.test(value) || seen.has(name) || !isAllowedRequestHeader(name)) throw new Error('net-header');
+    total += name.length + value.length;
+    if (total > 16 * 1024) throw new Error('net-header');
+    seen.add(name);
+    headers.push([name, value]);
+  }
+  const t = a.timeoutMs;
+  const timeoutMs = typeof t === 'number' && Number.isFinite(t) ? Math.min(NET_TIMEOUT_MAX, Math.max(NET_TIMEOUT_MIN, Math.round(t))) : NET_TIMEOUT_DEFAULT;
+  return { url: u.href, method: method as NetMethodName, headers, body: body as string | null, timeoutMs, auth: a.auth === true };
+}
+
+/** Fija la forma del mensaje `habbui:net`. Lanza `forbidden` si no cuadra y el código de la regla si la petición no vale. */
+export function parseNetMessage(msg: any): NetMessage {
+  if (!msg || msg.type !== 'habbui:net' || typeof msg.op !== 'string' || !(NET_OPS as readonly string[]).includes(msg.op)
+    || typeof msg.id !== 'string' || !/^[\w.-]{1,64}$/.test(msg.id) || typeof msg.cap !== 'string' || !Array.isArray(msg.args)) throw new Error('forbidden');
+  const op = msg.op as NetOp, a = msg.args[0];
+  if (op === 'secret' || op === 'forget') {
+    if (typeof a !== 'string' || !isNetworkHost(a)) throw new Error('net-url');
+    return { op, id: msg.id, cap: msg.cap, host: a };
+  }
+  if (!isPlain(a)) throw new Error('forbidden');
+  if (op === 'authorize') {
+    if (typeof a.host !== 'string' || typeof a.url !== 'string') throw new Error('net-url');
+    return { op, id: msg.id, cap: msg.cap, arg: { host: a.host, url: a.url } };
+  }
+  return { op: 'fetch', id: msg.id, cap: msg.cap, req: parseNetRequest(a) };
 }
 
 /** Comparación en tiempo constante (la longitud sí se nota). */

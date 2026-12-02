@@ -28,9 +28,9 @@ import {
   type RevocationState, type SignedModule,
 } from './lib/registry';
 import {
-  HABBO_MATCHES, MAX_SOURCE, STORE_LOAD_MAX, STORE_LOAD_WINDOW, STORE_WRITE_MAX, STORE_WRITE_WINDOW, applyStoreWrite,
-  buildReviewItem, capEquals, isAllowedFetchUrl, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
-  mergeLegacy, normalizeUrl, parseInstallRequest, parseStoreMessage, versionLt,
+  HABBO_MATCHES, MAX_SOURCE, NET_CONCURRENCY, NET_CONCURRENCY_MODULE, NET_MAX, NET_MAX_RESPONSE, NET_WINDOW, STORE_LOAD_MAX, STORE_LOAD_WINDOW, STORE_WRITE_MAX, STORE_WRITE_WINDOW, applyStoreWrite,
+  buildReviewItem, capEquals, isAllowedFetchUrl, isExposedResponseHeader, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
+  mergeLegacy, normalizeUrl, parseInstallRequest, parseNetMessage, parseStoreMessage, versionLt,
   type ExternalSenderLike, type ParsedItem, type ReviewItem, type RpcOp, type SenderLike,
 } from './lib/policy';
 
@@ -661,9 +661,68 @@ async function handleStore(msg: unknown, sender: ExternalSenderLike): Promise<un
   });
 }
 
+/** Peticiones en curso por pestaña+módulo y por módulo (`habbui:net`). */
+const netInflight = new Map<string, number>();
+const netRate = new Map<string, { start: number; n: number }>();
+function netRateLimit(key: string) {
+  const t = Date.now(), e = netRate.get(key);
+  if (!e || t - e.start >= NET_WINDOW) {
+    if (netRate.size > 500) netRate.clear();
+    netRate.set(key, { start: t, n: 1 });
+    return;
+  }
+  if (++e.n > NET_MAX) throw new Error('rate-limited');
+}
+
+/**
+ * `habbui:net` (canal directo de la página): el service worker hace la petición del módulo.
+ * Solo con la capacidad del módulo, y solo a un host de la concesión revisada de ESE módulo.
+ * Nunca se registran cuerpos ni `Authorization`. Sin `serial()`: no escribe y no debe bloquear al almacenamiento.
+ */
+async function handleNet(msg: unknown, sender: ExternalSenderLike): Promise<unknown> {
+  const m = parseNetMessage(msg);
+  const tabKey = `${sender.tab!.id}:${m.id}`;
+  netRateLimit(tabKey);
+  if ((netInflight.get(tabKey) ?? 0) >= NET_CONCURRENCY || (netInflight.get(m.id) ?? 0) >= NET_CONCURRENCY_MODULE) throw new Error('net-busy');
+  const bump = (k: string, d: number) => { const n = (netInflight.get(k) ?? 0) + d; if (n > 0) netInflight.set(k, n); else netInflight.delete(k); };
+  bump(tabKey, 1); bump(m.id, 1);
+  try {
+    const rec = (await getRecords())[m.id];
+    const stored = (await chrome.storage.local.get(CAP(m.id)))[CAP(m.id)];
+    if (!rec || !rec.enabled || rec.revoked || !capEquals(m.cap, stored)) throw new Error('forbidden');
+    // Puntos de enganche de la caja fuerte (secret, forget, auth: true) y del inicio de sesión (authorize): todavía no existen.
+    if (m.op !== 'fetch') throw new Error('net-unavailable');
+    const req = m.req;
+    if (!(rec.network ?? []).includes(new URL(req.url).hostname)) throw new Error('net-host');
+    if (req.auth) {
+      if (req.headers.some(([n]) => n === 'authorization')) throw new Error('net-header');
+      throw new Error('net-no-secret');
+    }
+    let r: Response, bytes: Uint8Array;
+    try {
+      r = await fetch(req.url, {
+        method: req.method, headers: req.headers, body: req.body ?? undefined,
+        credentials: 'omit', redirect: 'manual', cache: 'no-store', referrerPolicy: 'no-referrer', mode: 'cors',
+        signal: AbortSignal.timeout(req.timeoutMs),
+      });
+      if (r.type === 'opaqueredirect' || r.status === 0) throw new Error('net-redirect');
+      bytes = req.method === 'HEAD' ? new Uint8Array(0) : await readBytesCapped(r, NET_MAX_RESPONSE, 'net-too-large');
+    } catch (e) {
+      const text = (e as Error)?.message;
+      if (text === 'net-redirect' || text === 'net-too-large') throw e;
+      throw new Error((e as Error)?.name === 'TimeoutError' ? 'net-timeout' : 'net-failed');
+    }
+    const headers: Array<[string, string]> = [];
+    r.headers?.forEach?.((v: string, k: string) => { if (isExposedResponseHeader(k)) headers.push([k.toLowerCase(), v]); });
+    return { status: r.status, statusText: r.statusText ?? '', url: req.url, headers, body: new TextDecoder().decode(bytes) };
+  } finally {
+    bump(tabKey, -1); bump(m.id, -1);
+  }
+}
+
 chrome.runtime.onMessageExternal?.addListener((msg: unknown, sender: ExternalSenderLike, reply: (r: unknown) => void) => {
   if (!isHabboPageSender(sender)) { reply({ ok: false, error: 'remitente no permitido' }); return false; }
-  handleStore(msg, sender).then(
+  ((msg as any)?.type === 'habbui:net' ? handleNet : handleStore)(msg, sender).then(
     (result) => reply({ ok: true, result }),
     (e) => reply({ ok: false, error: errText(e) }),
   );
