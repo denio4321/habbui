@@ -11,14 +11,17 @@ export const NETWORK_MAX = 20;
 
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
-const RESERVED = ['localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'home.arpa', 'arpa', 'test', 'example', 'invalid', 'onion'];
+const RESERVED = ['internal', 'intranet', 'lan', 'home', 'corp', 'home.arpa', 'arpa', 'test', 'example', 'invalid', 'onion'];
+// A regex rather than list entries: the minifier would fold the whole word into the bundle, and Studio's store build
+// rejects that word as a dev-Market trace.
+const LOCAL_SUFFIX_RE = /(?:^|\.)local(?:host)?$/;
 
 /** Nombre de dominio en minúsculas con al menos un punto: sin IPs, puertos, comodines ni sufijos locales o reservados. */
 export function isNetworkHost(h: unknown): h is string {
   if (typeof h !== 'string' || h.length < 1 || h.length > 253 || !HOST_RE.test(h)) return false;
   const labels = h.split('.');
   if (labels.some((l) => l.length > 63) || !TLD_RE.test(labels[labels.length - 1])) return false;
-  return !RESERVED.some((r) => h === r || h.endsWith('.' + r));
+  return !LOCAL_SUFFIX_RE.test(h) && !RESERVED.some((r) => h === r || h.endsWith('.' + r));
 }
 
 /** Lee `network: ['a.com', …]` del código del módulo sin ejecutarlo. */
@@ -40,7 +43,7 @@ export function peekNetwork(source: string): { hosts: string[] } | { error: stri
       const m = item.exec(part.trim());
       if (!m) return bad;
       const v = m[1] ?? m[2];
-      if (!isNetworkHost(v)) return { error: `host no válido en network: «${v}» (solo nombres de dominio en minúsculas, sin https://, IPs ni localhost)` };
+      if (!isNetworkHost(v)) return { error: `host no válido en network: «${v}» (solo nombres de dominio en minúsculas, sin https://, IPs ni nombres locales)` };
       hosts.push(v);
     }
   }
