@@ -47,6 +47,7 @@ export const latencia: ModuleDefinition = {
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. `ctx.room.raw` es el `HabboRoom` completo. |
 | `ctx.ui` | `panel()` (recuerda su posición por módulo), `toast()`, `h()`. `ctx.ui.raw` es la inyección completa. |
 | `ctx.storage` | `get(clave, porDefecto)` / `set(clave, valor)`, separado por módulo; con Studio vive en la extensión y sin Studio no es privado (ver abajo). |
+| `ctx.net` | `fetch(url, init)` a los hosts que el módulo declara en `network`; `authorize`, `secret` y `forget` para sesiones por web (ver «Red»). |
 | `ctx.log(...)` | Consola con el nombre del módulo. |
 | `ctx.onCleanup(fn)` | Se llama al desactivar. |
 
@@ -62,13 +63,136 @@ porque necesitan acceso directo al cliente.
   extensiones ni a otros módulos, y se borra al desinstalar el módulo. Sin Studio (SDK en un userscript u otra
   extensión) los datos siguen en el `localStorage` de la página con el prefijo `habbui:<id>:`, que no protege nada.
 - Un módulo puede sustituir funciones globales o del SDK e interceptar lo que hacen los demás.
-- No guardes en `ctx.storage` contraseñas, tokens de APIs ni nada que no quieras que lea otro módulo instalado.
+- No guardes tokens en `ctx.storage`: usa `ctx.net.authorize` y `auth: true`; el token se queda en Studio.
+- No guardes en `ctx.storage` contraseñas ni nada que no quieras que lea otro módulo instalado.
 
 Qué sigue sin protegerse, incluso bajo Studio: el código del mismo contexto de la página (un módulo malicioso, un XSS o
 una extensión en el mundo MAIN) que enganche activamente el SDK, `chrome.runtime.sendMessage` o el propio módulo puede
 interceptar los datos cuando el módulo los usa. Los ajustes de los módulos integrados (packet-logger, packet-injector)
 y la posición de los paneles siguen en `localStorage`. La protección real es instalar solo módulos revisados o de
 confianza.
+
+## Red (`ctx.net`)
+
+Un módulo no puede hacer peticiones a cualquier web. Declara en `network` los hosts a los que se conecta; el usuario
+los ve en la revisión y los acepta al instalarlo. Un host nuevo en una actualización pide otra casilla.
+
+```ts
+export const avisos: ModuleDefinition = {
+  id: 'avisos-clan',
+  name: 'Avisos del clan',
+  version: '1.0.0',
+  network: ['famhabbo.army'],           // literal: lo lee Studio sin ejecutar el código
+  setup(ctx) {
+    ctx.net.fetch('https://famhabbo.army/api/habbui/v1/avisos', { timeoutMs: 10000 })
+      .then(async (r) => { if (r.ok) ctx.log(await r.json()); else ctx.log('HTTP', r.status); })
+      .catch((e) => ctx.log('red:', e.code ?? e));
+  },
+};
+```
+
+- `network` es una lista literal de nombres de host en minúsculas: sin `https://`, sin puerto, sin `*`, sin
+  `localhost` ni IPs, y como máximo 20. Si no es una lista literal, Studio no instala el módulo.
+- Solo `https`, sin usuario ni puerto (el que toca por defecto), y la URL no pasa de 2048 caracteres. Un subdominio
+  no declarado no vale: con `famhabbo.army` no se llega a `api.famhabbo.army`.
+- Métodos: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`. `GET` y `HEAD` no llevan cuerpo.
+- Cuerpo: texto o objeto (se envía como JSON), como máximo 256 KiB.
+- Cabeceras: `accept`, `accept-language`, `authorization`, `content-type`, `if-match`, `if-none-match`,
+  `if-modified-since`, `cache-control` y `x-*` (sin `x-forwarded-*`, `x-real-ip` ni `x-habbui-*`). Nunca `cookie`,
+  `origin` ni `host`. Cada cabecera va una sola vez.
+- Tiempo máximo: entre 1 y 30 s (15 s por defecto).
+- Respuesta: como máximo 2 MiB. Studio no sigue redirecciones (`net-redirect`). La petición sale sin cookies ni
+  sesión del juego, con `Origin` de la extensión: el servidor tiene que dar permiso con CORS (ver abajo).
+- Límites: 30 peticiones cada 10 s por pestaña y módulo; 4 en curso por pestaña y 8 por módulo.
+- Un código HTTP de error (404, 500…) **no rechaza**: resuelve con `ok: false`. Solo los fallos de red o de política
+  rechazan con `NetError`, que trae `e.code`.
+
+### Cabeceras CORS que necesita el servidor
+
+Como la petición sale de la extensión, el servidor tiene que aceptarla (Studio no salta el CORS con permisos de host):
+
+- Preflight `OPTIONS` (lo hay por `authorization` y `content-type`): responde `204` sin pedir autenticación, con
+  `Access-Control-Allow-Origin` (`*`, o el `Origin` reflejado si está en una lista de IDs de Studio, con `Vary: Origin`),
+  `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers: authorization, content-type` (explícito: `*` no cubre
+  `Authorization`) y `Access-Control-Max-Age: 600`.
+- Cada respuesta, también los errores 401, 403, 429 y 5xx: `Access-Control-Allow-Origin` y
+  `Access-Control-Expose-Headers` con solo las cabeceras que el módulo lee. No envíes `Access-Control-Allow-Credentials`.
+- Sin redirecciones en esas rutas (barra final, http→https, login): Studio las rechaza.
+- Nunca repitas el token en una respuesta.
+
+### Códigos de error
+
+| `e.code` | Significado |
+| --- | --- |
+| `net-unavailable` | Studio no le ha dado red a este módulo. Nunca se usa el `fetch` de la página: recarga el juego. |
+| `forbidden` | Studio no reconoce el módulo (desactivado, revocado o reclamado dos veces). |
+| `net-host` | El host no está en `network` o no está aceptado en la instalación. |
+| `net-url` | La URL no es `https` válida, lleva usuario o puerto, o es demasiado larga. |
+| `net-method` | Método no permitido, o cuerpo en `GET`/`HEAD`. |
+| `net-header` | Cabecera no permitida o repetida; con `auth: true`, un `authorization` propio. |
+| `net-body` | Cuerpo no válido o mayor de 256 KiB. |
+| `net-too-large` | La respuesta pasa de 2 MiB. |
+| `net-timeout` | Se agotó el tiempo. |
+| `net-redirect` | El servidor redirige y Studio no sigue redirecciones. |
+| `net-failed` | Fallo de red o de CORS (el servidor no da permiso). |
+| `rate-limited` | Demasiadas peticiones en 10 s, o demasiados inicios de sesión seguidos. |
+| `net-busy` | Demasiadas peticiones en curso. |
+| `net-cancelled` | El módulo se desactivó mientras la petición estaba en curso. |
+| `stale` | La extensión se ha actualizado: recarga el juego. |
+| `net-no-secret` | No hay sesión vigente para ese host (no la hay, caducó o se borró). |
+| `net-auth-busy` | Ya hay un inicio de sesión en curso. |
+| `net-auth-cancelled` | El usuario cerró la ventana o no aprobó el acceso. |
+| `net-auth-failed` | La respuesta del sitio no es válida (estado, ruta o token mal formados). |
+
+## Sesiones (`ctx.net.authorize`)
+
+Si tu módulo habla con una web que tiene cuentas (por ejemplo, el sitio de tu clan), no guardes contraseñas ni tokens:
+pide la sesión a Studio. Studio abre el inicio de sesión del sitio en una ventana de Chrome, recibe el token y lo guarda
+en su caja fuerte, ligado a ese host y a ese módulo.
+
+```ts
+const estado = await ctx.net.authorize({
+  host: 'famhabbo.army',
+  url: 'https://famhabbo.army/conectar-habbui',   // https en exactamente ese host; la ruta y la query son tuyas
+});                                              // → { present: true, expiresAt: 1798… }
+
+const yo = await ctx.net.fetch('https://famhabbo.army/api/habbui/v1/yo', { auth: true });
+```
+
+- `authorize({ host, url })` abre la ventana. Studio añade `redirect_uri` y `state`; los que pongas tú se descartan.
+  Resuelve con `{ present, expiresAt }`.
+- `secret(host)` dice si hay una sesión vigente para ese host y hasta cuándo. Nunca devuelve el token.
+- `forget(host)` borra la sesión de ese host (cerrar sesión).
+- `fetch(url, { auth: true })` añade `Authorization: Bearer …` solo si la URL es de un host declarado con sesión
+  vigente. Con un `authorization` propio → `net-header`. Nunca se usa la sesión de otro host.
+- Duración: si el sitio no envía `expires_in`, 30 días; el máximo es 90 días y el mínimo 60 s.
+- El sitio tiene que implementar el flujo: validar `redirect_uri` exacto (`https://<id de la extensión>.chromiumapp.org/net/<id del módulo>`);
+  pedir `response_type=token` y devolver `state` sin cambios; pedir el login normal del usuario; mostrar una
+  página de consentimiento que se aprueba con un POST protegido contra CSRF (nunca por GET); al aprobar, redirigir a
+  `redirect_uri#token=…&token_type=bearer&expires_in=…&state=…` (en el fragmento, nunca en la query), y al rechazar a
+  `redirect_uri#error=access_denied&state=…`; enviar `Referrer-Policy: no-referrer` y `Cache-Control: no-store`;
+  y responder `401` cuando el token caduque o se revoque, para que el módulo llame a `forget` y luego a `authorize`.
+
+Ciclo de vida de la sesión:
+
+| Qué pasa | La sesión |
+| --- | --- |
+| `forget`, o el sitio la revoca (`401` y `forget`) | Se borra. |
+| Se desinstala el módulo | Se borra. |
+| Se instala de nuevo | Empieza vacía. |
+| Actualización desde el mismo origen | Se conserva; los hosts que el módulo ya no declara se borran. |
+| Reemplazo desde otro origen | Se borra. |
+| Lo retira el Market | Se borra. |
+| Caduca | Se borra al usarla: `fetch` con `auth: true` devuelve `net-no-secret`. |
+
+### Qué protege y qué no
+
+- La página del juego, otras extensiones y las webs nunca reciben el token. Otro módulo no puede leer la sesión de este.
+- Un módulo malicioso que esté **en la misma página** sí puede, mientras dure, usar la sesión de otro módulo (por
+  ejemplo, enganchando su `ctx.net`), pero no puede leer el token. Tampoco evita que otro código de la página haga
+  peticiones en nombre de este módulo. Por eso, instala solo módulos revisados o de confianza.
+- Studio guarda el token solo en su propio almacenamiento. Nunca lo escribe en `ctx.storage`, en la consola ni en el
+  estado que ve la página.
 
 ## Instalar un módulo en Studio sin compilar nada
 
