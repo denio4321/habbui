@@ -9,3 +9,12 @@ test('importar habbui/client no toca Object.defineProperty', async () => {
   assert.equal(Object.defineProperty, native);
   assert.equal(globalThis[Symbol.for('habbui.defineTap')], undefined);
 });
+
+test('importar habbui/client no toca WebSocket.prototype', async () => {
+  await import('habbui/client');
+  if (typeof WebSocket === 'undefined') return;
+  // Node trae su propio WebSocket con send propio: lo que no debe haber es nuestra marca.
+  const mark = Symbol.for('habbui.netWrapped');
+  for (const k of ['addEventListener', 'removeEventListener', 'send']) assert.equal(WebSocket.prototype[k]?.[mark], undefined);
+  assert.equal(globalThis[Symbol.for('habbui.net')], undefined);
+});

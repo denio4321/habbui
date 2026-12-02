@@ -6,9 +6,11 @@
   finds the client with an early tap on `Object.defineProperty`: the Pixi `Application` (when its `ticker`/`resizeTo` plugins are
   defined, or on its first `render()`) and the `HabboAir` root instance (by wrapping `initialize`). `inject`/`waitForPixi` and
   `HabboRoom.attach` work again; the legacy global and the `__PIXI_*` hooks are still used when present.
-- Known limitation on build 126: `HabboClientBridge.attach` finds the client but not its message registry. The client's socket,
-  connection and message registry classes now keep their state in ES private fields (`#x`), which the bridge cannot read, so it
-  rejects with "No se encontró el registro de mensajes del cliente".
+- `HabboClientBridge` works again on builds 125+. It now reads the traffic at the WebSocket and through the client's own
+  encoder instead of inspecting the client, so it needs `habbui/early` (`installEarlyCapture()` at `document_start`); without
+  it `attach` rejects with an explicit message. Packet names come from Sulek. Behaviour changes: a blocked outgoing packet makes
+  the client's `send` return `true`, and `sendToClient` is processed by the client before it returns (or right after the
+  current batch when called from inside an incoming handler).
 - New `habbui/early` subpath: `installEarlyCapture()` installs the tap, the registry and the client capture. It has no side
   effects when evaluated and must run at `document_start`, before the client bundle. Importing the main entry or
   `habbui/client` never wraps a builtin on its own: they only subscribe when the tap is already installed.

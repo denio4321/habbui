@@ -1,21 +1,20 @@
 /**
  * Puente con el cliente HTML5 "classic-js" de Habbo (el cliente AIR pasado a JS, pintado con Pixi v8).
  *
- * Los nombres internos están ofuscados y CAMBIAN en cada build, así que aquí nada se busca por
- * nombre ofuscado: se localiza por nombres públicos que sobreviven (send, processReceivedData,
- * encode, getMessageArray, writeBytes, flush, toUint8Array…) y leyendo el código de esos métodos.
+ * Los nombres internos están ofuscados y su estado es privado (#x), así que el puente no lee el cliente:
+ * se apoya en los ganchos de red de net-hooks.ts (habbui/early, en document_start), que ven el tráfico en
+ * el WebSocket y en el codec del propio cliente.
  *
- *   entrantes: el servidor no cifra. Al llamarse processReceivedData(), el búfer de entrada de la
- *              conexión tiene los bytes en claro desde la posición 0 -> se parten en paquetes, pasan
- *              por los interceptores y se reescribe el búfer si algo cambió.
- *   salientes: send(composer) = encode(id, getMessageArray()) -> cifrar -> socket.writeBytes/flush.
- *              Se codifica igual para ver los bytes en claro; si se modifican, se envían con sendRaw().
+ *   entrantes: tramas completas del WebSocket -> interceptores -> el cliente recibe las tramas resultantes.
+ *   salientes: bytes en claro que devuelve el encode del cliente -> interceptores -> el cliente los cifra.
+ *   registro:  la estructura de los entrantes es la que lee el parser del cliente (exacta) o una suposición.
  */
 import { HDirection } from '../protocol/hdirection';
 import { HMessage } from '../protocol/hmessage';
 import { HPacket } from '../protocol/hpacket';
 import { PacketInfo, PacketInfoManager } from '../protocol/packetinfo';
 import { clientRootOf } from './capture';
+import { NET_KEY, type NetHub, type NetSink } from './net-hooks';
 import { guessStructure, toGEarthExpression } from '../protocol/expression';
 
 type Any = any;
@@ -52,27 +51,30 @@ export interface ClientInfo {
   client: 'HTML5';
 }
 
-const SRC_REGISTRY = 'Unknown message event class';
-const RE_ENCODE = /this\.(\w+)\.encode\(\w+,\w+\.getMessageArray\(\)\)/;
-const RE_CIPHER_WRITE = /this\.(\w+)\.(\w+)\((\w+)\),this\.(\w+)\.writeBytes\(\3\)/;
-const RE_INBUF = /this\.(\w+)\.position=0,this\.\1\.bytesAvailable===0/;
+/** Entrante pendiente de loguear: espera a que el parser del cliente lo lea para conocer su estructura. */
+interface Pending { bytes: Uint8Array; header: number; edited: boolean; injected: boolean; t: number; trace?: string[] }
+
+const hubOf = (win: Any): NetHub | undefined => { try { return win?.[NET_KEY]; } catch { return undefined; } };
+const EARLY = 'El puente de paquetes necesita habbui/early (installEarlyCapture) en document_start, antes del bundle del cliente.';
 
 /** Ventana del cliente: la propia o un iframe del mismo origen que lo tenga. */
 export function findClientWindow(win: Window = globalThis as Any): Window | null {
-  if (clientRootOf(win)) return win;
+  const has = (w: Any) => !!hubOf(w) || !!clientRootOf(w);
+  if (has(win)) return win;
   for (const f of Array.from(win.document?.querySelectorAll('iframe') ?? [])) {
-    try { const w = (f as HTMLIFrameElement).contentWindow as Any; if (clientRootOf(w)) return w; } catch { /* otro origen */ }
+    try { const w = (f as HTMLIFrameElement).contentWindow as Any; if (has(w)) return w; } catch { /* otro origen */ }
   }
   return null;
 }
 
 function scan(win: Any, start: unknown, pred: (o: Any) => boolean, maxNodes = 400000): Any | null {
   const seen = new WeakSet<object>(); const q: unknown[] = [start]; let n = 0;
+  const isNode = (o: Any) => typeof win.Node === 'function' && o instanceof win.Node;
   for (let i = 0; i < q.length && n < maxNodes; i++) {
     const o = q[i] as Any;
     if (o === null || typeof o !== 'object' || seen.has(o)) continue;
     seen.add(o); n++;
-    if (ArrayBuffer.isView(o) || o instanceof win.ArrayBuffer || o instanceof win.Node || o === win) continue;
+    if (ArrayBuffer.isView(o) || o instanceof win.ArrayBuffer || isNode(o) || o === win) continue;
     try { if (pred(o)) return o; } catch { /* getters que lanzan */ }
     try {
       if (o instanceof win.Map) { for (const [k, v] of o) q.push(k, v); continue; }
@@ -83,19 +85,19 @@ function scan(win: Any, start: unknown, pred: (o: Any) => boolean, maxNodes = 40
   return null;
 }
 
-/** Métodos del prototipo (con herencia) cuyo código cumple `test`. */
-function methodsWhere(obj: Any, test: (src: string) => boolean): Array<{ key: string; src: string }> {
-  const out: Array<{ key: string; src: string }> = [];
-  for (let p = Object.getPrototypeOf(obj); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    for (const key of Object.getOwnPropertyNames(p)) {
-      if (key === 'constructor') continue; // su código es la clase entera: daría falsos positivos
-      const d = Object.getOwnPropertyDescriptor(p, key);
-      if (typeof d?.value !== 'function') continue;
-      const src = Function.prototype.toString.call(d.value);
-      if (test(src)) out.push({ key, src });
-    }
-  }
-  return out;
+const isPlain = (o: Any) => !!o && typeof o === 'object' && Object.getPrototypeOf(o) === Object.prototype;
+/** Mapa id -> clase: claves numéricas (≥50) y todos los valores funciones. */
+function isIdMap(m: Any): boolean {
+  let n = 0;
+  for (const k of Object.keys(m)) { if (typeof m[k] !== 'function') return false; if (/^\d+$/.test(k)) n++; }
+  return n >= 50;
+}
+
+/** ¿Los bytes ya leídos por el parser cubren exactamente el cuerpo del paquete? */
+function fits(bytes: Uint8Array, trace: string[]): boolean {
+  const st = trace.join('');
+  if (!st) return bytes.length === 6;
+  try { const p = new HPacket(bytes); p.read(st as Any); return p.isEOF() === 1; } catch { return false; }
 }
 
 export class HabboClientBridge {
@@ -103,25 +105,34 @@ export class HabboClientBridge {
   readonly packetInfo = new PacketInfoManager();
   info: ClientInfo = { host: '', port: 0, hotelVersion: '', clientIdentifier: '', client: 'HTML5' };
 
-  #registry: Any;
-  #composerIds!: Map<string, number>;
-  #listeners!: Map<number, Any[]>;
-  #conn: Any = null;
-  #keys = { encoder: '', cipher: '', cipherMethod: '', socket: '', inBuf: '' };
-  #origSend!: (...a: Any[]) => Any;
-  #origProcess!: () => Any;
+  #hub!: NetHub;
   #handlers: PacketHandler[] = [];
   #index = 0;
-  #watch?: number;
   #onConnectionChange: Array<() => void> = [];
   #logListeners: PacketLogListener[] = [];
-  #codecHook?: [Any, string];
-  #pending: Any[] = [];                       // wrappers entrantes del lote actual
-  #edited = new WeakSet<object>();            // wrappers que una extensión modificó
-  #tracedProtos = new WeakSet<object>();
+  #fifo: Pending[] = [];                      // entrantes entregados al cliente y aún sin leer
+  #outbox: Pending[] = [];                    // listos para loguear, en orden
+  #traces = new WeakMap<object, Pending>();
+  #flushQueued = false;
+  #sweep?: Any;
+  #tableTimer?: Any;
+  #tableTries = 0;
   #wrapperSizes = new Map<Any, string>();     // constructor de envoltorio (short/byte/long) -> letra
+  #warnedEdit = false;
+  #sink: NetSink;
 
-  private constructor(win: Any) { this.win = win; }
+  private constructor(win: Any) {
+    this.win = win;
+    const self = this;
+    this.#sink = {
+      get tracing() { return self.#logListeners.length > 0; },
+      onFrames: (_ws, frames) => self.#onFrames(frames),
+      onWrapperStart: (w, id) => self.#onWrapperStart(w, id),
+      onRead: (w, kind) => { self.#traces.get(w)?.trace?.push(kind); },
+      onEncode: (ba, id, values) => self.#onEncode(ba, id, values),
+      onSocket: () => self.#onSocket(),
+    };
+  }
 
   /** Registro de todos los paquetes (descifrados, formato G-Earth). Devuelve para darse de baja. */
   onLog(fn: PacketLogListener): () => void {
@@ -133,6 +144,9 @@ export class HabboClientBridge {
   nameOf(direction: HDirection, headerId: number): string | null {
     return this.packetInfo.getAllPacketInfoFromHeaderId(direction, headerId).find((p) => p.name)?.name ?? null;
   }
+
+  /** Diagnóstico de los ganchos de red: qué se encontró y qué se perdió. */
+  get diagnostics(): readonly string[] { return this.#hub.diag; }
 
   #log(direction: HDirection, packet: HPacket, structure: string | null, flags: { blocked?: boolean; injected?: boolean; edited?: boolean } = {}) {
     if (!this.#logListeners.length) return;
@@ -150,12 +164,12 @@ export class HabboClientBridge {
     for (const fn of [...this.#logListeners]) { try { fn(entry); } catch (e) { console.error('[habbui] log', e); } }
   }
 
-  /** Espera al cliente (hasta `timeout` ms) y se engancha a su conexión. */
+  /** Espera al cliente (hasta `timeout` ms) y se engancha al tráfico. Requiere habbui/early en document_start. */
   static async attach(win: Window = globalThis as Any, timeout = 120000): Promise<HabboClientBridge> {
     const t0 = Date.now();
     let cw: Any;
     while (!(cw = findClientWindow(win))) {
-      if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró el cliente de Habbo: ni el global __habboAirLauncher ni la captura temprana de HabboAir. ¿Se cargó habbui en document_start?');
+      if (Date.now() - t0 > timeout) throw new Error(`[habbui] No se encontró el cliente de Habbo. ${EARLY}`);
       await new Promise((r) => setTimeout(r, 500));
     }
     // Varias extensiones pueden arrancar a la vez: todas comparten el mismo puente.
@@ -167,18 +181,24 @@ export class HabboClientBridge {
   }
 
   static async #create(cw: Any, t0: number, timeout: number): Promise<HabboClientBridge> {
+    const hub = hubOf(cw);
+    if (!hub) throw new Error(`[habbui] ${EARLY}`);
+    if (hub.v !== 1) throw new Error(`[habbui] Los ganchos de red son de otra versión (${String((hub as Any).v)}); actualiza habbui.`);
     const b = new HabboClientBridge(cw);
-    while (!b.#findRegistry()) {
-      if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró el registro de mensajes del cliente.');
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    while (!b.#hookConnection()) {
+    b.#hub = hub;
+    hub.ensureScan();
+    while (!hub.current) {
       if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró la conexión del cliente (¿aún no ha conectado?).');
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, 250));
+      hub.ensureScan();
     }
-    // Si el cliente reconecta crea otra conexión: volver a engancharse.
-    b.#watch = cw.setInterval(() => { if (b.#currentConnection() !== b.#conn) b.#hookConnection(); }, 2000);
+    b.#readInfo();
+    hub.sink = b.#sink;
+    b.#sweep = cw.setInterval(() => b.#sweepOld(), 1000);
+    b.#sweep?.unref?.();
+    b.#tryTable();
     cw.__habbuiBridge = b;
+    console.info(hub.summary());
     return b;
   }
 
@@ -186,92 +206,68 @@ export class HabboClientBridge {
   addHandler(h: PacketHandler): () => void { this.#handlers.push(h); return () => { const i = this.#handlers.indexOf(h); if (i >= 0) this.#handlers.splice(i, 1); }; }
   onConnectionChange(fn: () => void) { this.#onConnectionChange.push(fn); }
 
-  // ---------- localización ----------
+  // ---------- conexión e info ----------
 
-  #findRegistry(): boolean {
-    const root = clientRootOf(this.win);
-    if (!root) return false;
-    const reg = scan(this.win, root, (o) => methodsWhere(o, (s) => s.includes(SRC_REGISTRY)).length > 0);
-    if (!reg) return false;
-    const maps = Object.values(reg).filter((v) => v instanceof this.win.Map) as Map<Any, Any>[];
-    const listeners = maps.find((m) => [...m.values()].some(Array.isArray)) as Map<number, Any[]> | undefined;
-    // El mapa de composers es el que usa el método que lanza "Duplicate message ID definition for composer class".
-    const compSrc = methodsWhere(reg, (s) => s.includes('for composer class'))[0]?.src ?? '';
-    const compKey = /this\.(\w+)\.has\(/.exec(compSrc)?.[1];
-    const evSrc = methodsWhere(reg, (s) => s.includes('for event class'))[0]?.src ?? '';
-    const evKey = /this\.(\w+)\.has\(/.exec(evSrc)?.[1];
-    if (!listeners || !compKey || !evKey) return false;
-    this.#registry = reg;
-    this.#listeners = listeners;
-    this.#composerIds = reg[compKey];
-    // Tabla de headers del cliente: nombres de clase ofuscados como "hash" (cambian por build).
-    for (const [name, id] of reg[evKey] as Map<string, number>) this.packetInfo.add(new PacketInfo(HDirection.TOCLIENT, id, name, null, null, 'client'));
-    for (const [name, id] of this.#composerIds) this.packetInfo.add(new PacketInfo(HDirection.TOSERVER, id, name, null, null, 'client'));
-    return true;
-  }
-
-  #currentConnection(): Any {
-    for (const evs of this.#listeners.values()) { const c = evs?.[0]?.connection; if (c) return c; }
-    return null;
-  }
-
-  #hookConnection(): boolean {
-    const conn = this.#currentConnection();
-    if (!conn || typeof conn.send !== 'function' || typeof conn.processReceivedData !== 'function') return false;
-    const proto = Object.getPrototypeOf(conn);
-    const sendSrc = Function.prototype.toString.call(proto.send);
-    const enc = RE_ENCODE.exec(sendSrc);
-    const cw = RE_CIPHER_WRITE.exec(sendSrc);
-    const inBuf = methodsWhere(conn, (s) => RE_INBUF.test(s))[0];
-    if (!enc || !cw || !inBuf) { console.warn('[habbui] La forma de send/processReceivedData no es la esperada: build no soportada.'); return false; }
-    this.#keys = { encoder: enc[1], cipher: cw[1], cipherMethod: cw[2], socket: cw[4], inBuf: RE_INBUF.exec(inBuf.src)![1] };
-    this.#origSend = proto.send;
-    this.#origProcess = proto.processReceivedData;
-    this.#conn = conn;
+  #onSocket() {
+    this.#flushAll(); // lo pendiente era del socket anterior
     this.#readInfo();
-
-    const self = this;
-    // Propiedades propias de la instancia: tapan las del prototipo sin tocar a otras conexiones.
-    conn.send = function (composer: Any, ...rest: Any[]) { return self.#onOutgoing(this, composer, rest); };
-    conn.processReceivedData = function () {
-      self.#onIncoming(this);
-      try { return self.#origProcess.call(this); } finally { self.#flushIncomingLog(); }
-    };
-    // El codificador también parte los paquetes entrantes en envoltorios (_id, _data): se capturan
-    // para trazar qué lee el parser del cliente y tener la estructura exacta.
-    const codec = conn[this.#keys.encoder];
-    const split = codec && methodsWhere(codec, (s) => s.includes('Invalid message length'))[0];
-    if (split && !Object.prototype.hasOwnProperty.call(codec, split.key)) {
-      this.#codecHook = [codec, split.key];
-      const orig = codec[split.key];
-      codec[split.key] = function (...a: Any[]) {
-        const res = orig.apply(this, a);
-        if (Array.isArray(res)) for (const w of res) self.#trackWrapper(w);
-        return res;
-      };
-    }
-    for (const fn of this.#onConnectionChange) fn();
-    return true;
+    this.#tableTries = 0; this.#tryTable();
+    for (const fn of [...this.#onConnectionChange]) { try { fn(); } catch (e) { console.error('[habbui] onConnectionChange', e); } }
   }
 
   #readInfo() {
-    const sock = this.#conn[this.#keys.socket];
-    const ws = sock && Object.values(sock).find((v) => v instanceof this.win.WebSocket) as WebSocket | undefined;
-    if (ws) { try { const u = new URL(ws.url); this.info.host = u.hostname; this.info.port = Number(u.port || 443); } catch { /* url rara */ } }
-    const src = Array.from(this.win.document.scripts as ArrayLike<HTMLScriptElement>).map((s) => s.src).find((s) => /classic-js/.test(s)) ?? '';
-    this.info.hotelVersion = /\/(\d+_classic-js-[0-9a-f]+)\//.exec(src)?.[1] ?? '';
+    const ws = this.#hub.current?.ws;
+    try { const u = new URL(ws.url); this.info.host = u.hostname; this.info.port = Number(u.port || 443); } catch { /* url rara */ }
+    let src = '';
+    try { src = Array.from(this.win.document.scripts as ArrayLike<HTMLScriptElement>).map((s) => s.src).find((s) => /classic-js/.test(s)) ?? ''; } catch { /* sin documento */ }
+    this.info.hotelVersion = this.#hub.version || /\/(\d+_classic-js-[0-9a-f]+)\//.exec(src)?.[1] || '';
     this.info.clientIdentifier = 'classic-js';
   }
 
-  // ---------- ByteArray del cliente ----------
+  // ---------- tabla de headers del cliente (mejor esfuerzo: nombres de clase ofuscados como "hash") ----------
 
-  #toU8(ba: Any): Uint8Array { return Uint8Array.from(ba.toUint8Array()); }
-  #newBA(bytes: Uint8Array): Any {
-    const Ctor = this.#conn[this.#keys.inBuf]?.constructor;
-    const ba = new Ctor();
-    for (const b of bytes) ba.writeByte(b);
-    ba.position = 0;
-    return ba;
+  #tryTable() {
+    if (this.#hasTable) return;
+    clearTimeout(this.#tableTimer);
+    let ok = false;
+    try { ok = this.#loadTable(); } catch { /* nunca falla attach */ }
+    if (ok) return;
+    if (++this.#tableTries < 6) { this.#tableTimer = this.win.setTimeout(() => this.#tryTable(), 5000); this.#tableTimer?.unref?.(); }
+    else this.#hub.diag.push('tabla del cliente: no encontrada (los nombres vienen de Sulek)');
+  }
+  #hasTable = false;
+
+  #loadTable(): boolean {
+    const root = clientRootOf(this.win);
+    if (!root) return false;
+    const holder = scan(this.win, root, (o) => {
+      const ks = Object.keys(o);
+      if (ks.length < 2) return false;
+      let n = 0;
+      for (const k of ks) if (isPlain(o[k]) && isIdMap(o[k])) n++;
+      return n >= 2;
+    });
+    if (!holder) return false;
+    const maps = Object.keys(holder).filter((k) => isPlain(holder[k]) && isIdMap(holder[k]));
+    let events: Any = isPlain(holder.events) && isIdMap(holder.events) ? holder.events : null;
+    let composers: Any = isPlain(holder.composers) && isIdMap(holder.composers) ? holder.composers : null;
+    if (!events || !composers) {
+      const msgKey = this.#hub.conn?.msgKey;
+      const learned = this.#hub.learned;
+      const isComp = (m: Any) => {
+        const first = Object.values(m)[0] as Any;
+        if (msgKey && first?.prototype && Object.prototype.hasOwnProperty.call(first.prototype, msgKey)) return true;
+        return [...learned].some(([id, cls]) => m[id] === cls);
+      };
+      composers = maps.map((k) => holder[k]).find(isComp);
+      events = maps.map((k) => holder[k]).find((m) => m !== composers);
+    }
+    if (!events || !composers) return false;
+    for (const [dir, m] of [[HDirection.TOCLIENT, events], [HDirection.TOSERVER, composers]] as Array<[HDirection, Any]>) {
+      for (const id of Object.keys(m)) if (/^\d+$/.test(id)) this.packetInfo.add(new PacketInfo(dir, Number(id), m[id].name, null, null, 'client'));
+    }
+    this.#hasTable = true;
+    return true;
   }
 
   // ---------- flujo ----------
@@ -283,167 +279,175 @@ export class HabboClientBridge {
     msg.getPacket().resetReadIndex();
   }
 
-  /** Marcas (editado / inyectado) de los paquetes entrantes del lote, en el orden en que el cliente los partirá. */
-  #batchFlags: Array<{ edited?: boolean; injected?: boolean }> = [];
+  // ---------- entrantes ----------
 
-  #onIncoming(conn: Any) {
-    if (!this.#handlers.length) return;
-    const buf = conn[this.#keys.inBuf];
-    if (!buf || buf.length === 0) return;
-    const bytes = this.#toU8(buf);
-    const view = new DataView(bytes.buffer);
+  /** Tramas completas del servidor. null = el cliente recibe lo mismo; si no, las tramas que se le entregan. */
+  #onFrames(frames: Uint8Array[]): Uint8Array[] | null {
+    if (!this.#handlers.length) {
+      for (const f of frames) this.#enqueue({ bytes: f.slice(), header: new DataView(f.buffer, f.byteOffset).getInt16(4), edited: false, injected: false, t: Date.now() });
+      return null;
+    }
     const out: Uint8Array[] = [];
-    let pos = 0, changed = false;
-    while (pos + 4 <= bytes.length) {
-      const len = view.getInt32(pos);
-      if (pos + 4 + len > bytes.length) break;
-      const raw = bytes.subarray(pos, pos + 4 + len); // HPacket copia: una sola copia por paquete
-      pos += 4 + len;
-      const packet = new HPacket(raw);
+    let changed = false;
+    for (const f of frames) {
+      const packet = new HPacket(f);
       const msg = new HMessage(packet, HDirection.TOCLIENT, this.#index++);
       this.#dispatch(msg);
-      if (msg.blocked) { changed = true; this.#log(HDirection.TOCLIENT, new HPacket(raw), null, { blocked: true }); continue; }
+      if (msg.blocked) { changed = true; this.#log(HDirection.TOCLIENT, new HPacket(f), null, { blocked: true }); continue; }
       const p = msg.getPacket();
-      // Toda edición de HPacket marca isReplaced; setPacket() cambia el objeto.
-      const edited = p !== packet || p.isReplaced();
-      if (edited) changed = true;
-      this.#batchFlags.push({ edited });
-      out.push(p.toBytes());
-    }
-    if (!changed) return;
-    out.push(bytes.subarray(pos)); // paquete incompleto: se queda para la próxima vez
-    conn[this.#keys.inBuf] = this.#newBA(concat(out));
-  }
-
-  /** Primer envoltorio entrante: se instrumentan sus métodos de lectura para saber qué lee el parser. */
-  #trackWrapper(w: Any) {
-    if (!w || typeof w !== 'object' || !('_data' in w)) return;
-    const proto = Object.getPrototypeOf(w);
-    if (!this.#tracedProtos.has(proto)) {
-      this.#tracedProtos.add(proto);
-      const kinds: Array<[RegExp, string]> = [
-        [/readUTF\(\)/, 'S'], [/readUnsignedInt\(\)[\s\S]*readUnsignedInt\(\)/, 'l'], [/\.readInt\(\)/, 'i'],
-        [/\.readBoolean\(\)/, 'B'], [/\.readShort\(\)/, 's'], [/\.readByte\(\)/, 'b'], [/\.readFloat\(\)/, 'f'], [/\.readDouble\(\)/, 'd'],
-      ];
-      for (const key of Object.getOwnPropertyNames(proto)) {
-        const d = Object.getOwnPropertyDescriptor(proto, key);
-        if (typeof d?.value !== 'function' || key === 'constructor' || key === 'toString') continue;
-        const src = Function.prototype.toString.call(d.value);
-        const kind = kinds.find(([re]) => re.test(src))?.[1];
-        if (!kind) continue;
-        const orig = d.value;
-        proto[key] = function (this: Any, ...a: Any[]) { this.__hbTrace?.push(kind); return orig.apply(this, a); };
+      const edited = p !== packet || p.isReplaced(); // toda edición de HPacket marca isReplaced
+      if (edited && p.isCorrupted()) {
+        console.warn('[habbui] un interceptor dejó un paquete entrante con longitud inválida: se entrega el original');
+      } else if (edited) {
+        changed = true;
+        const bytes = p.toBytes().slice();
+        this.#enqueue({ bytes, header: p.headerId(), edited: true, injected: false, t: Date.now() });
+        out.push(bytes);
+        continue;
       }
+      this.#enqueue({ bytes: f.slice(), header: packet.headerId(), edited: false, injected: false, t: Date.now() });
+      out.push(f);
     }
-    w.__hbTrace = [];
-    this.#pending.push(w);
+    return changed ? out : null;
   }
 
-  /** Tras procesar el lote: cada paquete entrante con la estructura que leyó el cliente. */
-  #flushIncomingLog() {
-    const batch = this.#pending; this.#pending = [];
-    const flags = this.#batchFlags; this.#batchFlags = [];
+  #enqueue(e: Pending) {
     if (!this.#logListeners.length) return;
-    batch.forEach((w, i) => {
-      const body = this.#toU8(w._data);
-      const full = new Uint8Array(body.length + 4);
-      new DataView(full.buffer).setInt32(0, body.length);
-      full.set(body, 4);
-      const packet = new HPacket(full);
-      const hasParser = (this.#listeners.get(packet.headerId())?.length ?? 0) > 0;
-      const trace: string[] = w.__hbTrace ?? [];
-      this.#log(HDirection.TOCLIENT, packet, hasParser ? trace.join('') : null, flags[i] ?? {});
-      delete w.__hbTrace;
-    });
+    if (!this.#hub.wrapper) { this.#emit(e); return; } // sin trazado: estructura supuesta al momento
+    this.#fifo.push(e);
   }
 
-  /** Estructura de un mensaje saliente a partir de getMessageArray(), con los mismos tipos que usa el codificador. */
-  #outgoingStructure(values: Any[], encoder: Any): string | null {
+  /** El cliente empieza a leer un paquete: se empareja con el primero de la cola que tenga ese header. */
+  #onWrapperStart(w: object, id: unknown) {
+    const k = this.#fifo.findIndex((e) => e.header === Number(id));
+    if (k < 0) return;
+    this.#outbox.push(...this.#fifo.splice(0, k)); // los saltados no los leyó nadie: estructura supuesta
+    const [e] = this.#fifo.splice(0, 1);
+    e.trace = [];
+    this.#traces.set(w, e);
+    this.#outbox.push(e);
+    this.#queueFlush();
+  }
+
+  #queueFlush() {
+    if (this.#flushQueued) return;
+    this.#flushQueued = true;
+    queueMicrotask(() => this.#flush());
+  }
+  #flush() {
+    this.#flushQueued = false;
+    const list = this.#outbox; this.#outbox = [];
+    for (const e of list) this.#emit(e);
+  }
+  #flushAll() {
+    this.#outbox.push(...this.#fifo.splice(0));
+    this.#flush();
+  }
+  #sweepOld() {
+    const cut = Date.now() - 1500;
+    let n = 0;
+    while (n < this.#fifo.length && this.#fifo[n].t < cut) n++;
+    if (n) { this.#outbox.push(...this.#fifo.splice(0, n)); this.#queueFlush(); }
+  }
+
+  #emit(e: Pending) {
+    const exact = !!e.trace && fits(e.bytes, e.trace);
+    this.#log(HDirection.TOCLIENT, new HPacket(e.bytes), exact ? e.trace!.join('') : null, { edited: e.edited, injected: e.injected });
+  }
+
+  // ---------- salientes ----------
+
+  /** Estructura de un mensaje saliente a partir de sus valores, con los mismos tipos que usa el codificador. */
+  #outgoingStructure(values: Any[]): string | null {
+    const c = this.#hub.codec, hb = this.#hub.ba;
+    if (!c || !hb) return null;
     let st = '';
-    for (const v of values ?? []) {
-      if (typeof v === 'string') st += 'S';
-      else if (typeof v === 'number') { if (Number.isInteger(v)) st += 'i'; }
-      else if (typeof v === 'boolean') st += 'B';
-      else if (v && typeof v === 'object' && 'value' in v) {
-        // Envoltorios de short / byte / long: se mide cuánto ocupan codificados (una vez por clase).
-        let k = this.#wrapperSizes.get(v.constructor);
-        if (!k) {
-          const size = encoder.encode(0, [v]).length - 6;
-          k = size === 1 ? 'b' : size === 2 ? 's' : size === 8 ? 'l' : '?';
-          this.#wrapperSizes.set(v.constructor, k);
-        }
-        if (k === '?') return null;
-        st += k;
-      } else return null; // bytes u otro tipo raro: mejor adivinar
-    }
+    try {
+      for (const v of values ?? []) {
+        if (typeof v === 'string') st += 'S';
+        else if (typeof v === 'number') { if (Number.isInteger(v)) st += 'i'; }
+        else if (typeof v === 'boolean') st += 'B';
+        else if (v && typeof v === 'object' && 'value' in v) {
+          // Envoltorios de short / byte / long: se mide cuánto ocupan codificados (una vez por clase).
+          let k = this.#wrapperSizes.get(v.constructor);
+          if (!k) {
+            const size = hb.toU8(c.origEncode.call(c.self, 0, [v]))!.length - 6;
+            k = size === 1 ? 'b' : size === 2 ? 's' : size === 8 ? 'l' : '?';
+            this.#wrapperSizes.set(v.constructor, k);
+          }
+          if (k === '?') return null;
+          st += k;
+        } else return null; // bytes u otro tipo raro: mejor adivinar
+      }
+    } catch { return null; }
     return st;
   }
 
-  #onOutgoing(conn: Any, composer: Any, rest: Any[]): Any {
-    const active = this.#handlers.length > 0 || this.#logListeners.length > 0;
-    if (!active) return this.#origSend.call(conn, composer, ...rest);
-    const id = this.#composerIds.get(composer?.constructor?.name);
-    const encoder = conn[this.#keys.encoder];
-    if (id == null || id < 0 || !encoder) return this.#origSend.call(conn, composer, ...rest);
-    const values = composer.getMessageArray();
-    const raw = this.#toU8(encoder.encode(id, values));
+  #onEncode(ba: Any, id: number, values: Any[]): Any {
+    if (!this.#handlers.length && !this.#logListeners.length) return undefined;
+    const hb = this.#hub.ba;
+    if (!hb || typeof id !== 'number' || id < 0) return undefined;
+    const raw = hb.toU8(ba);
+    if (!raw) return undefined;
     const packet = new HPacket(raw);
     const msg = new HMessage(packet, HDirection.TOSERVER, this.#index++);
     this.#dispatch(msg);
     const p = msg.getPacket();
     const edited = p !== packet || p.isReplaced();
     if (this.#logListeners.length) {
-      this.#log(HDirection.TOSERVER, msg.blocked ? new HPacket(raw) : p, edited ? null : this.#outgoingStructure(values, encoder), { blocked: msg.blocked, edited });
+      this.#log(HDirection.TOSERVER, msg.blocked ? new HPacket(raw) : p, edited ? null : this.#outgoingStructure(values), { blocked: msg.blocked, edited });
     }
-    if (msg.blocked) return false;
-    if (!edited) return this.#origSend.call(conn, composer, ...rest);
-    return this.#writeRaw(p.toBytes());
+    if (msg.blocked) return hb.empty();
+    if (!edited) return undefined;
+    if (!hb.canWrite || p.isCorrupted()) {
+      if (!this.#warnedEdit) { this.#warnedEdit = true; console.warn('[habbui] no se puede editar este saliente: se envía el original'); }
+      return undefined;
+    }
+    return hb.from(p.toBytes());
   }
 
   // ---------- inyección ----------
 
-  #writeRaw(bytes: Uint8Array): boolean {
-    const conn = this.#conn;
-    const sock = conn?.[this.#keys.socket];
-    if (!sock?.connected) return false;
-    const ba = this.#newBA(bytes);
-    const cipher = conn[this.#keys.cipher];
-    if (cipher) cipher[this.#keys.cipherMethod](ba);
-    sock.writeBytes(ba);
-    sock.flush();
-    return true;
-  }
-
-  /** Envía bytes ya formados ([len][header][datos]) al servidor, cifrados como lo haría el cliente. */
+  /**
+   * Envía bytes ya formados ([len][header][datos]) al servidor, cifrados como lo haría el cliente.
+   * Pasa por el send del cliente: durante la autenticación se encola y devuelve false (se envía al terminar).
+   */
   sendRaw(bytes: Uint8Array): boolean {
-    const ok = this.#writeRaw(bytes);
+    if (this.#hub.validFrames(bytes)?.length !== 1) return false;
+    const ok = this.#hub.toServer(bytes);
     if (ok) this.#log(HDirection.TOSERVER, new HPacket(bytes), null, { injected: true });
     return ok;
   }
 
-  /** Entrega bytes ([len][header][datos]) al cliente como si vinieran del servidor. No pasan por interceptores. */
+  /**
+   * Entrega bytes ([len][header][datos], una o varias tramas completas) al cliente como si vinieran del servidor.
+   * No pasan por interceptores. Normalmente el cliente ya los ha procesado al volver; las excepciones son
+   * llamarlo desde dentro de un interceptor de entrantes o del propio dispatch del cliente (justo tras el lote en
+   * curso, en la misma tarea) y antes del primer paquete del servidor de la sesión (en el siguiente tick).
+   */
   receiveRaw(bytes: Uint8Array): boolean {
-    const conn = this.#conn;
-    if (!conn) return false;
-    const pending = conn[this.#keys.inBuf] ? this.#toU8(conn[this.#keys.inBuf]) : new Uint8Array(0);
-    // Delante de lo pendiente: lo pendiente es, como mucho, un paquete a medias.
-    conn[this.#keys.inBuf] = this.#newBA(concat([bytes, pending]));
-    this.#batchFlags = [{ injected: true }];
-    try { this.#origProcess.call(conn); } finally { this.#flushIncomingLog(); }
-    return true;
+    const frames = this.#hub.validFrames(bytes);
+    if (!frames) return false;
+    const mine: Pending[] = [];
+    if (this.#logListeners.length) {
+      for (const f of frames) mine.push({ bytes: f.slice(), header: new DataView(f.buffer, f.byteOffset).getInt16(4), edited: false, injected: true, t: Date.now() });
+      if (this.#hub.wrapper) this.#fifo.push(...mine);
+    }
+    let ok = false;
+    try { ok = this.#hub.toClient(bytes); } finally {
+      if (!ok) this.#fifo = this.#fifo.filter((e) => !mine.includes(e));
+      else if (!this.#hub.wrapper) for (const e of mine) this.#emit(e);
+      this.#flush();
+    }
+    return ok;
   }
 
   dispose() {
-    if (this.#watch) this.win.clearInterval(this.#watch);
-    if (this.#conn) { delete this.#conn.send; delete this.#conn.processReceivedData; }
-    if (this.#codecHook) { delete this.#codecHook[0][this.#codecHook[1]]; this.#codecHook = undefined; }
+    if (this.#hub?.sink === this.#sink) this.#hub.sink = null;
+    if (this.#sweep) this.win.clearInterval(this.#sweep);
+    clearTimeout(this.#tableTimer);
     this.#handlers = [];
+    this.#fifo = []; this.#outbox = [];
     delete this.win.__habbuiBridge;
   }
-}
-
-function concat(parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
 }
