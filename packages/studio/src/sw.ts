@@ -71,6 +71,7 @@ const REVOCATIONS_MAX = 1024 * 1024;
 const STALE_GRACE = 3_600_000;
 const CAP = (id: string) => `cap:${id}`;
 const DATA = (id: string) => `data:${id}`;
+const VAULT = (id: string) => `vault:${id}`;
 const WRAP_VERSION = 3;
 const WRAP_VERSION_KEY = 'wrapVersion';
 
@@ -295,6 +296,7 @@ function applyRevocations(): Promise<void> {
       rec.enabled = false;
       rec.revoked = { at: Date.now(), version: rec.version ?? hit.version, revokedAt: hit.revokedAt };
       await dropScript(rec.id);
+      await chrome.storage.local.remove(VAULT(rec.id)); // una versión retirada se trata como comprometida
       changed = true;
     }
     if (!changed) return;
@@ -492,7 +494,7 @@ async function confirmInstall(token: string, consent: boolean, netConsent = fals
         // Se apunta antes de escribir nada: si algo falla a medias, el deshacer también limpia este módulo.
         done.push({ item, fresh });
         // Instalación nueva: capacidad nueva y sin datos (también limpia restos de una desinstalación a medias).
-        if (fresh) { await ensureCap(item.id, { rotate: true }); await chrome.storage.local.remove(DATA(item.id)); }
+        if (fresh) { await ensureCap(item.id, { rotate: true }); await chrome.storage.local.remove([DATA(item.id), VAULT(item.id)]); }
         await upsertScript(item.id, item.source);
         await chrome.storage.local.set({ [`src:${item.id}`]: item.source });
         recs[item.id] = {
@@ -503,11 +505,16 @@ async function confirmInstall(token: string, consent: boolean, netConsent = fals
         };
       }
       await chrome.storage.local.set({ [RECORDS]: recs });
+      // Sustitución desde otra fuente: el autor nuevo no hereda la sesión. Misma URL: se conservan los hosts que siguen concedidos.
+      for (const { item, fresh } of done) {
+        if (fresh) continue;
+        await pruneVault(item.id, item.replacesOrigin ? [] : item.network);
+      }
       if (tombsBefore.length) await setTombs(tombsBefore.filter((t) => !recs[t]));
     } catch (e) {
       // Nada a medias: se deshace lo ya registrado.
       for (const { item, fresh } of done) {
-        if (fresh) await chrome.storage.local.remove([CAP(item.id), DATA(item.id)]).catch(() => {});
+        if (fresh) await chrome.storage.local.remove([CAP(item.id), DATA(item.id), VAULT(item.id)]).catch(() => {});
         const prev = prevSources.get(item.id);
         if (prev == null) { await chrome.storage.local.remove(`src:${item.id}`).catch(() => {}); await dropScript(item.id); }
         else { await chrome.storage.local.set({ [`src:${item.id}`]: prev }).catch(() => {}); await upsertScript(item.id, prev).catch(() => {}); }
@@ -546,7 +553,7 @@ async function uninstall(id: unknown, sender: SenderLike) {
     const existed = !!recs[id];
     delete recs[id];
     await chrome.storage.local.set({ [RECORDS]: recs });
-    await chrome.storage.local.remove([`src:${id}`, CAP(id), DATA(id)]);
+    await chrome.storage.local.remove([`src:${id}`, CAP(id), DATA(id), VAULT(id)]);
     // Con el interruptor apagado no se puede quitar el registro del navegador: queda una lápida que aplica syncRegistrations.
     if (existed) { const t = await getTombs(); if (!t.includes(id)) await setTombs([...t, id]); }
     if (await userScriptsOn()) {
@@ -661,6 +668,55 @@ async function handleStore(msg: unknown, sender: ExternalSenderLike): Promise<un
   });
 }
 
+/** Caja fuerte: un secreto por (módulo, host), ligado a un host concedido. El valor solo lo lee `handleNet` al adjuntarlo. */
+interface VaultEntry { host: string; scheme: 'bearer'; value: string; createdAt: number; expiresAt: number }
+type Vault = Record<string, VaultEntry>;
+const VAULT_MIN_MS = 60_000, VAULT_MAX_MS = 90 * 24 * 3600_000, VAULT_DEFAULT_MS = 30 * 24 * 3600_000;
+const VAULT_VALUE = /^[!-~]{1,4096}$/;
+const NO_SECRET = { present: false, expiresAt: null as number | null };
+
+async function getVault(id: string): Promise<Vault> {
+  const v = (await chrome.storage.local.get(VAULT(id)))[VAULT(id)];
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Vault) : {};
+}
+async function setVault(id: string, v: Vault) {
+  if (Object.keys(v).length) await chrome.storage.local.set({ [VAULT(id)]: v }); else await chrome.storage.local.remove(VAULT(id));
+}
+/** Entrada vigente de `host`; si caducó la borra. Va por `serial()` solo cuando hay que escribir. */
+async function liveSecret(id: string, host: string): Promise<VaultEntry | undefined> {
+  const e = (await getVault(id))[host];
+  if (!e) return undefined;
+  if (e.host === host && e.expiresAt > Date.now()) return e;
+  await serial(async () => {
+    const v = await getVault(id), cur = v[host];
+    if (cur && cur.expiresAt <= Date.now()) { delete v[host]; await setVault(id, v); }
+  });
+  return undefined;
+}
+/**
+ * Guarda el secreto de (módulo, host) si el módulo sigue instalado y el host está concedido (para `authorize`).
+ * `expiresInSec` ausente = 30 días; se limita a 60 s..90 días. Sustituye la entrada anterior de ese host de una vez.
+ */
+async function storeSecret(id: string, host: string, value: string, expiresInSec?: number): Promise<{ present: true; expiresAt: number }> {
+  if (!VAULT_VALUE.test(value)) throw new Error('net-auth-failed');
+  return serial(async () => {
+    const rec = (await getRecords())[id];
+    if (!rec || !(rec.network ?? []).includes(host)) throw new Error('net-host');
+    const ms = typeof expiresInSec === 'number' && Number.isFinite(expiresInSec) ? Math.min(Math.max(expiresInSec * 1000, VAULT_MIN_MS), VAULT_MAX_MS) : VAULT_DEFAULT_MS;
+    const now = Date.now(), v = await getVault(id);
+    v[host] = { host, scheme: 'bearer', value, createdAt: now, expiresAt: now + ms };
+    await setVault(id, v);
+    return { present: true, expiresAt: now + ms };
+  });
+}
+/** Borra del vault los hosts que ya no están en `keep` (o todo con `[]`). Dentro de `serial()`. */
+async function pruneVault(id: string, keep: string[]) {
+  const v = await getVault(id);
+  let changed = false;
+  for (const h of Object.keys(v)) if (!keep.includes(h)) { delete v[h]; changed = true; }
+  if (changed) await setVault(id, v);
+}
+
 /** Peticiones en curso por pestaña+módulo y por módulo (`habbui:net`). */
 const netInflight = new Map<string, number>();
 const netRate = new Map<string, { start: number; n: number }>();
@@ -690,18 +746,32 @@ async function handleNet(msg: unknown, sender: ExternalSenderLike): Promise<unkn
     const rec = (await getRecords())[m.id];
     const stored = (await chrome.storage.local.get(CAP(m.id)))[CAP(m.id)];
     if (!rec || !rec.enabled || rec.revoked || !capEquals(m.cap, stored)) throw new Error('forbidden');
-    // Puntos de enganche de la caja fuerte (secret, forget, auth: true) y del inicio de sesión (authorize): todavía no existen.
+    if (m.op === 'secret') {
+      if (!(rec.network ?? []).includes(m.host)) return NO_SECRET;
+      const e = await liveSecret(m.id, m.host);
+      return e ? { present: true, expiresAt: e.expiresAt } : NO_SECRET;
+    }
+    if (m.op === 'forget') {
+      await serial(async () => { const v = await getVault(m.id); if (m.host in v) { delete v[m.host]; await setVault(m.id, v); } });
+      return null;
+    }
+    // Punto de enganche del inicio de sesión (authorize): `storeSecret` es lo que guardará el resultado.
     if (m.op !== 'fetch') throw new Error('net-unavailable');
     const req = m.req;
-    if (!(rec.network ?? []).includes(new URL(req.url).hostname)) throw new Error('net-host');
+    const host = new URL(req.url).hostname;
+    if (!(rec.network ?? []).includes(host)) throw new Error('net-host');
+    let sendHeaders = req.headers;
     if (req.auth) {
-      if (req.headers.some(([n]) => n === 'authorization')) throw new Error('net-header');
-      throw new Error('net-no-secret');
+      if (sendHeaders.some(([n]) => n === 'authorization')) throw new Error('net-header');
+      const e = await liveSecret(m.id, host);
+      if (!e) throw new Error('net-no-secret');
+      // Solo dentro del SW: el valor no sale en ninguna respuesta ni error.
+      sendHeaders = [...sendHeaders, ['authorization', 'Bearer ' + e.value]];
     }
     let r: Response, bytes: Uint8Array;
     try {
       r = await fetch(req.url, {
-        method: req.method, headers: req.headers, body: req.body ?? undefined,
+        method: req.method, headers: sendHeaders, body: req.body ?? undefined,
         credentials: 'omit', redirect: 'manual', cache: 'no-store', referrerPolicy: 'no-referrer', mode: 'cors',
         signal: AbortSignal.timeout(req.timeoutMs),
       });

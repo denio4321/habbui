@@ -148,7 +148,7 @@ function render(p: Pending) {
       ? 'Esa lista la da la página, no Studio: revisa el código de cada uno. Al migrarlos pasan a Studio y se ejecutan dentro del juego.'
       : 'Revisa el código antes de instalar. Nada se ejecuta hasta que lo aceptes aquí.'),
     ...(replacing ? [el('div', { class: 'warn', role: 'alert' }, el('b', {}, 'Esto no es una actualización: cambia el módulo por código de otra fuente.'),
-      el('span', {}, `Instalado desde ${p.items[0].replacesOrigin} → nuevo: ${p.items[0].url ?? p.items[0].origin}`))] : []),
+      el('span', {}, `Instalado desde ${p.items[0].replacesOrigin} → nuevo: ${p.items[0].url ?? p.items[0].origin}. Se borrará la sesión guardada con las webs concedidas al módulo anterior.`))] : []),
     ...p.items.map((it) => itemCard(it, !p.batch || n <= 3)),
     ...(staleSince ? [el('div', { class: 'warn', role: 'note' }, el('span', {}, `Studio no ha podido actualizar la lista de módulos retirados del Market desde el ${fmtDate(staleSince)}.`))] : []),
     signed

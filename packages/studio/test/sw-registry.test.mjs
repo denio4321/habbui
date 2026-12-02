@@ -164,11 +164,13 @@ test('retirada: marca el registro, da de baja el script, guarda el serial y avis
   const { chrome, call } = await boot();
   const hex = (await installSigned(chrome, call), chrome.storage.local.data.records[SLUG].hash);
   chrome.calls.events.length = 0;
+  chrome.storage.local.data[`vault:${SLUG}`] = { 'famhabbo.army': { host: 'famhabbo.army', scheme: 'bearer', value: 'tok', createdAt: 0, expiresAt: Date.now() + 1e6 } };
   market.rev = { serial: 2, revoked: [{ id: SLUG, version: '1.0.0', sha256: hex, revokedAt: '2026-06-01T00:00:00Z' }] };
   advance(11 * 60_000);
   await refresh(chrome, 2);
   const rec = chrome.storage.local.data.records[SLUG];
   assert.equal(rec.enabled, false);
+  assert.equal(`vault:${SLUG}` in chrome.storage.local.data, false, 'la retirada borra la caja fuerte');
   assert.equal(rec.revoked.version, '1.0.0');
   assert.equal(rec.revoked.revokedAt, '2026-06-01T00:00:00Z');
   assert.equal(chrome.scripts.size, 0, 'el script ya no está registrado');

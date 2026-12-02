@@ -841,18 +841,88 @@ test('net: 30 por 10 s, 4 simultáneas por pestaña y módulo', async () => {
   } finally { g.restore(); }
 });
 
-test('net: secret, forget, authorize y auth: true quedan cerrados hasta la caja fuerte', async () => {
+const seed = (b, host = 'famhabbo.army', value = 'fam_abc', ms = 3600_000, id = 'mi-mod') => {
+  b.chrome.storage.local.data[`vault:${id}`] = { ...(b.chrome.storage.local.data[`vault:${id}`] ?? {}), [host]: { host, scheme: 'bearer', value, createdAt: Date.now(), expiresAt: Date.now() + ms } };
+};
+const NETSRC2 = SRC.replace('setup()', "network: ['famhabbo.army', 'api.famhabbo.army'], setup()");
+
+test('net: authorize sigue cerrado hasta el inicio de sesión; la capacidad ajena da forbidden', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  for (const op of ['secret', 'forget']) assert.equal((await b.ext({ type: 'habbui:net', op, id: 'mi-mod', cap: 'mala', args: ['famhabbo.army'] })).error, 'forbidden');
+  assert.equal((await b.ext(nmsg(cap, { host: 'famhabbo.army', url: 'https://famhabbo.army/x' }, 'mi-mod', 'authorize'))).error, 'net-unavailable');
+});
+
+test('net: auth: true adjunta el secreto solo en la petición; la respuesta y el resto del estado no lo contienen', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes());
+  try {
+    await installNet(b, NETSRC2);
+    const cap = capOf(b);
+    seed(b);
+    const res = await b.ext(nmsg(cap, { auth: true, headers: [['accept', 'a']] }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(f.calls[0][1].headers, [['accept', 'a'], ['authorization', 'Bearer fam_abc']]);
+    advance(RATE_PAUSE);
+    const st = await b.ext({ type: 'habbui:net', op: 'secret', id: 'mi-mod', cap, args: ['famhabbo.army'] });
+    assert.deepEqual(st.result, { present: true, expiresAt: Date.now() + 3600_000 - RATE_PAUSE });
+    const seen = JSON.stringify([res, st, b.chrome.storage.session.data, b.chrome.storage.local.data.records,
+      (await b.call(rpc('list'), GAME)), (await b.call({ type: 'habbui:install:get', token: 'x' }, POPUP))]);
+    assert.equal(seen.includes('fam_abc'), false);
+    // Con authorization propio, sin secreto, o hacia otro host concedido sin secreto propio.
+    assert.equal((await b.ext(nmsg(cap, { auth: true, headers: [['authorization', 'x']] }))).error, 'net-header');
+    assert.equal((await b.ext(nmsg(cap, { auth: true, url: 'https://api.famhabbo.army/x' }))).error, 'net-no-secret');
+    assert.equal(f.calls.length, 1);
+  } finally { f.restore(); }
+});
+
+test('net: un secreto caducado no se usa y se borra; otro módulo no ve el secreto ajeno', async () => {
   const b = await boot(), f = stubFetch(async () => okRes());
   try {
     await installNet(b);
     const cap = capOf(b);
-    assert.equal((await b.ext({ type: 'habbui:net', op: 'secret', id: 'mi-mod', cap: 'mala', args: ['famhabbo.army'] })).error, 'forbidden');
-    for (const op of ['secret', 'forget']) assert.equal((await b.ext({ type: 'habbui:net', op, id: 'mi-mod', cap, args: ['famhabbo.army'] })).error, 'net-unavailable');
-    assert.equal((await b.ext(nmsg(cap, { host: 'famhabbo.army', url: 'https://famhabbo.army/x' }, 'mi-mod', 'authorize'))).error, 'net-unavailable');
+    seed(b, 'famhabbo.army', 'fam_abc', 90_000);
+    seed(b, 'famhabbo.army', 'otro', 90_000, 'otro-mod');
+    advance(RATE_PAUSE);
+    advance(120_000);
     assert.equal((await b.ext(nmsg(cap, { auth: true }))).error, 'net-no-secret');
-    assert.equal((await b.ext(nmsg(cap, { auth: true, headers: [['authorization', 'Bearer x']] }))).error, 'net-header');
+    assert.equal('vault:mi-mod' in b.chrome.storage.local.data, false, 'borrada al leerla caducada');
     assert.equal(f.calls.length, 0);
+    assert.deepEqual((await b.ext({ type: 'habbui:net', op: 'secret', id: 'mi-mod', cap, args: ['famhabbo.army'] })).result, { present: false, expiresAt: null });
   } finally { f.restore(); }
+});
+
+test('net: forget borra; un 401 no borra; secret de un host no concedido no revela nada', async () => {
+  const b = await boot(), f = stubFetch(async () => okRes({ status: 401, statusText: 'Unauthorized' }));
+  try {
+    await installNet(b);
+    const cap = capOf(b);
+    seed(b);
+    assert.equal((await b.ext(nmsg(cap, { auth: true }))).result.status, 401);
+    assert.equal(b.chrome.storage.local.data['vault:mi-mod']['famhabbo.army'].value, 'fam_abc', 'un 401 no borra nada');
+    seed(b, 'otra.web.com');
+    assert.deepEqual((await b.ext({ type: 'habbui:net', op: 'secret', id: 'mi-mod', cap, args: ['otra.web.com'] })).result, { present: false, expiresAt: null });
+    const fg = await b.ext({ type: 'habbui:net', op: 'forget', id: 'mi-mod', cap, args: ['famhabbo.army'] });
+    assert.deepEqual([fg.ok, fg.result], [true, null]);
+    assert.equal(b.chrome.storage.local.data['vault:mi-mod']['famhabbo.army'], undefined);
+  } finally { f.restore(); }
+});
+
+test('net: la caja fuerte se borra al desinstalar, al reinstalar, al sustituir y al retirar; la misma URL poda hosts', async () => {
+  const b = await boot();
+  await installNet(b, NETSRC2);
+  seed(b); seed(b, 'api.famhabbo.army', 'tok2');
+  // Misma fuente (pegado = sustitución en este mock): la sustitución desde otra fuente borra todo.
+  advance(60_000);
+  await installNet(b, NETSRC2.replace("name: 'x'", "name: 'y'"));
+  assert.equal('vault:mi-mod' in b.chrome.storage.local.data, false, 'sustitución');
+  seed(b);
+  assert.equal((await b.call(rpc('uninstall', 'mi-mod'), GAME)).ok, true);
+  assert.equal('vault:mi-mod' in b.chrome.storage.local.data, false, 'desinstalar');
+  seed(b, 'famhabbo.army', 'resto');
+  advance(RATE_PAUSE);
+  await installNet(b);
+  assert.equal('vault:mi-mod' in b.chrome.storage.local.data, false, 'instalación nueva: sin restos');
 });
 
 test('net: con el wrapper real, item.net.claim().fetch llega a la petición', async () => {
