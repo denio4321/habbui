@@ -846,12 +846,162 @@ const seed = (b, host = 'famhabbo.army', value = 'fam_abc', ms = 3600_000, id = 
 };
 const NETSRC2 = SRC.replace('setup()', "network: ['famhabbo.army', 'api.famhabbo.army'], setup()");
 
-test('net: authorize sigue cerrado hasta el inicio de sesión; la capacidad ajena da forbidden', async () => {
+test('net: la capacidad ajena da forbidden en secret, forget y authorize', async () => {
+  const b = await boot();
+  await installNet(b);
+  for (const op of ['secret', 'forget']) assert.equal((await b.ext({ type: 'habbui:net', op, id: 'mi-mod', cap: 'mala', args: ['famhabbo.army'] })).error, 'forbidden');
+  assert.equal((await b.ext(nmsg('mala', { host: 'famhabbo.army', url: 'https://famhabbo.army/x' }, 'mi-mod', 'authorize'))).error, 'forbidden');
+});
+
+// ---- authorize (chrome.identity) ----
+const AUTH_URL = 'https://famhabbo.army/conectar-habbui?next=%2Fx&state=EVIL&redirect_uri=https%3A%2F%2Fevil.example%2F&response_type=code';
+const amsg = (cap, o = {}) => nmsg(cap, { host: 'famhabbo.army', url: AUTH_URL, ...o }, 'mi-mod', 'authorize');
+function withIdentity(b, next) {
+  const launched = [];
+  b.chrome.identity = {
+    getRedirectURL: (p) => `https://${ID}.chromiumapp.org/${p}`,
+    launchWebAuthFlow: async (o) => { launched.push(o); return next(o, new URL(o.url).searchParams.get('state')); },
+  };
+  return launched;
+}
+const REDIR = `https://${ID}.chromiumapp.org/net/mi-mod`;
+const vaultOf = (b) => b.chrome.storage.local.data['vault:mi-mod'];
+
+test('authorize: URL con redirect_uri y state de Studio, token del fragmento a la caja fuerte, la página solo ve el estado', async () => {
   const b = await boot();
   await installNet(b);
   const cap = capOf(b);
-  for (const op of ['secret', 'forget']) assert.equal((await b.ext({ type: 'habbui:net', op, id: 'mi-mod', cap: 'mala', args: ['famhabbo.army'] })).error, 'forbidden');
-  assert.equal((await b.ext(nmsg(cap, { host: 'famhabbo.army', url: 'https://famhabbo.army/x' }, 'mi-mod', 'authorize'))).error, 'net-unavailable');
+  const launched = withIdentity(b, (o, st) => `${REDIR}#token=fam_abc&token_type=Bearer&expires_in=3600&state=${st}`);
+  advance(RATE_PAUSE);
+  const res = await b.ext(amsg(cap));
+  assert.deepEqual(res, { ok: true, result: { present: true, expiresAt: Date.now() + 3600_000 } });
+  const u = new URL(launched[0].url), q = u.searchParams;
+  assert.equal(launched[0].interactive, true);
+  assert.equal(u.pathname, '/conectar-habbui');
+  assert.equal(q.get('next'), '/x');
+  assert.equal(q.get('redirect_uri'), REDIR);
+  assert.equal(q.getAll('state').length, 1);
+  assert.match(q.get('state'), /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(q.get('state'), 'EVIL');
+  assert.deepEqual([q.getAll('response_type'), q.get('client'), q.get('module')], [['token'], 'habbui-studio', 'mi-mod']);
+  assert.equal(vaultOf(b)['famhabbo.army'].value, 'fam_abc');
+  const seen = JSON.stringify([res, b.chrome.storage.session.data, b.chrome.storage.local.data.records, await b.call(rpc('list'), GAME)]);
+  assert.ok(!seen.includes('fam_abc'));
+  assert.equal(Object.keys(b.chrome.storage.session.data).some((k) => k.startsWith('authstate:')), false, 'el estado se borra');
+});
+
+test('authorize: expires_in se limita a 60 s..90 días y por defecto 30 días', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  for (const [frag, ms] of [['', 30 * 86400_000], ['&expires_in=5', 60_000], ['&expires_in=99999999', 90 * 86400_000]]) {
+    withIdentity(b, (o, st) => `${REDIR}#token=fam_x&state=${st}${frag}`);
+    advance(RATE_PAUSE);
+    assert.equal((await b.ext(amsg(cap))).result.expiresAt, Date.now() + ms, frag);
+  }
+});
+
+test('authorize: state falso o ausente, prefijo distinto, token en la query, token_type, token inválido -> net-auth-failed sin tocar la caja', async () => {
+  const b = await boot();
+  await installNet(b, NETSRC2);
+  const cap = capOf(b);
+  seed(b, 'famhabbo.army', 'viejo');
+  const cases = [
+    (o, st) => `${REDIR}#token=fam_x&state=otro`,
+    (o, st) => `${REDIR}#token=fam_x`,
+    (o, st) => `https://${ID}.chromiumapp.org/net/otro#token=fam_x&state=${st}`,
+    (o, st) => `https://${'a'.repeat(32)}.chromiumapp.org/net/mi-mod#token=fam_x&state=${st}`,
+    (o, st) => `${REDIR}?token=fam_x&state=${st}`,
+    (o, st) => `${REDIR}?token=fam_x#state=${st}`,
+    (o, st) => `${REDIR}#token=fam_x&token_type=mac&state=${st}`,
+    (o, st) => `${REDIR}#token=a%20b&state=${st}`,
+    (o, st) => `${REDIR}#token=${'a'.repeat(4097)}&state=${st}`,
+    (o, st) => `${REDIR}#error=server_error&state=${st}`,
+    () => undefined,
+  ];
+  for (const [i, c] of cases.entries()) {
+    withIdentity(b, c);
+    advance(RATE_PAUSE);
+    assert.equal((await b.ext(amsg(cap))).error, 'net-auth-failed', String(i));
+  }
+  withIdentity(b, () => { throw new Error('Authorization page could not be loaded.'); });
+  advance(RATE_PAUSE);
+  assert.equal((await b.ext(amsg(cap))).error, 'net-auth-failed');
+  assert.equal(vaultOf(b)['famhabbo.army'].value, 'viejo');
+});
+
+test('authorize: cancelación (access_denied o ventana cerrada) -> net-auth-cancelled y se conserva el secreto', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  seed(b, 'famhabbo.army', 'viejo');
+  withIdentity(b, (o, st) => `${REDIR}#error=access_denied&state=${st}`);
+  advance(RATE_PAUSE);
+  assert.equal((await b.ext(amsg(cap))).error, 'net-auth-cancelled');
+  withIdentity(b, () => { throw new Error('The user did not approve access.'); });
+  advance(RATE_PAUSE);
+  assert.equal((await b.ext(amsg(cap))).error, 'net-auth-cancelled');
+  assert.equal(vaultOf(b)['famhabbo.army'].value, 'viejo');
+});
+
+test('authorize: host no concedido o URL de otro host/subdominio/http -> sin abrir ventana', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  const launched = withIdentity(b, () => { throw new Error('no debería abrirse'); });
+  const run = async (o) => { advance(RATE_PAUSE); return (await b.ext(amsg(cap, o))).error; };
+  assert.equal(await run({ host: 'otra.example.com', url: 'https://otra.example.com/x' }), 'net-host');
+  assert.equal(await run({ url: 'https://api.famhabbo.army/x' }), 'net-url');
+  assert.equal(await run({ url: 'http://famhabbo.army/x' }), 'net-url');
+  assert.equal(await run({ url: 'https://famhabbo.army:8443/x' }), 'net-url');
+  assert.equal(await run({ url: 'https://u:p@famhabbo.army/x' }), 'net-url');
+  assert.equal(launched.length, 0);
+});
+
+test('authorize: un flujo a la vez (net-auth-busy) y una pestaña cada 4 s (rate-limited)', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  let finish;
+  withIdentity(b, (o, st) => new Promise((res) => { finish = () => res(`${REDIR}#token=fam_x&state=${st}`); }));
+  advance(RATE_PAUSE);
+  const first = b.ext(amsg(cap));
+  for (let i = 0; i < 50 && !finish; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal((await b.ext(amsg(cap))).error, 'net-auth-busy');
+  finish();
+  assert.equal((await first).ok, true);
+  assert.equal((await b.ext(amsg(cap))).error, 'rate-limited');
+  advance(RATE_PAUSE);
+  withIdentity(b, (o, st) => `${REDIR}#token=fam_y&state=${st}`);
+  assert.equal((await b.ext(amsg(cap))).ok, true);
+});
+
+test('authorize: módulo desinstalado, desactivado o sin el host durante el flujo -> no se guarda nada', async () => {
+  for (const mutate of [
+    (b) => b.call(rpc('uninstall', 'mi-mod'), GAME),
+    (b) => { b.chrome.storage.local.data.records['mi-mod'].enabled = false; },
+    (b) => { b.chrome.storage.local.data.records['mi-mod'].network = []; },
+  ]) {
+    const b = await boot();
+    await installNet(b);
+    const cap = capOf(b);
+    let finish;
+    withIdentity(b, (o, st) => new Promise((res) => { finish = () => res(`${REDIR}#token=fam_x&state=${st}`); }));
+    advance(RATE_PAUSE);
+    const p = b.ext(amsg(cap));
+    for (let i = 0; i < 50 && !finish; i++) await new Promise((r) => setTimeout(r, 0));
+    await mutate(b);
+    finish();
+    assert.equal((await p).ok, false);
+    assert.equal(vaultOf(b), undefined);
+  }
+});
+
+test('manifest: permisos exactos (con identity) y host_permissions sin cambios', async () => {
+  const { readFileSync } = await import('node:fs');
+  const m = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(m.permissions, ['userScripts', 'storage', 'unlimitedStorage', 'identity']);
+  assert.ok(m.host_permissions.every((h) => /^https:\/\/(www\.habbo\.[a-z.]+|api\.sulek\.dev)\/\*$/.test(h)), JSON.stringify(m.host_permissions));
 });
 
 test('net: auth: true adjunta el secreto solo en la petición; la respuesta y el resto del estado no lo contienen', async () => {

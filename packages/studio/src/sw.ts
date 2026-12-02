@@ -29,7 +29,7 @@ import {
 } from './lib/registry';
 import {
   HABBO_MATCHES, MAX_SOURCE, NET_CONCURRENCY, NET_CONCURRENCY_MODULE, NET_MAX, NET_MAX_RESPONSE, NET_WINDOW, STORE_LOAD_MAX, STORE_LOAD_WINDOW, STORE_WRITE_MAX, STORE_WRITE_WINDOW, applyStoreWrite,
-  buildReviewItem, capEquals, isAllowedFetchUrl, isExposedResponseHeader, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
+  AUTH_STATE_TTL, buildAuthUrl, parseAuthResult, buildReviewItem, capEquals, isAllowedFetchUrl, isExposedResponseHeader, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
   mergeLegacy, normalizeUrl, parseInstallRequest, parseNetMessage, parseStoreMessage, versionLt,
   type ExternalSenderLike, type ParsedItem, type ReviewItem, type RpcOp, type SenderLike,
 } from './lib/policy';
@@ -717,6 +717,47 @@ async function pruneVault(id: string, keep: string[]) {
   if (changed) await setVault(id, v);
 }
 
+/** Un único inicio de sesión a la vez en todo el service worker. */
+let authBusy = false;
+const AUTHSTATE = (state: string) => `authstate:${state}`;
+
+/**
+ * Inicio de sesión de un módulo en su web: `launchWebAuthFlow` con `redirect_uri` en chromiumapp.org; el token vuelve en el
+ * fragmento y va directo a la caja fuerte. La página solo recibe `{ present, expiresAt }`.
+ * (La identidad, el host concedido y la URL ya se han comprobado antes de abrir nada.)
+ */
+async function authorize(id: string, arg: { host: string; url: string }, sender: ExternalSenderLike) {
+  const rec = (await getRecords())[id];
+  if (!rec || !(rec.network ?? []).includes(arg.host)) throw new Error('net-host');
+  const redirect = chrome.identity.getRedirectURL('net/' + id);
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const state = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const url = buildAuthUrl(arg.url, arg.host, redirect, state, id);
+  if (authBusy) throw new Error('net-auth-busy');
+  rateLimit('authorize', sender);
+  authBusy = true;
+  try {
+    // Si el worker se reinicia a medio flujo, esta entrada ya no la lee nadie: falla cerrado.
+    await chrome.storage.session.set({ [AUTHSTATE(state)]: { state, id, host: arg.host, createdAt: Date.now() } });
+    let returned: string | undefined;
+    try {
+      returned = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
+    } catch (e) {
+      throw new Error(/did not approve|cancel/i.test((e as Error)?.message ?? '') ? 'net-auth-cancelled' : 'net-auth-failed');
+    }
+    const live = await sessionGet<{ createdAt: number }>(AUTHSTATE(state));
+    if (!live || Date.now() - live.createdAt > AUTH_STATE_TTL) throw new Error('net-auth-failed');
+    const { token, expiresIn } = parseAuthResult(returned, redirect, state);
+    // storeSecret vuelve a mirar (bajo serial) que el módulo siga instalado y con el host; aquí además habilitado y no retirado.
+    const now = (await getRecords())[id];
+    if (!now || !now.enabled || now.revoked || !(now.network ?? []).includes(arg.host)) throw new Error('forbidden');
+    return await storeSecret(id, arg.host, token, expiresIn);
+  } finally {
+    authBusy = false;
+    await chrome.storage.session.remove(AUTHSTATE(state)).catch(() => {});
+  }
+}
+
 /** Peticiones en curso por pestaña+módulo y por módulo (`habbui:net`). */
 const netInflight = new Map<string, number>();
 const netRate = new Map<string, { start: number; n: number }>();
@@ -755,7 +796,7 @@ async function handleNet(msg: unknown, sender: ExternalSenderLike): Promise<unkn
       await serial(async () => { const v = await getVault(m.id); if (m.host in v) { delete v[m.host]; await setVault(m.id, v); } });
       return null;
     }
-    // Punto de enganche del inicio de sesión (authorize): `storeSecret` es lo que guardará el resultado.
+    if (m.op === 'authorize') return authorize(m.id, m.arg, sender);
     if (m.op !== 'fetch') throw new Error('net-unavailable');
     const req = m.req;
     const host = new URL(req.url).hostname;

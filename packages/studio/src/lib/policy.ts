@@ -322,6 +322,52 @@ export function parseNetMessage(msg: any): NetMessage {
   return { op: 'fetch', id: msg.id, cap: msg.cap, req: parseNetRequest(a) };
 }
 
+// ---------- inicio de sesión (authorize) ----------
+
+export const AUTH_STATE_TTL = 10 * 60_000;
+
+/**
+ * URL del inicio de sesión: la del módulo sin `redirect_uri`/`state`/`response_type`, más los parámetros que pone Studio.
+ * Lanza `net-url` si no es https exactamente en `host` (sin puerto ni credenciales, ≤ 2048).
+ */
+export function buildAuthUrl(url: string, host: string, redirect: string, state: string, moduleId: string): string {
+  if (typeof url !== 'string' || url.length > 2048) throw new Error('net-url');
+  let u: URL;
+  try { u = new URL(url); } catch { throw new Error('net-url'); }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port !== '' || u.hostname !== host) throw new Error('net-url');
+  u.hash = '';
+  for (const k of ['redirect_uri', 'state', 'response_type', 'client', 'module']) u.searchParams.delete(k);
+  u.searchParams.set('redirect_uri', redirect);
+  u.searchParams.set('state', state);
+  u.searchParams.set('response_type', 'token');
+  u.searchParams.set('client', 'habbui-studio');
+  u.searchParams.set('module', moduleId);
+  return u.href;
+}
+
+/**
+ * Lee la URL a la que vuelve el flujo: prefijo exacto (origen + ruta), `state` igual al nuestro y todo en el fragmento.
+ * Lanza `net-auth-cancelled` (access_denied) o `net-auth-failed`. Nunca incluye el token en el mensaje.
+ */
+export function parseAuthResult(returned: unknown, redirect: string, state: string): { token: string; expiresIn?: number } {
+  if (typeof returned !== 'string' || !returned.startsWith(redirect)) throw new Error('net-auth-failed');
+  let u: URL;
+  try { u = new URL(returned); } catch { throw new Error('net-auth-failed'); }
+  const base = new URL(redirect);
+  if (u.origin !== base.origin || u.pathname !== base.pathname || u.search !== '') throw new Error('net-auth-failed');
+  const f = new URLSearchParams(u.hash.replace(/^#/, ''));
+  if (!capEquals(f.get('state') ?? '', state)) throw new Error('net-auth-failed');
+  const err = f.get('error');
+  if (err !== null) throw new Error(err === 'access_denied' ? 'net-auth-cancelled' : 'net-auth-failed');
+  const tt = f.get('token_type');
+  if (tt !== null && tt.toLowerCase() !== 'bearer') throw new Error('net-auth-failed');
+  const token = f.get('token');
+  if (token === null || !/^[!-~]{1,4096}$/.test(token)) throw new Error('net-auth-failed');
+  const ei = f.get('expires_in');
+  const expiresIn = ei !== null && /^\d{1,10}$/.test(ei) ? Number(ei) : undefined;
+  return { token, expiresIn };
+}
+
 /** Comparación en tiempo constante (la longitud sí se nota). */
 export function capEquals(a: unknown, b: unknown): boolean {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;

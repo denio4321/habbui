@@ -69,7 +69,8 @@
   "permissions": [
     "userScripts",
     "storage",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "identity"
   ],
   "host_permissions": [
     "https://www.habbo.com/*",
