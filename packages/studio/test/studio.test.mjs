@@ -18,7 +18,7 @@ const W_OPTS = { cap: 'CAPSECRETO', extId: ID };
 
 test('wrap(): empuja { id, factory } a la cola y cierra bien aunque el módulo acabe en un comentario', () => {
   const code = wrap('hola', 'Habbui.modules.register({ id: "hola", setup() {} }) // fin', W_OPTS);
-  assert.match(code, /^\(function\(storage\)\{\(globalThis\.__habbuiQueue \|\|= \[\]\)\.push\(\{id:"hola", storage, factory: function\(Habbui, module, exports\)\{"use strict";\n/);
+  assert.match(code, /^\(function\(c\)\{\(globalThis\.__habbuiQueue \|\|= \[\]\)\.push\(\{id:"hola", storage:c\.storage, net:c\.net, factory: function\(Habbui, module, exports\)\{"use strict";\n/);
   assert.ok(code.includes('// fin\n}});})('));
   assert.ok(code.endsWith('//# sourceURL=habbui-module-hola.js'));
   // Es JavaScript válido y, ejecutado, deja la fábrica en la cola sin tocar el módulo.
@@ -38,6 +38,29 @@ test('wrap(): fresh solo en la inyección en caliente y el id se escapa', () => 
   assert.equal(g.__habbuiQueue[0].id, 'a"b\\c');
   assert.equal(g.__habbuiQueue[0].fresh, true);
   assert.equal(typeof g.__habbuiQueue[0].factory, 'function');
+});
+
+test('wrap(): el elemento trae storage y net de un solo uso, y el secreto no escapa', () => {
+  const sent = [];
+  const g = { chrome: { runtime: { lastError: undefined, sendMessage: (x, m, cb) => { sent.push([x, m]); cb({ ok: true, result: 1 }); } } } };
+  new Function('globalThis', wrap('hola', '', W_OPTS))(g);
+  const it = g.__habbuiQueue[0];
+  assert.deepEqual(Object.keys(it).sort(), ['factory', 'id', 'net', 'storage']);
+  for (const fn of [it.factory, it.storage.claim, it.net.claim]) assert.ok(!String(fn).includes('CAPSECRETO'));
+  const n = it.net.claim();
+  assert.throws(() => it.net.claim(), /net-claimed/);
+  assert.deepEqual(Object.keys(n).sort(), ['authorize', 'fetch', 'forget', 'secret']);
+  for (const fn of Object.values(n)) assert.ok(!String(fn).includes('CAPSECRETO'));
+  assert.ok(Object.isFrozen(n) && Object.isFrozen(it.net));
+  it.storage.claim();
+  assert.throws(() => it.storage.claim(), /storage-claimed/);
+  return Promise.all([n.fetch({ url: 'https://a.example.com' }), n.secret('a.example.com')]).then(() => {
+    assert.equal(sent[0][1].type, 'habbui:net');
+    assert.equal(sent[0][1].op, 'fetch');
+    assert.equal(sent[1][1].op, 'secret');
+    assert.equal(sent[0][1].id, 'hola');
+    assert.equal(sent[0][1].cap, 'CAPSECRETO');
+  });
 });
 
 test('wrap(): usa la cola existente en vez de crear otra', () => {

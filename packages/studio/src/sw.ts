@@ -69,7 +69,7 @@ const REVOCATIONS_MAX = 1024 * 1024;
 const STALE_GRACE = 3_600_000;
 const CAP = (id: string) => `cap:${id}`;
 const DATA = (id: string) => `data:${id}`;
-const WRAP_VERSION = 2;
+const WRAP_VERSION = 3;
 const WRAP_VERSION_KEY = 'wrapVersion';
 
 // ---------- utilidades ----------
@@ -331,7 +331,7 @@ function syncRegistrations(): Promise<void> {
       await chrome.userScripts.unregister({ ids: tombs.map(SCRIPT) }).catch(() => {});
       await setTombs([]);
     }
-    // Los scripts registrados por versiones anteriores llevan el wrap antiguo (sin `storage`): se reescriben una vez.
+    // Los scripts registrados por versiones anteriores llevan el wrap antiguo (sin `storage` o sin `net`): se reescriben una vez.
     const rewrap = (await chrome.storage.local.get(WRAP_VERSION_KEY))[WRAP_VERSION_KEY] !== WRAP_VERSION;
     let rewrapOk = rewrap;
     const recs = await getRecords();

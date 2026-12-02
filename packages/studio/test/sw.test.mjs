@@ -668,7 +668,7 @@ test('storage: un wrapVersion antiguo o ausente reescribe los scripts ya registr
   await b.chrome.onInstalled({ reason: 'update', previousVersion: '0.2.2' });
   await new Promise((r) => setTimeout(r, 30));
   assert.ok(b.chrome.scripts.get('m:mi-mod').js[0].code.includes(cap));
-  assert.equal(b.chrome.storage.local.data.wrapVersion, 2);
+  assert.equal(b.chrome.storage.local.data.wrapVersion, 3);
   // Con la versión al día no se vuelve a escribir.
   b.chrome.scripts.get('m:mi-mod').js[0].code = '/* marca */';
   await b.chrome.onInstalled({ reason: 'update', previousVersion: '0.3.0' });
