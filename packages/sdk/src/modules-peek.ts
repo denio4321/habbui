@@ -7,6 +7,48 @@ export function peekModule(source: string): { id?: string; name?: string; versio
   return { id: pick('id'), name: pick('name'), version: pick('version') };
 }
 
+export const NETWORK_MAX = 20;
+
+const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+const RESERVED = ['localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'home.arpa', 'arpa', 'test', 'example', 'invalid', 'onion'];
+
+/** Nombre de dominio en minúsculas con al menos un punto: sin IPs, puertos, comodines ni sufijos locales o reservados. */
+export function isNetworkHost(h: unknown): h is string {
+  if (typeof h !== 'string' || h.length < 1 || h.length > 253 || !HOST_RE.test(h)) return false;
+  const labels = h.split('.');
+  if (labels.some((l) => l.length > 63) || !TLD_RE.test(labels[labels.length - 1])) return false;
+  return !RESERVED.some((r) => h === r || h.endsWith('.' + r));
+}
+
+/** Lee `network: ['a.com', …]` del código del módulo sin ejecutarlo. */
+export function peekNetwork(source: string): { hosts: string[] } | { error: string } {
+  const found = [...source.matchAll(/(?<![\w$.])network\s*:\s*\[/g)];
+  if (!found.length) return { hosts: [] };
+  if (found.length > 1) return { error: 'declara network una sola vez en el código del módulo' };
+  const start = found[0].index! + found[0][0].length;
+  const end = source.indexOf(']', start);
+  const bad = { error: "network tiene que ser una lista de textos literales, p. ej. network: ['api.ejemplo.com']" };
+  if (end < 0) return bad;
+  const body = source.slice(start, end).trim();
+  const hosts: string[] = [];
+  if (body) {
+    const item = /^(?:'([^'\\\r\n`]*)'|"([^"\\\r\n`]*)")$/;
+    const parts = body.split(',');
+    if (parts[parts.length - 1].trim() === '') parts.pop();
+    for (const part of parts) {
+      const m = item.exec(part.trim());
+      if (!m) return bad;
+      const v = m[1] ?? m[2];
+      if (!isNetworkHost(v)) return { error: `host no válido en network: «${v}» (solo nombres de dominio en minúsculas, sin https://, IPs ni localhost)` };
+      hosts.push(v);
+    }
+  }
+  const out = [...new Set(hosts)].sort();
+  if (out.length > NETWORK_MAX) return { error: `network admite como máximo ${NETWORK_MAX} hosts` };
+  return { hosts: out };
+}
+
 /** Invisibles y marcas de dirección que pueden hacer que el código parezca otro (siempre como escapes). */
 export const INVISIBLE_RE = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
 export interface InvisibleMark { cp: number; label: string }

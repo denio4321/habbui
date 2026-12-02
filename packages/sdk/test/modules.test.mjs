@@ -2,7 +2,7 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ModuleStorage, burnQueue, StatsCollector, createViewGate, clampPos, fmtBytes, fmtDuration, ModuleManager, bindQueue, runModuleFactory, selectMigratable, UserScriptsOffError, normalizeModuleUrl, isUnderBase, isOfficialSource } from 'habbui/modules/core';
-import { peekModule, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles } from 'habbui/modules/peek';
+import { peekModule, peekNetwork, isNetworkHost, NETWORK_MAX, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles } from 'habbui/modules/peek';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -779,4 +779,31 @@ test('burnQueue: reclama la capacidad de cada elemento y lo descarta, también l
   g.__habbuiQueue.push(item(), { id: 'sin-storage' }, { id: 'y', storage: { claim() { throw new Error('ya'); } } });
   assert.equal(claimed, 2);
   assert.equal(g.__habbuiQueue.length, 0);
+});
+
+test('isNetworkHost: acepta dominios públicos en minúsculas y rechaza el resto', () => {
+  for (const h of ['famhabbo.army', 'api.example.co.uk', 'xn--bcher-kva.ch']) assert.equal(isNetworkHost(h), true, h);
+  const long = Array.from({ length: 5 }, () => 'a'.repeat(60)).join('.') + '.com';
+  const bad = ['api.example', 'localhost', 'a.localhost', 'printer.local', '127.0.0.1', '10.0.0.1', '[::1]', 'Famhabbo.army', 'famhabbo.army.',
+    '*.famhabbo.army', 'famhabbo', 'https://famhabbo.army', 'famhabbo.army:8443', '-a.com', long, 'a.b.home.arpa', 'x.1234', '', null, 5,
+    'a'.repeat(64) + '.com'];
+  for (const h of bad) assert.equal(isNetworkHost(h), false, String(h));
+});
+
+test('peekNetwork: lee la lista literal sin ejecutar nada', () => {
+  assert.deepEqual(peekNetwork('register({ id: "a", setup() {} })'), { hosts: [] });
+  assert.deepEqual(peekNetwork("register({ network: ['famhabbo.army'] })"), { hosts: ['famhabbo.army'] });
+  assert.deepEqual(peekNetwork('register({ network : [\n  "b.com",\n  \'a.com\',\n] })'), { hosts: ['a.com', 'b.com'] });
+  assert.deepEqual(peekNetwork("network: ['b.com', 'a.com', 'b.com']"), { hosts: ['a.com', 'b.com'] });
+  assert.deepEqual(peekNetwork('network: []'), { hosts: [] });
+  assert.ok('error' in peekNetwork("network: ['a.com']; network: ['b.com']"));
+  for (const bad of ['network: [`a.com`]', 'network: [HOST]', "network: [...H, 'a.com']", "network: ['a' + '.com']", "network: ['a.com',, 'b.com']", "network: ['a.com'", String.raw`network: ['a\.com']`]) {
+    assert.ok('error' in peekNetwork(bad), bad);
+  }
+  assert.match(peekNetwork("network: ['https://a.com']").error, /host no válido/);
+  assert.match(peekNetwork("network: ['localhost']").error, /host no válido/);
+  const many = Array.from({ length: NETWORK_MAX + 1 }, (_, i) => `'h${i}.com'`);
+  assert.match(peekNetwork(`network: [${many.join(',')}]`).error, /20/);
+  assert.equal(peekNetwork(`network: [${many.slice(0, NETWORK_MAX).join(',')}]`).hosts.length, NETWORK_MAX);
+  assert.deepEqual(peekNetwork("foo.network: ['a.com']"), { hosts: [] });
 });

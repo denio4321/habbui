@@ -25,7 +25,7 @@ import { peekModule, createToggleWatcher, userScriptsLabel, scanInvisibles, type
 
 export { ModuleStorage, localStorageStorage } from './modules-storage';
 export type { StorageBackend, StorageApi } from './modules-storage';
-export { peekModule, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles, INVISIBLE_RE } from './modules-peek';
+export { peekModule, peekNetwork, isNetworkHost, NETWORK_MAX, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles, INVISIBLE_RE } from './modules-peek';
 export type { ToggleWatcher, ToggleWatcherOptions, InvisibleMark, InvisibleScan } from './modules-peek';
 import { StatsCollector, createClientStats, createSeriesChart, makeDraggable, createViewGate, fmtBytes, fmtCount, fmtDuration, HUB_CSS, LATENCY_OUT, LATENCY_IN, type StatsSource } from './modules-hub';
 export { StatsCollector, createViewGate, clampPos, fmtBytes, fmtDuration } from './modules-hub';
@@ -42,6 +42,11 @@ export interface ModuleDefinition {
   author?: string;
   /** Activo la primera vez que se ve. Por defecto false. */
   enabledByDefault?: boolean;
+  /**
+   * Hosts a los que el módulo puede conectarse con `ctx.net` (nombres en minúsculas, sin https://). Lista literal de textos:
+   * Studio la lee del código sin ejecutarlo y el usuario la acepta al instalar. Máximo 20.
+   */
+  network?: string[];
   setup(ctx: ModuleContext): void | Cleanup | Promise<void | Cleanup>;
 }
 
