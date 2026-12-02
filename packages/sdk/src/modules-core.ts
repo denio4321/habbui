@@ -140,6 +140,8 @@ export interface HostModuleRecord {
   hash?: string;
   enabled?: boolean;
   installedAt?: number;
+  /** Hosts a los que el usuario dejó conectarse al módulo (`ctx.net`). */
+  network?: string[];
   /** Studio lo ha desactivado porque el Market retiró esta versión. */
   revoked?: { at: number; version?: string };
   /** Firmado por el Market (Studio verificó la firma al instalarlo). */

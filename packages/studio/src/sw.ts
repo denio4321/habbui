@@ -39,6 +39,8 @@ declare const chrome: any;
 interface Rec {
   id: string; name: string; version?: string; origin: string;
   kind: 'url' | 'file' | 'paste' | 'catalog'; url?: string; hash: string; size?: number; enabled: boolean; installedAt: number;
+  /** Hosts a los que el usuario dejó conectarse al módulo (los de la revisión aceptada). Ausente = ninguno. */
+  network?: string[];
   /** Firmado por el Market al instalarlo (verificado entonces). */
   signed?: { origin: string; keyId: string; version: string };
   /** El Market retiró esta versión: Studio la desactivó. Solo se limpia instalando otra versión. */
@@ -461,13 +463,14 @@ async function requestInstall(req: unknown, sender: SenderLike): Promise<{ statu
 }
 
 /** Clic del usuario en install.html. Registra, ejecuta en caliente y avisa a las pestañas. */
-async function confirmInstall(token: string, consent: boolean): Promise<{ installed: string[]; warnings: string[] }> {
+async function confirmInstall(token: string, consent: boolean, netConsent = false): Promise<{ installed: string[]; warnings: string[] }> {
   await waitRevocations(); // fuera de serial(): refreshRevocations también escribe por ahí
   return serial(async () => {
     const pending = await sessionGet<Pending>(PENDING(token));
     if (!pending) throw new Error('Esta revisión ya no está disponible. Vuelve a pedir la instalación.');
     if (!(await userScriptsOn())) throw new Error('userscripts-off');
     if (pending.items.some((i) => i.needsConsent) && !consent) throw new Error('Falta marcar la casilla de consentimiento.');
+    if (pending.items.some((i) => i.needsNetConsent) && !netConsent) throw new Error('Falta marcar la casilla de conexiones a otras webs.');
     const recs = await getRecords();
     // Otra vez aquí: entre la revisión y el clic pudo llegar una retirada. La huella se recalcula, no se fía de lo guardado.
     const revoked = revokedBy(await getRevocations());
@@ -495,6 +498,7 @@ async function confirmInstall(token: string, consent: boolean): Promise<{ instal
         recs[item.id] = {
           id: item.id, name: item.name, version: item.version, origin: item.origin, kind: item.kind, url: item.url,
           hash: hashes.get(item.id)!, size: item.size, enabled: true, installedAt: Date.now(),
+          ...(item.network.length ? { network: item.network } : {}),
           ...(item.signed ? { signed: { origin: item.signed.origin, keyId: item.signed.keyId, version: item.signed.version } } : {}),
         };
       }
@@ -681,7 +685,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender: SenderLike, reply: (r: u
     if (!isInstallPageSender(sender, chrome.runtime.id, INSTALL_URL())) { reply({ ok: false, error: 'remitente no permitido' }); return false; }
     const token = String(msg.token ?? '');
     const run = msg.type === 'habbui:install:get' ? sessionGet<Pending>(PENDING(token)).then((p) => { if (!p) throw new Error('Esta revisión ya no está disponible.'); return p; })
-      : msg.type === 'habbui:install:confirm' ? confirmInstall(token, msg.consent === true)
+      : msg.type === 'habbui:install:confirm' ? confirmInstall(token, msg.consent === true, msg.netConsent === true)
         : msg.type === 'habbui:install:cancel' ? cancelInstall(token) : Promise.reject(new Error('operación desconocida'));
     run.then((result) => reply({ ok: true, result }), (e) => reply({ ok: false, error: errText(e) }));
     return true;

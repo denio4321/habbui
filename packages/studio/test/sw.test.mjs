@@ -703,3 +703,22 @@ test('storage: la migración funciona de extremo a extremo con el wrap real (leg
   assert.deepEqual(again, r, 'idempotente');
   assert.deepEqual((await backend.load()).store, { a: '1', b: '"x"' });
 });
+
+test('network: la casilla de conexiones es obligatoria y el permiso aceptado queda en el registro', async () => {
+  const { chrome, call } = await boot();
+  const NET = (...h) => SRC.replace('setup()', `network: [${h.map((x) => `'${x}'`).join(', ')}], setup()`);
+  await call(rpc('install', { ...paste, source: NET('famhabbo.army') }), GAME);
+  let token = Object.keys(chrome.storage.session.data)[0].slice('pending:'.length);
+  const item = (await call({ type: 'habbui:install:get', token }, POPUP)).result.items[0];
+  assert.deepEqual([item.network, item.needsNetConsent], [['famhabbo.army'], true]);
+  assert.match((await call({ type: 'habbui:install:confirm', token, consent: true }, POPUP)).error, /otras webs/);
+  assert.equal(chrome.storage.local.data.records, undefined, 'nada registrado');
+  assert.equal((await call({ type: 'habbui:install:confirm', token, consent: true, netConsent: true }, POPUP)).ok, true);
+  assert.deepEqual(chrome.storage.local.data.records['mi-mod'].network, ['famhabbo.army']);
+  // Una actualización que quita un host no pide casilla y encoge el permiso.
+  advance(60_000);
+  await call(rpc('install', { ...paste, source: NET('famhabbo.army', 'api.famhabbo.army') }), GAME);
+  token = Object.keys(chrome.storage.session.data).find((k) => k.startsWith('pending:')).slice('pending:'.length);
+  assert.equal((await call({ type: 'habbui:install:get', token }, POPUP)).result.items[0].needsNetConsent, true, 'pegado: sustitución, todo nuevo');
+  await call({ type: 'habbui:install:cancel', token }, POPUP);
+});

@@ -388,3 +388,19 @@ test('findDevLeaks: localhost, 127.0.0.1 y registry-keys.dev en un bundle', () =
   assert.deepEqual(findDevLeaks('// registry-keys.dev.json'), [String(/registry-keys\.dev/)]);
   assert.equal(findDevLeaks('localhost 127.0.0.1 registry-keys.dev').length, 3);
 });
+
+test('buildReviewItem: hosts declarados, añadidos y quitados; sustitución no hereda', () => {
+  const withNet = (...h) => `Habbui.modules.register({ id: 'mi-mod', name: 'M', version: '1.0.0', network: [${h.map((x) => `'${x}'`).join(', ')}], setup() {} })`;
+  const it = { origin: 'https://x.test/m.js', kind: 'url', url: 'https://x.test/m.js' };
+  const fresh = P.buildReviewItem(it, withNet('b.famhabbo.army', 'famhabbo.army'), true);
+  assert.deepEqual([fresh.network, fresh.networkAdded, fresh.networkRemoved, fresh.needsNetConsent], [['b.famhabbo.army', 'famhabbo.army'], ['b.famhabbo.army', 'famhabbo.army'], [], true]);
+  assert.equal(P.buildReviewItem(it, SRC, true).needsNetConsent, false);
+  const same = { url: 'https://x.test/m.js', network: ['famhabbo.army'] };
+  const upd = P.buildReviewItem(it, withNet('famhabbo.army', 'api.famhabbo.army'), true, same);
+  assert.deepEqual([upd.networkAdded, upd.networkRemoved, upd.needsNetConsent], [['api.famhabbo.army'], [], true]);
+  const shrink = P.buildReviewItem(it, withNet('famhabbo.army'), true, { ...same, network: ['famhabbo.army', 'x.famhabbo.army'] });
+  assert.deepEqual([shrink.networkAdded, shrink.networkRemoved, shrink.needsNetConsent], [[], ['x.famhabbo.army'], false]);
+  assert.equal(P.buildReviewItem(it, withNet('famhabbo.army'), true, { url: 'https://x.test/m.js' }).needsNetConsent, true, 'registro anterior sin network');
+  assert.equal(P.buildReviewItem(it, withNet('famhabbo.army'), true, { url: 'https://otro.test/m.js', network: ['famhabbo.army'] }).needsNetConsent, true, 'sustitución');
+  assert.throws(() => P.buildReviewItem(it, withNet('localhost'), true), /host no válido/);
+});

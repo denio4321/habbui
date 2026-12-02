@@ -49,6 +49,20 @@ function codeBlock(source: string): { pre: HTMLElement; invisibles: number } {
 
 const fmtDate = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es'); };
 
+/** Bloque de «conexiones a otras webs» de un módulo: lo que declara en `network`, ya validado por el service worker. */
+function networkBlock(it: ReviewItem): HTMLElement | null {
+  if (!it.network.length && !it.networkRemoved.length) return null;
+  const added = new Set(it.networkAdded);
+  const lines: Array<Node | string> = [];
+  if (it.network.length) {
+    lines.push(el('b', {}, 'Este módulo podrá conectarse a otras webs'));
+    lines.push(el('ul', { class: 'hosts' }, ...it.network.map((h) => el('li', {}, `https://${h}`, it.updating && added.has(h) ? el('span', { class: 'tag' }, 'nueva') : null))));
+    lines.push(el('span', {}, 'Studio hará por el módulo las peticiones a estas direcciones, y solo a estas. No se envían tus cookies ni tu sesión de Habbo, pero el módulo puede mandarles lo que ve en el juego (tu nombre, tu sala, lo que se dice) y lo que tú le des, como un token. Acepta solo si confías en esas webs.'));
+  }
+  if (it.updating && it.networkRemoved.length) lines.push(el('span', {}, `Ya no se conectará a: ${it.networkRemoved.map((h) => `https://${h}`).join(', ')}`));
+  return el('div', { class: it.needsNetConsent ? 'warn' : 'note', role: 'note' }, ...lines);
+}
+
 function itemCard(it: ReviewItem, open: boolean): HTMLElement {
   const ver = it.updating && it.prevVersion && it.version && it.prevVersion !== it.version ? `v${it.prevVersion} → v${it.version}` : it.version ? `v${it.version}` : '';
   // `origin` lo fija el service worker (URL descargada, «Código pegado», «Archivo «x.js»»…): nunca texto de la página.
@@ -69,6 +83,7 @@ function itemCard(it: ReviewItem, open: boolean): HTMLElement {
     invisibles > 0
       ? el('div', { class: 'warn', role: 'alert' }, el('span', {}, `Atención: el código contiene ${invisibles} caracteres invisibles o de control de dirección (marcados como ${MARK_L}U+\u2026${MARK_R}). Pueden hacer que el código parezca distinto de lo que hace en realidad.`))
       : null,
+    networkBlock(it),
     el('details', { open }, el('summary', {}, 'Código completo'), pre));
 }
 
@@ -79,19 +94,23 @@ function render(p: Pending) {
   const staleSince = p.items.find((i) => i.revocationsStale)?.revocationsStale;
   const replacing = !p.batch && !!p.items[0].replacesOrigin;
   const updating = !p.batch && p.items[0].updating && !replacing;
+  const needsNet = p.items.some((i) => i.needsNetConsent);
   const status = el('span', { id: 'status', role: 'status' });
+  const agreeNet = needsNet ? el('input', { type: 'checkbox', id: 'agree-net' }) : null;
+  const netHosts = [...new Set(p.items.filter((i) => i.needsNetConsent).flatMap((i) => i.network))].map((h) => `https://${h}`).join(', ');
   const agree = needsConsent ? el('input', { type: 'checkbox', id: 'agree' }) : null;
   const goText = p.batch ? `Migrar ${n === 1 ? 'el módulo' : `los ${n} módulos`}` : replacing ? 'Sustituir módulo' : updating ? 'Actualizar' : needsConsent ? 'Instalar y ejecutar' : 'Instalar';
   const go = el('button', { type: 'button', class: needsConsent ? 'danger' : '', disabled: true }, goText);
   const cancel = el('button', { type: 'button', class: 'ghost' }, 'Cancelar');
   // Anti clic instantáneo: el botón de instalar espera ~600 ms tras ver la ventana con el foco, y se reinicia al volver a enfocarla.
   let armed = false, armTimer: number | undefined;
-  const refresh = () => { go.disabled = !armed || (needsConsent && !agree?.checked); };
+  const refresh = () => { go.disabled = !armed || (needsConsent && !agree?.checked) || (needsNet && !agreeNet?.checked); };
   const disarm = () => {
     armed = false; clearTimeout(armTimer); refresh();
     if (document.visibilityState === 'visible' && document.hasFocus()) armTimer = window.setTimeout(() => { armed = true; refresh(); }, 600);
   };
   if (agree) agree.addEventListener('change', refresh);
+  if (agreeNet) agreeNet.addEventListener('change', refresh);
   window.addEventListener('focus', disarm);
   document.addEventListener('visibilitychange', disarm);
   disarm();
@@ -100,7 +119,7 @@ function render(p: Pending) {
     go.disabled = cancel.disabled = true;
     status.className = ''; status.textContent = 'Instalando…';
     try {
-      const res = await send<{ warnings?: string[] }>('habbui:install:confirm', { consent: !!agree?.checked });
+      const res = await send<{ warnings?: string[] }>('habbui:install:confirm', { consent: !!agree?.checked, netConsent: !!agreeNet?.checked });
       if (res?.warnings?.length) {
         // Se instaló, pero el código falló al ejecutarse: se queda abierta para que se lea el error.
         status.className = 'err';
@@ -140,6 +159,7 @@ function render(p: Pending) {
         el('span', {}, 'Se ejecuta dentro del juego con tu sesión abierta: puede leer tus mensajes privados, hablar, comerciar o gastar créditos en tu nombre y mandar tus datos a otra web. Nadie revisa estos módulos. Si alguien te pide que pegues código aquí, no lo hagas.'))
       : el('div', { class: 'note' }, 'Es la misma URL que la versión instalada. Aun así, el módulo se ejecuta dentro del juego con tu sesión.'),
     ...(agree ? [el('label', { class: 'agree', for: 'agree' }, agree, 'He leído el código o confío en quien lo hizo, y entiendo que puede usar mi cuenta.')] : []),
+    ...(agreeNet ? [el('label', { class: 'agree', for: 'agree-net' }, agreeNet, p.batch && n > 1 ? 'Acepto que estos módulos se conecten a las webs indicadas.' : `Acepto que este módulo se conecte a ${netHosts}.`)] : []),
     el('div', { class: 'bar' }, el('div', {}, go, cancel, status)),
   );
 }

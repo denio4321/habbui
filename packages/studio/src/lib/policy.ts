@@ -2,7 +2,7 @@
  * Reglas de confianza del service worker, sin tocar `chrome.*` para poder probarlas:
  * quién puede hablarle, qué URL descarga y qué instalaciones piden consentimiento.
  */
-import { peekModule } from 'habbui/modules/peek';
+import { peekModule, peekNetwork } from 'habbui/modules/peek';
 import { REGISTRY } from './registry';
 
 export const HABBO_HOSTS = [
@@ -129,7 +129,7 @@ export function versionLt(a: unknown, b: string): boolean {
   return false;
 }
 
-export interface ExistingRecord { origin?: string; url?: string; version?: string; size?: number; hash?: string }
+export interface ExistingRecord { origin?: string; url?: string; version?: string; size?: number; hash?: string; network?: string[] }
 export interface ReviewItem {
   id: string; name: string; version?: string;
   origin: string; kind: Kind; url?: string;
@@ -139,6 +139,14 @@ export interface ReviewItem {
   replacesOrigin?: string;
   /** ¿Hay que marcar la casilla de consentimiento? Lo decide el service worker, no la página. */
   needsConsent: boolean;
+  /** Hosts que declara el código (`network` de register), ya validados, ordenados y sin repetir. */
+  network: string[];
+  /** Hosts de la versión instalada (`[]` si es de antes de `ctx.net`); ausente si no hay versión instalada. */
+  prevNetwork?: string[];
+  networkAdded: string[];
+  networkRemoved: string[];
+  /** ¿Hay que marcar la casilla de conexiones a otras webs? Solo si se añade algún host. Lo decide el service worker. */
+  needsNetConsent: boolean;
   /** Huella SHA-256 (hex) del código que se instalaría y de la versión instalada, si la hay. */
   sha256: string;
   prevSha256?: string;
@@ -161,8 +169,16 @@ export function buildReviewItem(item: ParsedItem, source: string, downloaded: bo
   if (RESERVED_IDS.includes(info.id)) throw new Error(`el id «${info.id}» pertenece a un módulo integrado de Studio`);
   // Solo hay URL si el service worker bajó el código él mismo; si no, no se guarda ninguna.
   const url = downloaded ? normalizeUrl(item.url) : undefined;
+  const net = peekNetwork(source);
+  if ('error' in net) throw new Error(net.error);
   const updating = !!existing;
   const sameUrl = !!existing && !!url && normalizeUrl(existing.url) === url;
+  // Una sustitución desde otra fuente no hereda lo concedido a la anterior: todos sus hosts cuentan como nuevos.
+  const replacing = updating && !sameUrl;
+  const prevNetwork = existing ? (existing.network ?? []) : undefined;
+  const base = replacing ? [] : prevNetwork ?? [];
+  const networkAdded = net.hosts.filter((h) => !base.includes(h));
+  const networkRemoved = base.filter((h) => !net.hosts.includes(h));
   return {
     id: info.id, name: sanitizeText(info.name) || info.id, version: extra?.signed?.version ?? info.version,
     origin: item.origin, kind: downloaded ? item.kind : item.kind === 'file' ? 'file' : 'paste', url,
@@ -170,6 +186,7 @@ export function buildReviewItem(item: ParsedItem, source: string, downloaded: bo
     updating, prevVersion: existing?.version, prevSize: existing?.size,
     replacesOrigin: updating && !sameUrl ? sanitizeText(existing!.url ?? existing!.origin, 120) || 'otra fuente' : undefined,
     needsConsent: !sameUrl,
+    network: net.hosts, prevNetwork, networkAdded, networkRemoved, needsNetConsent: networkAdded.length > 0,
     sha256: extra?.sha256 ?? '', prevSha256: existing?.hash, signed: extra?.signed,
   };
 }
