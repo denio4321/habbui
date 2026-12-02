@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- New `ModuleDefinition.network` (literal list of lowercase hostnames, max 20) and `ctx.net`: `fetch(url, init)`, plus
+  `authorize`, `secret` and `forget` for per-module sessions kept by the host. Only declared hosts are reachable (`net-host`
+  otherwise); an HTTP error status resolves with `ok: false`, only network and policy failures reject with `NetError`
+  (`code`: `net-unavailable`, `forbidden`, `net-host`, `net-url`, `net-method`, `net-header`, `net-body`, `net-too-large`,
+  `net-timeout`, `net-redirect`, `net-failed`, `rate-limited`, `net-busy`, `net-cancelled`, `stale`, `net-no-secret`,
+  `net-auth-busy`, `net-auth-cancelled`, `net-auth-failed`). A secret value never reaches the page: `secret` only reports
+  `{ present, expiresAt }` and `fetch(..., { auth: true })` lets the host attach the token.
+- New `QueueItem.net` (`{ claim(): NetBackend }`): claimed once, as soon as the item reaches the queue. `burnQueue` now
+  claims `net` as well as `storage`. With a host and no backend, `ctx.net` rejects `net-unavailable`; it never falls back to
+  the page's `fetch`.
+- Without a host (userscripts, other extensions, the playground) `ctx.net.fetch` uses the page's `fetch` (no credentials, no
+  redirects, 2 MiB cap), subject to the page's CSP and CORS, so it generally fails on habbo.* pages. `authorize`, `secret`,
+  `forget` and `auth: true` reject `net-unavailable` there.
+- New `peekNetwork`, `isNetworkHost` and `NETWORK_MAX` in `habbui/modules/peek` (no dependencies), to read the declaration
+  from source without running it. New exports `ModuleNet`, `NetError`, `normalizeNetRequest` and the `Net*` types.
+
 ## 0.3.0
 
 - `ctx.storage` with a host (Habbui Studio 0.3.0) now lives in the extension's storage, separate per module, instead of the

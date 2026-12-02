@@ -772,12 +772,15 @@ test('con host, el SDK reclama la capacidad al recibir el elemento de la cola; s
 test('burnQueue: reclama la capacidad de cada elemento y lo descarta, también los que llegan después', () => {
   const g = {};
   let claimed = 0;
-  const item = () => ({ id: 'x', factory() {}, storage: { claim: () => { claimed++; } } });
+  let netClaimed = 0;
+  const item = () => ({ id: 'x', factory() {}, storage: { claim: () => { claimed++; } }, net: { claim: () => { netClaimed++; } } });
   g.__habbuiQueue = [item()];
   burnQueue(g);
   assert.equal(claimed, 1);
-  g.__habbuiQueue.push(item(), { id: 'sin-storage' }, { id: 'y', storage: { claim() { throw new Error('ya'); } } });
+  assert.equal(netClaimed, 1);
+  g.__habbuiQueue.push(item(), { id: 'sin-storage' }, { id: 'y', storage: { claim() { throw new Error('ya'); } }, net: { claim() { throw new Error('ya'); } } });
   assert.equal(claimed, 2);
+  assert.equal(netClaimed, 2);
   assert.equal(g.__habbuiQueue.length, 0);
 });
 

@@ -21,10 +21,13 @@ import { inject, type Injection } from './overlay';
 import { h, ICONS, type Panel, type PanelOptions } from './overlay/ui';
 import * as SDK from './index';
 import { ModuleStorage, type StorageBackend } from './modules-storage';
+import { ModuleNet, type NetApi, type NetBackend } from './modules-net';
 import { peekModule, createToggleWatcher, userScriptsLabel, scanInvisibles, type ToggleWatcher } from './modules-peek';
 
 export { ModuleStorage, localStorageStorage } from './modules-storage';
 export type { StorageBackend, StorageApi } from './modules-storage';
+export { ModuleNet, NetError, normalizeNetRequest } from './modules-net';
+export type { NetApi, NetBackend, NetErrorCode, NetMethod, NetRequestInit, NetResponse, NetSecretStatus, NetAuthorizeOptions, NetWireRequest, NetWireResponse } from './modules-net';
 export { peekModule, peekNetwork, isNetworkHost, NETWORK_MAX, createToggleWatcher, userScriptsLabel, USER_SCRIPTS_LABELS, scanInvisibles, INVISIBLE_RE } from './modules-peek';
 export type { ToggleWatcher, ToggleWatcherOptions, InvisibleMark, InvisibleScan } from './modules-peek';
 import { StatsCollector, createClientStats, createSeriesChart, makeDraggable, createViewGate, fmtBytes, fmtCount, fmtDuration, HUB_CSS, LATENCY_OUT, LATENCY_IN, type StatsSource } from './modules-hub';
@@ -65,6 +68,8 @@ export interface ModuleContext {
    * ni tokens.
    */
   readonly storage: { get<T>(key: string, fallback: T): T; set(key: string, value: unknown): void };
+  /** Red del módulo: solo los hosts de `network`. Con Studio la hace la extensión, sin cookies; sin Studio, el `fetch` de la página. */
+  readonly net: NetApi;
   log(...args: unknown[]): void;
   onCleanup(fn: Cleanup): void;
 }
@@ -177,6 +182,8 @@ export interface QueueItem {
   fresh?: boolean;
   /** Capacidad de almacenamiento del módulo (solo con Studio): el SDK la reclama una vez al recibir el elemento. */
   storage?: { claim(): StorageBackend };
+  /** Capacidad de red del módulo (solo con Studio): el SDK la reclama una vez al recibir el elemento. */
+  net?: { claim(): NetBackend };
 }
 export type ModuleFactory = (Habbui: any, module: { exports: any }, exports: any) => void;
 
@@ -534,6 +541,7 @@ export class ModuleManager extends Emitter {
         h,
       },
       storage: { get: (k, fallback) => storage!.get(k, fallback), set: (k, v) => storage!.set(k, v) },
+      net: this.#net.api(id, m.definition, !!this.#opts.host, (fn) => { cleanups.push(fn); }),
       log: (...a) => console.log(`%c[${m.definition.name}]`, 'color:#8fd3ff', ...a),
       onCleanup: (fn) => { cleanups.push(fn); },
     };
@@ -579,6 +587,7 @@ export class ModuleManager extends Emitter {
   #hostReady = false;
   #qbuf: QueueItem[] = [];
   #storage = new ModuleStorage((msg) => this.#toast(msg));
+  #net = new ModuleNet();
   #placeholderTimer: unknown;
   /** Ids que Studio ha desactivado por una retirada del Market (se avisa una vez por carga). */
   #retired = new Set<string>();
@@ -645,6 +654,7 @@ export class ModuleManager extends Emitter {
       this.#installedIds.delete(id);
       this.#updates.delete(id);
       this.#storage.drop(id);
+      this.#net.drop(id);
       host.uninstall(id).catch((e) => this.#toast(`No se pudo desinstalar: ${e instanceof Error ? e.message : e}`));
       this.unregister(id);
       return;
@@ -735,7 +745,7 @@ export class ModuleManager extends Emitter {
   #onQueue(item: QueueItem) {
     const id = item?.id;
     if (typeof id !== 'string' || !id || typeof item.factory !== 'function') return;
-    if (this.#opts.host) this.#storage.claim(item); // enseguida, antes de esperar a la lista: la capacidad es de un solo uso
+    if (this.#opts.host) { this.#storage.claim(item); this.#net.claim(item); } // enseguida, antes de esperar a la lista: la capacidad es de un solo uso
     if (this.#opts.host && (!this.#hostReady || !this.#hostRecs.some((r) => r.id === id))) {
       // Aún no se sabe qué módulos tiene el host (o este id no figura): se espera a la lista y entonces se decide.
       if (this.#qbuf.length < 100) this.#qbuf.push(item);
@@ -750,7 +760,7 @@ export class ModuleManager extends Emitter {
     const items = this.#qbuf.splice(0);
     for (const it of items) {
       if (this.#hostRecs.some((r) => r.id === it.id)) this.#loadItem(it);
-      else { this.#storage.discard(it.id); console.warn(`[habbui] se ignora el módulo «${it.id}»: no está instalado en Studio`); }
+      else { this.#storage.discard(it.id); this.#net.discard(it.id); console.warn(`[habbui] se ignora el módulo «${it.id}»: no está instalado en Studio`); }
     }
   }
 
@@ -1981,8 +1991,11 @@ export const modules: ModuleManager = (G.__habbuiModules ??= new ModuleManager()
 
 /**
  * Para los frames donde Studio no aloja módulos pero los user scripts (`allFrames`) sí dejan elementos en la cola:
- * reclama (quema) la capacidad de almacenamiento de cada uno y lo descarta, para que nadie la encuentre sin reclamar.
+ * reclama (quema) las capacidades de almacenamiento y red de cada uno y lo descarta, para que nadie la encuentre sin reclamar.
  */
 export function burnQueue(g: { __habbuiQueue?: unknown } = globalThis as any): void {
-  bindQueue(g, (item) => { try { item?.storage?.claim(); } catch { /* ya reclamada */ } });
+  bindQueue(g, (item) => {
+    try { item?.storage?.claim(); } catch { /* ya reclamada */ }
+    try { item?.net?.claim(); } catch { /* ya reclamada */ }
+  });
 }
