@@ -19,9 +19,9 @@ principal** desse frame, então seu código precisa rodar lá também:
 
 - Em uma extensão do Chrome: `"world": "MAIN"` e `"all_frames": true` no content script.
 - Descarte todos os outros frames: `if (!location.pathname.startsWith('/client/')) return;`
-- `document_idle` basta para o Habbo: o Habbui encontra o cliente pelo objeto que ele publica
-  (`__habboAirLauncher`). Para outros apps Pixi v8, carregue em `document_start` para que o overlay consiga capturar o
-  app enquanto ele inicia.
+- Carregue em `document_start`: desde a build 126 o cliente não publica mais `__habboAirLauncher`, e o Habbui encontra a
+  `Application` do Pixi e o `HabboAir` com um toque inicial em `Object.defineProperty` (`habbui/early`, `installEarlyCapture()`).
+  Vale igual para outros apps Pixi v8, para o overlay capturar o app enquanto ele inicia.
 
 Coisas que mudam a cada build do cliente:
 

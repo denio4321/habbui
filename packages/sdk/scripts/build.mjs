@@ -20,6 +20,7 @@ await Promise.all([
       overlay: 'src/overlay/index.ts',
       protocol: 'src/protocol/index.ts',
       client: 'src/client/index.ts',
+      early: 'src/early.ts',
       modules: 'src/modules.ts',
       'modules-core': 'src/modules-core.ts',
       'modules-eval': 'src/modules-eval.ts',

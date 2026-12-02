@@ -15,6 +15,7 @@ import { PixiTarget } from './target';
 import { DomLayer, type DomLayerOptions, type AnchorOptions, type Anchor } from './dom-layer';
 import { PixiLayer, type PixiLayerOptions } from './pixi-layer';
 import { h, createPanel, createToaster, UI_CSS, type PanelOptions, type Panel } from './ui';
+import { defineTapState } from '../define-tap';
 import type { Container } from 'pixi.js';
 
 // Instalar los ganchos en cuanto se evalúa el módulo: cuanto antes, mejor.
@@ -74,9 +75,11 @@ export function waitForPixi(opts: WaitOptions = {}): Promise<PixiTarget> {
         const reg = getRegistry();
         const hint = reg.renderers.size
           ? `Hay ${reg.renderers.size} renderer(s) pero ninguno pinta en un canvas del DOM que pase el filtro.`
-          : reg.hooksInstalledLate
+          : defineTapState()?.installedLate || reg.createdLate
+            ? 'habbui cargó demasiado tarde para ver arrancar la app: cárgalo en document_start (Habbui Studio lo hace con early.js) o usa register(app).'
+            : reg.hooksInstalledLate
             ? 'Pixi ya estaba cargado cuando llegó habbui: inyéctalo en document_start o usa register(app).'
-            : 'No ha arrancado ninguna app de Pixi v8 (¿es v8? ¿se inyectó tarde?). Prueba register(app).';
+            : 'No ha arrancado ninguna app de Pixi v8 (probé __PIXI_APP_INIT__, __PIXI_APP__/devtools y el toque a Object.defineProperty; ¿es v8?). Prueba register(app).';
         finish(new Error(`[habbui] Tiempo agotado esperando a Pixi. ${hint}`));
       }, timeout);
       cleanups.push(() => clearTimeout(id));

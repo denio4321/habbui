@@ -19,6 +19,7 @@ import { register } from '../overlay/registry';
 import { DomLayer } from '../overlay/dom-layer';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
 import { findClientWindow } from './bridge';
+import { flashStageOf, pixiAppOf } from './capture';
 import { mergeTransform, offsetPx, scaleAround, globalToLocalDelta, isIdentity, FrameUndo, type ObjectTransform, type ObjectTransformHandle } from './transform';
 
 type Any = any;
@@ -178,12 +179,12 @@ export class HabboRoom {
   static async attach(win: Window = globalThis as Any, timeout = 120000): Promise<HabboRoom> {
     const t0 = Date.now();
     let cw: Any;
-    while (!(cw = findClientWindow(win)) || !cw.__habboAirLauncher?.application?.renderer) {
+    let app: Any;
+    while (!(cw = findClientWindow(win)) || !(app = pixiAppOf(cw))?.renderer) {
       if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró el cliente de Habbo.');
       await new Promise((r) => setTimeout(r, 500));
     }
     if (cw.__habbuiRoom) return cw.__habbuiRoom;
-    const app = cw.__habboAirLauncher.application;
     register(app);
     const room = new HabboRoom(cw, PixiTarget.for(app.renderer));
     cw.__habbuiRoom = room;
@@ -218,7 +219,7 @@ export class HabboRoom {
       if (name === 'canvas_scene' && Array.isArray(o.children)) { found.push(o); return; }
       const kids = o.children; if (Array.isArray(kids)) for (const k of kids) visit(k, depth + 1);
     };
-    visit(this.win.__habboAirLauncher?.stage, 0);
+    visit(flashStageOf(this.win), 0);
     this.#scenes = found.filter(alive);
     return this.#scenes;
   }

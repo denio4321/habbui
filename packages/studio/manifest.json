@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_appName__",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minimum_chrome_version": "138",
   "description": "__MSG_appDesc__",
   "default_locale": "en",
@@ -47,6 +47,25 @@
         "fetch-bridge.js"
       ],
       "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://www.habbo.com/*",
+        "https://www.habbo.com.br/*",
+        "https://www.habbo.com.tr/*",
+        "https://www.habbo.de/*",
+        "https://www.habbo.es/*",
+        "https://www.habbo.fi/*",
+        "https://www.habbo.fr/*",
+        "https://www.habbo.it/*",
+        "https://www.habbo.nl/*"
+      ],
+      "js": [
+        "early.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
       "all_frames": true
     }
   ],

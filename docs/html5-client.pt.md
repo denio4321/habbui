@@ -18,8 +18,7 @@ Não é um cliente novo: é o **cliente AIR/Flash de sempre transpilado para Jav
 
 ## Pontos de entrada
 
-- `globalThis.__habboAirLauncher = { application, stage, habboAir }` dentro do iframe, também em produção.
-  `application` é o app do Pixi; `stage` é o palco Flash emulado; `habboAir` é a raiz do cliente.
+- Até a build 122, `globalThis.__habboAirLauncher = { application, stage, habboAir }` dentro do iframe. Não existe mais desde a build 126 (e os ganchos de devtools do Pixi estão vazios). O Habbui encontra a `Application` do Pixi e a raiz `HabboAir` com um toque inicial em `Object.defineProperty` em `document_start` (`habbui/early`).
 - O Pixi v8 chama `globalThis.__PIXI_APP_INIT__` / `__PIXI_RENDERER_INIT__` ao iniciar.
 
 ## Ofuscação

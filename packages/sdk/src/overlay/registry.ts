@@ -10,6 +10,7 @@
  * después, se encadena en lugar de sustituir al nuestro.
  */
 import type { Application, Renderer } from 'pixi.js';
+import { onDefineIfInstalled } from '../define-tap';
 
 export type AnyRenderer = Renderer & Record<string, any>;
 export type AppListener = (app: Application, version: string) => void;
@@ -24,10 +25,15 @@ interface Registry {
   rendererListeners: Set<RendererListener>;
   version?: string;
   hooksInstalledLate: boolean;
+  /** Los oyentes del toque de defineProperty ya están puestos (una vez por reino). */
+  tapAttached?: boolean;
+  /** Se creó el registro con el documento ya parseado. */
+  createdLate?: boolean;
 }
 
 const G = globalThis as any;
 const KEY = Symbol.for('habbui.registry');
+const TAPPED = Symbol.for('habbui.renderTapped');
 
 export function isRenderer(x: any): x is AnyRenderer {
   return !!x && typeof x === 'object' && typeof x.render === 'function' && !!x.runners && 'canvas' in x;
@@ -93,14 +99,50 @@ export function adoptGlobals(): boolean {
   const before = reg.renderers.size;
   const v = reg.version ?? G.PIXI?.VERSION ?? 'unknown';
   const dev = G.__PIXI_DEVTOOLS__;
-  // __habboAirLauncher: el cliente HTML5 de Habbo publica ahí su Application de Pixi.
+  // __habboAirLauncher: el cliente HTML5 de Habbo (hasta la build 122) publicaba ahí su Application de Pixi.
   for (const cand of [G.__PIXI_APP__, dev?.app, G.__habboAirLauncher?.application]) if (isApplication(cand)) addApp(reg, cand, v);
   for (const cand of [G.__PIXI_RENDERER__, dev?.renderer]) if (isRenderer(cand)) addRenderer(reg, cand, v);
   return reg.renderers.size > before;
 }
 
+/**
+ * Cliente de Habbo build 126+: sin ganchos de Pixi. Application se delata al definirse `ticker`/`resizeTo`
+ * (sus plugins, con renderer y stage ya puestos) y, si no, en su primer render().
+ */
+function attachTap(reg: Registry) {
+  if (reg.tapAttached) return;
+  const rendered = new WeakSet<object>();
+  // Solo si el toque ya está puesto (early.js): getRegistry() se evalúa en todos los frames y no debe instalarlo.
+  const off = onDefineIfInstalled((o, p, d) => {
+    if (p === 'ticker' || p === 'resizeTo') {
+      if (isApplication(o)) addApp(reg, o, reg.version ?? 'unknown');
+    } else if (p === 'name' && typeof o === 'function' && (d?.value === '_Application' || d?.value === 'Application')) {
+      const proto = o.prototype;
+      const render = proto?.render;
+      if (typeof render !== 'function' || render[TAPPED]) return;
+      const wrapped = function (this: any, ...args: any[]) {
+        if (this && typeof this === 'object' && !rendered.has(this)) {
+          rendered.add(this);
+          try { if (isApplication(this)) addApp(reg, this, reg.version ?? 'unknown'); } catch { /* nunca rompe el render */ }
+        }
+        return render.apply(this, args);
+      };
+      wrapped[TAPPED] = true;
+      Object.defineProperty(proto, 'render', { value: wrapped, writable: true, configurable: true, enumerable: false });
+    }
+  });
+  reg.tapAttached = !!off;
+}
+
 export function getRegistry(): Registry {
-  if (G[KEY]) return G[KEY];
+  const old = G[KEY] as Registry | undefined;
+  if (old) {
+    // Registro creado por una copia anterior del SDK: se completan los campos que falten.
+    old.apps ??= new Set(); old.renderers ??= new Set(); old.owners ??= new WeakMap();
+    old.appListeners ??= new Set(); old.rendererListeners ??= new Set();
+    attachTap(old);
+    return old;
+  }
   const reg: Registry = {
     apps: new Set(),
     renderers: new Set(),
@@ -109,6 +151,7 @@ export function getRegistry(): Registry {
     rendererListeners: new Set(),
     // Si ya hay un PIXI global con versión, la librería cargó antes que nosotros.
     hooksInstalledLate: typeof G.PIXI?.VERSION === 'string',
+    createdLate: typeof document !== 'undefined' && document.readyState !== 'loading',
   };
   G[KEY] = reg;
   installHook('__PIXI_APP_INIT__', function (this: unknown, app: Application, version: string) {
@@ -119,6 +162,7 @@ export function getRegistry(): Registry {
   installHook('__PIXI_RENDERER_INIT__', (renderer: AnyRenderer, version: string) => {
     if (isRenderer(renderer)) addRenderer(reg, renderer, version);
   });
+  attachTap(reg);
   return reg;
 }
 

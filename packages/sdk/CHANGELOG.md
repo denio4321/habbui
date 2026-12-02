@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.1
+
+- Habbo client build 126 no longer publishes `globalThis.__habboAirLauncher` and its Pixi devtools hooks are empty. Habbui now
+  finds the client with an early tap on `Object.defineProperty`: the Pixi `Application` (when its `ticker`/`resizeTo` plugins are
+  defined, or on its first `render()`) and the `HabboAir` root instance (by wrapping `initialize`). `inject`/`waitForPixi` and
+  `HabboRoom.attach` work again; the legacy global and the `__PIXI_*` hooks are still used when present.
+- Known limitation on build 126: `HabboClientBridge.attach` finds the client but not its message registry. The client's socket,
+  connection and message registry classes now keep their state in ES private fields (`#x`), which the bridge cannot read, so it
+  rejects with "No se encontró el registro de mensajes del cliente".
+- New `habbui/early` subpath: `installEarlyCapture()` installs the tap, the registry and the client capture. It has no side
+  effects when evaluated and must run at `document_start`, before the client bundle. Importing the main entry or
+  `habbui/client` never wraps a builtin on its own: they only subscribe when the tap is already installed.
+- New helpers `clientRootOf`, `flashStageOf` and `pixiAppOf` (exported from `habbui/client`).
+- `waitForPixi` timeout message says so when habbui loaded too late.
+
 ## 0.4.0
 
 - New `ModuleDefinition.network` (literal list of lowercase hostnames, max 20) and `ctx.net`: `fetch(url, init)`, plus

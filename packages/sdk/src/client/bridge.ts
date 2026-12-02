@@ -15,6 +15,7 @@ import { HDirection } from '../protocol/hdirection';
 import { HMessage } from '../protocol/hmessage';
 import { HPacket } from '../protocol/hpacket';
 import { PacketInfo, PacketInfoManager } from '../protocol/packetinfo';
+import { clientRootOf } from './capture';
 import { guessStructure, toGEarthExpression } from '../protocol/expression';
 
 type Any = any;
@@ -58,9 +59,9 @@ const RE_INBUF = /this\.(\w+)\.position=0,this\.\1\.bytesAvailable===0/;
 
 /** Ventana del cliente: la propia o un iframe del mismo origen que lo tenga. */
 export function findClientWindow(win: Window = globalThis as Any): Window | null {
-  if ((win as Any).__habboAirLauncher) return win;
+  if (clientRootOf(win)) return win;
   for (const f of Array.from(win.document?.querySelectorAll('iframe') ?? [])) {
-    try { const w = (f as HTMLIFrameElement).contentWindow as Any; if (w?.__habboAirLauncher) return w; } catch { /* otro origen */ }
+    try { const w = (f as HTMLIFrameElement).contentWindow as Any; if (clientRootOf(w)) return w; } catch { /* otro origen */ }
   }
   return null;
 }
@@ -154,7 +155,7 @@ export class HabboClientBridge {
     const t0 = Date.now();
     let cw: Any;
     while (!(cw = findClientWindow(win))) {
-      if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró el cliente de Habbo (__habboAirLauncher).');
+      if (Date.now() - t0 > timeout) throw new Error('[habbui] No se encontró el cliente de Habbo: ni el global __habboAirLauncher ni la captura temprana de HabboAir. ¿Se cargó habbui en document_start?');
       await new Promise((r) => setTimeout(r, 500));
     }
     // Varias extensiones pueden arrancar a la vez: todas comparten el mismo puente.
@@ -188,7 +189,7 @@ export class HabboClientBridge {
   // ---------- localización ----------
 
   #findRegistry(): boolean {
-    const root = this.win.__habboAirLauncher?.habboAir;
+    const root = clientRootOf(this.win);
     if (!root) return false;
     const reg = scan(this.win, root, (o) => methodsWhere(o, (s) => s.includes(SRC_REGISTRY)).length > 0);
     if (!reg) return false;

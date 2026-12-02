@@ -37,6 +37,9 @@ await build({
   define: { __HABBUI_DEV__: 'false', __HABBUI_DEV_TOKEN__: '""', __STUDIO_VERSION__: JSON.stringify(JSON.parse(readFileSync('manifest.json', 'utf8')).version), __STUDIO_CHANNEL__: JSON.stringify(CHANNEL) },
 });
 
+// Captura temprana (document_start, MAIN): ver src/early.ts.
+await build({ ...common, entryPoints: ['src/early.ts'], outfile: 'dist/early.js', banner: { js: '/*! Habbui Studio · MIT */' } });
+
 // Service worker (gestor de módulos, tabla de Sulek) y página de revisión de instalación.
 await build({ ...common, entryPoints: ['src/sw.ts'], outfile: 'dist/sw.js', define: registryDefine });
 await build({ ...common, entryPoints: ['src/install.ts'], outfile: 'dist/install.js', define: registryDefine });

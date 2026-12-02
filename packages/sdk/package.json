@@ -1,6 +1,6 @@
 {
   "name": "habbui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "SDK para el cliente HTML5 de Habbo: interfaz sobre Pixi v8, paquetes con la API de G-Node y overlays sobre la sala. Sin dependencias.",
   "license": "MIT",
   "funding": "https://ko-fi.com/denio4321",
@@ -18,6 +18,10 @@
     "./overlay": {
       "types": "./dist/types/overlay/index.d.ts",
       "import": "./dist/esm/overlay.js"
+    },
+    "./early": {
+      "types": "./dist/types/early.d.ts",
+      "import": "./dist/esm/early.js"
     },
     "./protocol": {
       "types": "./dist/types/protocol/index.d.ts",

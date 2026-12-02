@@ -63,6 +63,7 @@ const base = {
   define: { __HABBUI_REGISTRY__: JSON.stringify(REGISTRY) },
   // En desarrollo el SDK se compila desde sus fuentes: los cambios se ven al momento.
   alias: {
+    'habbui/early': `${SDK}/early.ts`,
     'habbui/modules/core': `${SDK}/modules-core.ts`,
     'habbui/modules/eval': `${SDK}/modules-eval.ts`,
     'habbui/modules/peek': `${SDK}/modules-peek.ts`,
@@ -79,6 +80,7 @@ const ctx = await context({
 });
 // Service worker (gestor de módulos; lo carga background.js con importScripts) y página de revisión de instalación.
 const others = await Promise.all([
+  context({ ...base, entryPoints: ['src/early.ts'], outfile: `${OUT}/early.js` }),
   context({ ...base, entryPoints: ['src/sw.ts'], outfile: `${OUT}/sw.js` }),
   context({ ...base, entryPoints: ['src/install.ts'], outfile: `${OUT}/install.js` }),
   context({ ...base, entryPoints: ['src/welcome.ts'], outfile: `${OUT}/welcome.js` }),

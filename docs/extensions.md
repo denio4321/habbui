@@ -19,9 +19,9 @@ world**, so your code has to run there too:
 
 - In a Chrome extension: `"world": "MAIN"` and `"all_frames": true` in the content script.
 - Skip every other frame: `if (!location.pathname.startsWith('/client/')) return;`
-- `document_idle` is enough for Habbo: Habbui finds the client through the object it publishes
-  (`__habboAirLauncher`). For other Pixi v8 apps, load at `document_start` so the overlay can catch the app as it
-  starts.
+- Load at `document_start`: since build 126 the client no longer publishes `__habboAirLauncher`, and Habbui finds the
+  Pixi `Application` and `HabboAir` with an early `Object.defineProperty` tap (`habbui/early`, `installEarlyCapture()`).
+  The same goes for other Pixi v8 apps, so the overlay can catch the app as it starts.
 
 Things that change with every client build:
 

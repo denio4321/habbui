@@ -1,4 +1,10 @@
 /** Integración con el cliente HTML5 de Habbo: conexión, extensiones y sala. */
+import { attachClientCapture } from './capture';
+
+// Captura de HabboAir (build 126+) si early.js ya puso el toque; para instalarlo uno mismo, habbui/early.
+attachClientCapture();
+
+export { installClientCapture, clientRootOf, flashStageOf, pixiAppOf } from './capture';
 export { HabboClientBridge, findClientWindow } from './bridge';
 export type { ClientInfo, PacketHandler, PacketLogEntry, PacketLogListener } from './bridge';
 export { Extension } from './extension';
