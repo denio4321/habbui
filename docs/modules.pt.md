@@ -39,6 +39,10 @@ export const latencia: ModuleDefinition = {
 };
 ```
 
+> O Studio instala **um único arquivo `.js` de script clássico** (abaixo): um `import`/`export` de nível superior é um
+> erro de sintaxe. A forma com `import`/`export` acima é a que você escreve em um projeto e a entrada do
+> `habbui build`, ou a que você registra com `modules.register` (veja [Registrar](#registrar)).
+
 ## O contexto
 
 | | |
@@ -115,6 +119,52 @@ toda vez que você salva: o ciclo de desenvolvimento. Depois de recarregar a pá
 conceder o acesso de novo. A lista **Catálogo**, no fim, instala as demos do catálogo do Habbui com um só botão.
 
 `module.exports = { id, name, setup }` também funciona.
+
+## Vários arquivos ou TypeScript: `habbui build`
+
+Se o seu módulo não cabe mais em um arquivo, ou você prefere TypeScript, escreva-o como um projeto normal e deixe o
+`habbui build` compilá-lo em **um único arquivo `.js` legível**: o que o Studio instala e o Market do Habbui revisa.
+
+```sh
+npm i -D habbui esbuild
+```
+
+```ts
+// src/index.ts
+import type { ModuleDefinition } from 'habbui/modules';
+import { HDirection, HPacket } from 'habbui';
+import { distancia } from './util';
+
+export default {
+  id: 'mi-modulo',
+  name: 'Mi módulo',
+  version: '1.0.0',
+  network: ['api.example.com'],
+  setup(ctx) { /* ctx is typed through `satisfies` */ },
+} satisfies ModuleDefinition;
+```
+
+```sh
+npx habbui build src/index.ts            # grava dist/mi-modulo.js (ou escolha com -o arquivo.js)
+npx habbui check dist/mi-modulo.js       # verifica qualquer módulo de um só arquivo (também os escritos à mão)
+```
+
+**Recomendamos compilar com `habbui build` (ou pelo menos rodar `habbui check`) antes de enviar ao Market**, porque ele gera
+o único arquivo legível de que a revisão precisa e detecta os problemas que bloqueiam um envio.
+
+Dois estilos de entrada são aceitos: um **`export default`** com o objeto da definição (preferido; a ferramenta adiciona
+`Habbui.modules.register(…)`), ou nenhum `export default` e a própria entrada chamando `Habbui.modules.register({ … })`.
+A definição tem que ser um literal de objeto (sem wrappers do tipo `defineModule()`) e `id`, `name` e `version`
+strings literais: o Studio e o Market as leem sem executar código.
+
+A saída é JavaScript normal, sem minificar: um cabeçalho com `id`, `name` e `version` (assim um arquivo auxiliar com seu
+próprio `id:` não é lido por engano), cada arquivo-fonte sob um marcador `// caminho/do/arquivo.ts`, os imports de
+`habbui` convertidos em `const { HPacket } = Habbui;` e `Habbui.modules.register(…)` no final. Os demais pacotes são
+empacotados junto; o `habbui build` para com um erro se algum não puder ser (e com `pixi.js` ou módulos do Node). O
+`habbui check` informa o que o Market bloqueia (linhas com mais de 1000 caracteres, código minificado ou ofuscado,
+`eval`/`new Function`, um `import`/`export` sobrando, um segundo `network:`, mais de 512 KiB…) e avisa sobre caracteres
+invisíveis; o `habbui build` já o executa (`--no-check` o ignora). Os comentários normais, inclusive JSDoc, não vão para o arquivo compilado (o esbuild só mantém `/*! … */`, `@license` e `@preserve`): escreva como `/*! … */` os que o revisor deve ver. A revisão do Market tem a última palavra. O esbuild é
+uma dependência opcional (peer): o SDK não tem dependências em tempo de execução.
 
 ## Painéis de módulo
 

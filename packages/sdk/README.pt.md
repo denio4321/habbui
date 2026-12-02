@@ -200,6 +200,8 @@ não é permitido, como a versão da Chrome Web Store do Studio: os módulos de 
 Opcional. É o que o Habbui Studio usa: unidades que podem ser ativadas e desativadas e que limpam tudo ao serem
 desativadas. Veja [docs/modules.pt.md](../../docs/modules.pt.md).
 
+Módulos em vários arquivos ou TypeScript: o `habbui build` os compila no único `.js` legível que o Studio instala e o Market revisa, e o `habbui check` o verifica antes do envio (`npm i -D habbui esbuild`). Veja [Vários arquivos ou TypeScript](../../docs/modules.pt.md#vários-arquivos-ou-typescript-habbui-build).
+
 ## Apoie o projeto
 
 Gratuito e de código aberto. Se for útil para você: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).

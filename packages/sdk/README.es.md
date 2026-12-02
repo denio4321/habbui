@@ -200,6 +200,8 @@ como la versión de la Chrome Web Store de Studio: los módulos de terceros lleg
 Opcional. Es lo que usa Habbui Studio: unidades que se activan y desactivan y que lo limpian todo al desactivarse.
 Ver [docs/modules.es.md](../../docs/modules.es.md).
 
+Módulos en varios archivos o TypeScript: `habbui build` los compila en el único `.js` legible que instala Studio y revisa el Market, y `habbui check` lo comprueba antes de subirlo (`npm i -D habbui esbuild`). Ver [Varios archivos o TypeScript](../../docs/modules.es.md#varios-archivos-o-typescript-habbui-build).
+
 ## Apoyar el proyecto
 
 Gratuito y de código abierto. Si te resulta útil: [ko-fi.com/denio4321](https://ko-fi.com/denio4321).

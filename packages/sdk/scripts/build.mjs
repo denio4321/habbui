@@ -1,5 +1,5 @@
 // Compila el SDK:
-//   dist/esm/          ESM con un punto de entrada por subpaquete (habbui, /overlay, /protocol, /client, /modules, /modules/core, /modules/eval, /modules/peek)
+//   dist/esm/          ESM con un punto de entrada por subpaquete (habbui, /overlay, /protocol, /client, /modules, /modules/core, /modules/eval, /modules/peek, /modules/check)
 //   dist/habbui.iife*  script suelto con el global `Habbui` (núcleo, sin módulos) para userscripts y extensiones
 // y la app de prueba del playground.
 import { build } from 'esbuild';
@@ -25,6 +25,7 @@ await Promise.all([
       'modules-core': 'src/modules-core.ts',
       'modules-eval': 'src/modules-eval.ts',
       'modules-peek': 'src/modules-peek.ts',
+      'modules-check': 'src/modules-check.ts',
     },
     format: 'esm',
     splitting: true,

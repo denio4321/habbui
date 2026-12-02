@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.2
+
+- New `habbui` command (`bin`): `habbui build <entry> [-o file.js] [--no-check]` compiles a multi-file or TypeScript module project
+  into ONE readable classic-script `.js` file that Habbui Studio installs and the Habbui Market accepts for review. It bundles
+  with esbuild, turns `import { … } from 'habbui'` into `const { … } = Habbui;`, writes the default-exported definition as an object literal inside a
+  top-level `Habbui.modules.register({ … })` call (the Market only reads `name` and `description` from a literal written there;
+  it falls back to `register(def)` when the object is used elsewhere) and prepends a header with `id`/`name`/`version` so the static reader never picks a literal from a
+  helper file. `habbui check <file.js>` pre-flights any single-file module against the Market shape rules.
+- esbuild is an optional peer dependency (`>=0.21.0`); the SDK still has no runtime dependencies. The command tells you to run
+  `npm i -D esbuild` when it is missing.
+- New subpaths: `habbui/build` (`buildModule`, Node only) and `habbui/modules/check` (`checkModule`, pure
+  checks, `assembleModule`). Neither is part of any browser entry or of Studio.
+- Docs: modules guide section on writing a module in several files or TypeScript (en, es, pt).
+
 ## 0.4.1
 
 - Habbo client build 126 no longer publishes `globalThis.__habboAirLauncher` and its Pixi devtools hooks are empty. Habbui now

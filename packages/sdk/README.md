@@ -196,6 +196,8 @@ ui.pixi.add(new Graphics().circle(0, 0, 8).fill(0xffd23f));
 Optional. This is what Habbui Studio uses: units that can be turned on and off and that clean up everything when
 turned off. See [docs/modules.md](https://github.com/denio4321/habbui/blob/main/docs/modules.md).
 
+Multi-file or TypeScript modules: `habbui build` compiles them into the single readable `.js` file Studio installs and the Market reviews, and `habbui check` pre-flights it (`npm i -D habbui esbuild`). See [Several files or TypeScript](https://github.com/denio4321/habbui/blob/main/docs/modules.md#several-files-or-typescript-habbui-build).
+
 Three entry points:
 
 - `habbui/modules`: the full manager. Users can install modules from a file, URL or pasted code, which are evaluated
