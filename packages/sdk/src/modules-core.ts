@@ -1451,7 +1451,7 @@ export class ModuleManager extends Emitter {
       h('button', { class: 'pi-panel-btn', type: 'button', title: 'Cerrar (Esc)', 'aria-label': 'Cerrar', innerHTML: ICONS.close, onclick: () => this.setMenuOpen(false) }));
     const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
     const foot = h('div', { class: 'pi-hub-foot' },
-      link('https://habbui.deniolabs.dev/modulos/', 'Marketplace'),
+      link('https://habbui.deniolabs.dev/modules', 'Marketplace'),
       link('https://github.com/denio4321/habbui/tree/main/docs', 'Docs'),
       link('https://github.com/denio4321/habbui/issues', 'Reportar un problema'),
       h('span', { class: 'pi-grow' }),
