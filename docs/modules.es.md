@@ -177,6 +177,9 @@ const yo = await ctx.net.fetch('https://famhabbo.army/api/habbui/v1/yo', { auth:
   `redirect_uri#error=access_denied&state=…`; enviar `Referrer-Policy: no-referrer` y `Cache-Control: no-store`;
   y responder `401` cuando el token caduque o se revoque, para que el módulo llame a `forget` y luego a `authorize`.
 
+Si el inicio de sesión falla, el `NetError` (`net-auth-failed`) lleva un `detail` corto con el motivo; sirve para diagnosticar, nunca para ramificar.
+Para los dueños del sitio: algunos Chromium (Ungoogled Chromium) vuelven a `https://<id de la extensión>.ch40m1umapp.qjz9zk/…` en lugar de `https://<id de la extensión>.chromiumapp.org/…`, así que un sitio que valida `redirect_uri` debe aceptar ambos para los ids de extensión en los que confía.
+
 Ciclo de vida de la sesión:
 
 | Qué pasa | La sesión |

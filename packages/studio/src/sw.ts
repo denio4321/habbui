@@ -29,7 +29,7 @@ import {
 } from './lib/registry';
 import {
   HABBO_MATCHES, MAX_SOURCE, NET_CONCURRENCY, NET_CONCURRENCY_MODULE, NET_MAX, NET_MAX_RESPONSE, NET_WINDOW, STORE_LOAD_MAX, STORE_LOAD_WINDOW, STORE_WRITE_MAX, STORE_WRITE_WINDOW, applyStoreWrite,
-  AUTH_STATE_TTL, buildAuthUrl, parseAuthResult, buildReviewItem, capEquals, isAllowedFetchUrl, isExposedResponseHeader, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
+  AUTH_STATE_TTL, authError, sanitizeChromeMessage, buildAuthUrl, parseAuthResult, buildReviewItem, capEquals, isAllowedFetchUrl, isExposedResponseHeader, isHabboPageSender, isHabboSender, isInstallPageSender, isRpcOp,
   mergeLegacy, normalizeUrl, parseInstallRequest, parseNetMessage, parseStoreMessage, versionLt,
   type ExternalSenderLike, type ParsedItem, type ReviewItem, type RpcOp, type SenderLike,
 } from './lib/policy';
@@ -743,10 +743,14 @@ async function authorize(id: string, arg: { host: string; url: string }, sender:
     try {
       returned = await chrome.identity.launchWebAuthFlow({ url, interactive: true });
     } catch (e) {
-      throw new Error(/did not approve|cancel/i.test((e as Error)?.message ?? '') ? 'net-auth-cancelled' : 'net-auth-failed');
+      const m = (e as Error)?.message ?? '';
+      if (/did not approve|cancel/i.test(m)) throw new Error('net-auth-cancelled');
+      let rhost = '';
+      try { rhost = new URL(redirect).hostname; } catch { /* sin host */ }
+      throw authError('net-auth-failed', rhost.endsWith('.chromiumapp.org') ? `chrome: ${sanitizeChromeMessage(m)}` : 'nonstandard-redirect-domain');
     }
     const live = await sessionGet<{ createdAt: number }>(AUTHSTATE(state));
-    if (!live || Date.now() - live.createdAt > AUTH_STATE_TTL) throw new Error('net-auth-failed');
+    if (!live || Date.now() - live.createdAt > AUTH_STATE_TTL) throw authError('net-auth-failed', 'state-expired');
     const { token, expiresIn } = parseAuthResult(returned, redirect, state);
     // storeSecret vuelve a mirar (bajo serial) que el módulo siga instalado y con el host; aquí además habilitado y no retirado.
     const now = (await getRecords())[id];
@@ -796,7 +800,17 @@ async function handleNet(msg: unknown, sender: ExternalSenderLike): Promise<unkn
       await serial(async () => { const v = await getVault(m.id); if (m.host in v) { delete v[m.host]; await setVault(m.id, v); } });
       return null;
     }
-    if (m.op === 'authorize') return authorize(m.id, m.arg, sender);
+    if (m.op === 'authorize') {
+      try { return await authorize(m.id, m.arg, sender); } catch (e) {
+        const detail = (e as { detail?: unknown })?.detail;
+        if (typeof detail === 'string') {
+          let host = '';
+          try { host = new URL(chrome.identity.getRedirectURL('')).hostname; } catch { /* sin host */ }
+          console.warn(`[habbui studio] inicio de sesión fallido: módulo=${m.id} host=${m.arg.host} detalle=${detail}` + (detail === 'nonstandard-redirect-domain' ? ` (este navegador cambia la dirección de vuelta a ${host}; la web del módulo debe aceptarla)` : ''));
+        }
+        throw e;
+      }
+    }
     if (m.op !== 'fetch') throw new Error('net-unavailable');
     const req = m.req;
     const host = new URL(req.url).hostname;
@@ -835,7 +849,10 @@ chrome.runtime.onMessageExternal?.addListener((msg: unknown, sender: ExternalSen
   if (!isHabboPageSender(sender)) { reply({ ok: false, error: 'remitente no permitido' }); return false; }
   ((msg as any)?.type === 'habbui:net' ? handleNet : handleStore)(msg, sender).then(
     (result) => reply({ ok: true, result }),
-    (e) => reply({ ok: false, error: errText(e) }),
+    (e) => {
+      const d = (e as { detail?: unknown })?.detail;
+      reply({ ok: false, error: errText(e), ...(typeof d === 'string' && d.length <= 200 ? { detail: d } : {}) });
+    },
   );
   return true;
 });

@@ -165,6 +165,12 @@ stops with an error if one can't be (and for `pixi.js` or Node modules). `habbui
 `network:`, more than 512 KiB…) and warns about invisible characters; `habbui build` runs it for you (`--no-check` skips it).
 Ordinary comments, including JSDoc, are dropped from the built file (esbuild only keeps `/*! … */`, `@license` and `@preserve` comments), so write the comments a reviewer should see as `/*! … */`. The Market's own review has the last word. esbuild is an optional peer dependency: the SDK has no runtime dependencies.
 
+## Sessions (`ctx.net.authorize`)
+
+When a module signs in to a website through `ctx.net.authorize`, Studio keeps the token in its vault. If the sign-in fails, the `NetError` (`net-auth-failed`) carries a short `detail` with the reason; use it to diagnose, never to branch.
+
+For site owners: some Chromium builds (Ungoogled Chromium) return to `https://<extension-id>.ch40m1umapp.qjz9zk/…` instead of `https://<extension-id>.chromiumapp.org/…`, so a site that validates `redirect_uri` should accept both for its trusted extension ids.
+
 ## Module panels
 
 Panels created with `ctx.ui.panel()` come with:

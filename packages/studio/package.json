@@ -1,6 +1,6 @@
 {
   "name": "habbui-studio",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Habbui Studio: herramienta tipo G-Earth para el cliente HTML5 de Habbo, como extensión de Chrome.",
   "license": "MIT",

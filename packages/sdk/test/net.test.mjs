@@ -161,3 +161,14 @@ test('sin host: fetch de la página con credentials omit y redirect manual', asy
     assert.equal(await code(api.fetch('https://famhabbo.army/')), 'net-too-large');
   } finally { globalThis.fetch = real; }
 });
+
+test('NetError.detail: pasa del respaldo si es una cadena corta; si no, se descarta', async () => {
+  const fail = (detail) => setup({ b: backend({ authorize: async () => { throw Object.assign(new Error('net-auth-failed'), { detail }); } }) }).api;
+  const opts = { host: 'famhabbo.army', url: 'https://famhabbo.army/x' };
+  const get = async (d) => { try { await fail(d).authorize(opts); } catch (e) { return e; } };
+  const e = await get('no-token');
+  assert.equal(e.code, 'net-auth-failed');
+  assert.equal(e.detail, 'no-token');
+  assert.equal((await get(42)).detail, undefined);
+  assert.equal((await get('x'.repeat(201))).detail, undefined);
+});

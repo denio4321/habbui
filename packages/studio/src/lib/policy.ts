@@ -350,22 +350,40 @@ export function buildAuthUrl(url: string, host: string, redirect: string, state:
  * Lanza `net-auth-cancelled` (access_denied) o `net-auth-failed`. Nunca incluye el token en el mensaje.
  */
 export function parseAuthResult(returned: unknown, redirect: string, state: string): { token: string; expiresIn?: number } {
-  if (typeof returned !== 'string' || !returned.startsWith(redirect)) throw new Error('net-auth-failed');
+  if (typeof returned !== 'string' || !returned.startsWith(redirect)) throw authError('net-auth-failed', 'bad-redirect');
   let u: URL;
-  try { u = new URL(returned); } catch { throw new Error('net-auth-failed'); }
+  try { u = new URL(returned); } catch { throw authError('net-auth-failed', 'bad-redirect'); }
   const base = new URL(redirect);
-  if (u.origin !== base.origin || u.pathname !== base.pathname || u.search !== '') throw new Error('net-auth-failed');
+  if (u.origin !== base.origin || u.pathname !== base.pathname || u.search !== '') throw authError('net-auth-failed', 'bad-redirect');
   const f = new URLSearchParams(u.hash.replace(/^#/, ''));
-  if (!capEquals(f.get('state') ?? '', state)) throw new Error('net-auth-failed');
+  if (!capEquals(f.get('state') ?? '', state)) throw authError('net-auth-failed', 'state-mismatch');
   const err = f.get('error');
-  if (err !== null) throw new Error(err === 'access_denied' ? 'net-auth-cancelled' : 'net-auth-failed');
+  if (err !== null) throw err === 'access_denied' ? new Error('net-auth-cancelled') : authError('net-auth-failed', 'provider-error');
   const tt = f.get('token_type');
-  if (tt !== null && tt.toLowerCase() !== 'bearer') throw new Error('net-auth-failed');
+  if (tt !== null && tt.toLowerCase() !== 'bearer') throw authError('net-auth-failed', 'bad-token-type');
   const token = f.get('token');
-  if (token === null || !/^[!-~]{1,4096}$/.test(token)) throw new Error('net-auth-failed');
+  if (token === null || !/^[!-~]{1,4096}$/.test(token)) throw authError('net-auth-failed', 'no-token');
   const ei = f.get('expires_in');
   const expiresIn = ei !== null && /^\d{1,10}$/.test(ei) ? Number(ei) : undefined;
   return { token, expiresIn };
+}
+
+/** Error con un `detail` diagnóstico corto (cadena fija o saneada; nunca URL, fragmento, token ni state). */
+export function authError(code: string, detail: string): Error & { detail: string } {
+  return Object.assign(new Error(code), { detail });
+}
+
+/** Sanea el mensaje de Chrome para `detail`: ASCII imprimible, sin URLs ni tiras largas tipo token, máx. 160. */
+export function sanitizeChromeMessage(msg: unknown): string {
+  const s = String(msg ?? '')
+    .replace(/[^ -~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\S*:\/\/\S*/g, '[…]')
+    .replace(/[A-Za-z0-9_\-+/=.%]{20,}/g, '[…]')
+    .trim()
+    .slice(0, 160)
+    .trim();
+  return s || 'unknown';
 }
 
 /** Comparación en tiempo constante (la longitud sí se nota). */

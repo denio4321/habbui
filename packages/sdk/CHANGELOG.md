@@ -13,6 +13,7 @@
 - New subpaths: `habbui/build` (`buildModule`, Node only) and `habbui/modules/check` (`checkModule`, pure
   checks, `assembleModule`). Neither is part of any browser entry or of Studio.
 - Docs: modules guide section on writing a module in several files or TypeScript (en, es, pt).
+- `NetError.detail` (optional, read-only string): a short sanitized diagnostic reason, set by Studio on `net-auth-failed`. Modules must not branch on it. Values: `state-expired`, `bad-redirect`, `state-mismatch`, `provider-error`, `bad-token-type`, `no-token`, `nonstandard-redirect-domain`, or `chrome: <sanitized message>`. It never contains the token, the `state` or any URL.
 
 ## 0.4.1
 

@@ -944,6 +944,44 @@ test('authorize: cancelación (access_denied o ventana cerrada) -> net-auth-canc
   assert.equal(vaultOf(b)['famhabbo.army'].value, 'viejo');
 });
 
+test('authorize: detail en net-auth-failed (chrome, dominio no estándar, state caducado) y la cancelación sigue sin detail', async () => {
+  const b = await boot();
+  await installNet(b);
+  const cap = capOf(b);
+  const warns = [], w = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    withIdentity(b, () => { throw new Error('Authorization page could not be loaded.'); });
+    advance(RATE_PAUSE);
+    const r = await b.ext(amsg(cap));
+    assert.equal(r.error, 'net-auth-failed');
+    assert.equal(r.detail, 'chrome: Authorization page could not be loaded.');
+    assert.equal(warns.length, 1);
+    assert.ok(warns[0].includes('mi-mod') && warns[0].includes('famhabbo.army') && warns[0].includes('chrome: Authorization'));
+    assert.ok(!warns[0].includes('state=') && !warns[0].includes('conectar-habbui'));
+
+    withIdentity(b, () => { throw new Error('Authorization page could not be loaded.'); });
+    b.chrome.identity.getRedirectURL = (p) => `https://${ID}.ch40m1umapp.qjz9zk/${p}`;
+    advance(RATE_PAUSE);
+    const r2 = await b.ext(amsg(cap));
+    assert.equal(r2.error, 'net-auth-failed');
+    assert.equal(r2.detail, 'nonstandard-redirect-domain');
+    assert.ok(warns[1].includes('ch40m1umapp.qjz9zk'));
+
+    withIdentity(b, () => { advance(11 * 60_000); return `${REDIR}#token=t&state=x`; });
+    advance(RATE_PAUSE);
+    const r3 = await b.ext(amsg(cap));
+    assert.equal(r3.error, 'net-auth-failed');
+    assert.equal(r3.detail, 'state-expired');
+
+    withIdentity(b, () => { throw new Error('The user did not approve access.'); });
+    advance(RATE_PAUSE);
+    const r4 = await b.ext(amsg(cap));
+    assert.equal(r4.error, 'net-auth-cancelled');
+    assert.equal(r4.detail, undefined);
+  } finally { console.warn = w; }
+});
+
 test('authorize: host no concedido o URL de otro host/subdominio/http -> sin abrir ventana', async () => {
   const b = await boot();
   await installNet(b);

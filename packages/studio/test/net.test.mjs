@@ -58,3 +58,40 @@ test('cabeceras de respuesta: solo la lista permitida', () => {
   for (const n of ['Content-Type', 'etag', 'retry-after', 'RateLimit-Remaining', 'x-ratelimit-reset', 'x-request-id']) assert.equal(P.isExposedResponseHeader(n), true, n);
   for (const n of ['set-cookie', 'x-other', 'server', 'access-control-allow-origin']) assert.equal(P.isExposedResponseHeader(n), false, n);
 });
+
+// ---- detail de net-auth-failed ----
+const RD = 'https://abc.chromiumapp.org/net/m';
+const ST = 'STATE-DISTINCTIVE-123', TK = 'TOKEN-DISTINCTIVE-456';
+const authFail = (ret) => { try { P.parseAuthResult(ret, RD, ST); } catch (e) { return e; } assert.fail('no lanzó'); };
+
+test('parseAuthResult: cada rechazo lleva su detail fijo y nada secreto', () => {
+  const cases = [
+    [`https://otro.example/x#token=${TK}&state=${ST}`, 'bad-redirect'],
+    [`${RD}?q=1#token=${TK}&state=${ST}`, 'bad-redirect'],
+    [`${RD}#token=${TK}&state=otro`, 'state-mismatch'],
+    [`${RD}#error=SECRET-SITE-TEXT&state=${ST}`, 'provider-error'],
+    [`${RD}#token=${TK}&token_type=mac&state=${ST}`, 'bad-token-type'],
+    [`${RD}#state=${ST}`, 'no-token'],
+    [`${RD}#token=a%20b&state=${ST}`, 'no-token'],
+  ];
+  for (const [ret, detail] of cases) {
+    const e = authFail(ret);
+    assert.equal(e.message, 'net-auth-failed');
+    assert.equal(e.detail, detail);
+    for (const bad of [TK, ST, 'SECRET-SITE-TEXT', 'otro.example', '#']) assert.ok(!e.message.includes(bad) && !e.detail.includes(bad), bad);
+  }
+  const c = authFail(`${RD}#error=access_denied&state=${ST}`);
+  assert.equal(c.message, 'net-auth-cancelled');
+  assert.equal(c.detail, undefined);
+});
+
+test('sanitizeChromeMessage: URL y tiras largas fuera, tope de 160, vacío = unknown', () => {
+  const f = P.sanitizeChromeMessage;
+  assert.equal(f('Authorization page could not be loaded.'), 'Authorization page could not be loaded.');
+  const r = f('Failed https://x.example/cb#token=abc and AAAAAAAAAAAAAAAAAAAAAAAA ok');
+  assert.equal(r, 'Failed […] and [described] ok'.replace('[described]', '[…]'));
+  assert.ok(!r.includes('x.example') && !r.includes('AAAA'));
+  assert.equal(f('a b '.repeat(100)).length <= 160, true);
+  assert.equal(f('\u00e9\u0001\n  '), 'unknown');
+  assert.equal(f(undefined), 'unknown');
+});

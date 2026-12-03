@@ -58,9 +58,15 @@ export type NetErrorCode =
   | 'net-no-secret' | 'net-auth-busy' | 'net-auth-cancelled' | 'net-auth-failed';
 
 export class NetError extends Error {
-  constructor(readonly code: NetErrorCode, message?: string) {
+  /**
+   * Motivo corto y saneado de un fallo (p. ej. de `net-auth-failed`), solo para diagnóstico.
+   * Los módulos NO deben ramificar según él: sus valores pueden cambiar. Mira `code`.
+   */
+  readonly detail?: string;
+  constructor(readonly code: NetErrorCode, message?: string, detail?: string) {
     super(message ?? code);
     this.name = 'NetError';
+    if (typeof detail === 'string' && detail.length <= 200) this.detail = detail;
   }
 }
 
@@ -93,7 +99,8 @@ const NO_STUDIO_MSG = 'no hay Studio: no hay sesiones guardadas';
 const toNetError = (e: unknown): NetError => {
   if (e instanceof NetError) return e;
   const m = e instanceof Error ? e.message : String(e);
-  return new NetError(CODES.includes(m) ? (m as NetErrorCode) : 'net-failed');
+  const d = (e as { detail?: unknown } | null)?.detail;
+  return new NetError(CODES.includes(m) ? (m as NetErrorCode) : 'net-failed', undefined, typeof d === 'string' ? d : undefined);
 };
 
 /** Valida y normaliza una petición. Pura: no toca la red. `network` son los hosts que declara el módulo. */

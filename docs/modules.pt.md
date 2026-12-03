@@ -166,6 +166,12 @@ empacotados junto; o `habbui build` para com um erro se algum não puder ser (e 
 invisíveis; o `habbui build` já o executa (`--no-check` o ignora). Os comentários normais, inclusive JSDoc, não vão para o arquivo compilado (o esbuild só mantém `/*! … */`, `@license` e `@preserve`): escreva como `/*! … */` os que o revisor deve ver. A revisão do Market tem a última palavra. O esbuild é
 uma dependência opcional (peer): o SDK não tem dependências em tempo de execução.
 
+## Sessões (`ctx.net.authorize`)
+
+Quando um módulo entra em um site com `ctx.net.authorize`, o Studio guarda o token no seu cofre. Se o login falhar, o `NetError` (`net-auth-failed`) traz um `detail` curto com o motivo; use-o para diagnosticar, nunca para ramificar.
+
+Para donos de sites: alguns builds do Chromium (Ungoogled Chromium) voltam para `https://<id-da-extensão>.ch40m1umapp.qjz9zk/…` em vez de `https://<id-da-extensão>.chromiumapp.org/…`, então um site que valida `redirect_uri` deve aceitar os dois para os ids de extensão em que confia.
+
 ## Painéis de módulo
 
 Os painéis criados com `ctx.ui.panel()` vêm com:
