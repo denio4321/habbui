@@ -19,7 +19,8 @@ import { register } from '../overlay/registry';
 import { DomLayer } from '../overlay/dom-layer';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
 import { findClientWindow } from './bridge';
-import { flashStageOf, pixiAppOf } from './capture';
+import { clientRootOf, flashStageOf, pixiAppOf } from './capture';
+import { AvatarLocator, type RoomAvatar, type AvatarsStatus } from './avatars';
 import { mergeTransform, offsetPx, scaleAround, globalToLocalDelta, isIdentity, FrameUndo, type ObjectTransform, type ObjectTransformHandle } from './transform';
 
 type Any = any;
@@ -167,10 +168,12 @@ export class HabboRoom {
   #cache: Snapshot | null = null;
   #transforms = new Map<string, { id: string; t: ObjectTransform }>();
   #undo = new FrameUndo();
+  #avatars: AvatarLocator;
 
   private constructor(win: Any, target: PixiTarget) {
     this.win = win;
     this.target = target;
+    this.#avatars = new AvatarLocator({ win, root: () => clientRootOf(win), scene: () => this.mainScene(), objects: () => this.objects() });
     // Se registra antes que cualquier onFrame: cada fotograma empieza con la caché invalidada.
     this.#off = target.beforeRender(() => { this.#frame++; this.#applyTransforms(); this.#tick(); });
   }
@@ -301,6 +304,15 @@ export class HabboRoom {
     const snap = this.#snapshot(scene);
     return snap ? this.#view(snap, String(id)) : undefined;
   }
+
+  /** Avatares de la sala con su índice y, si se alcanzan los datos de la sesión, nombre y figura. `[]` hasta localizarlos (la búsqueda va en segundo plano). */
+  avatars(): RoomAvatar[] { return this.#avatars.avatars(); }
+
+  /** Un avatar por el id de su vista (el de `objects()`). */
+  avatar(id: string): RoomAvatar | null { return this.#avatars.avatar(id); }
+
+  /** Estado de la localización de avatares, para diagnóstico. */
+  avatarsStatus(): AvatarsStatus { return this.#avatars.avatarsStatus(); }
 
   /** Llama a cb con los objetos de la sala en cada fotograma (antes de pintar). */
   onFrame(cb: (objects: RoomObjectView[], room: HabboRoom) => void): () => void {
@@ -453,6 +465,7 @@ export class HabboRoom {
 
   dispose() {
     this.#off();
+    this.#avatars.dispose();
     this.clearTransforms();
     for (const o of [...this.#overlays]) o.destroy();
     this.#dom?.destroy();

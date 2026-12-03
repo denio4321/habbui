@@ -15,6 +15,7 @@
 import { Emitter } from './protocol/emitter';
 import { Extension } from './client/extension';
 import { HabboRoom, type Overlay, type OverlayContent, type OverlayOptions, type OverlayTarget, type DrawContext, type RoomObjectView } from './client/room';
+import type { RoomAvatar, AvatarsStatus } from './client/avatars';
 import type { ObjectTransform, ObjectTransformHandle } from './client/transform';
 import type { PacketInfoJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
@@ -78,6 +79,10 @@ export interface ScopedRoom {
   readonly raw: HabboRoom;
   objects(): RoomObjectView[];
   object(id: string | number): RoomObjectView | undefined;
+  /** Avatares de la sala con su índice y, si están disponibles, nombre y figura. `[]` hasta localizarlos. */
+  avatars(): RoomAvatar[];
+  avatar(id: string): RoomAvatar | null;
+  avatarsStatus(): AvatarsStatus;
   overlay(target: OverlayTarget, content: OverlayContent, opts?: OverlayOptions): Overlay;
   renderOnObject(id: string | number, draw: (ctx: DrawContext) => void, opts?: OverlayOptions): Overlay;
   renderOnSprite(sprite: OverlayTarget, draw: (ctx: DrawContext) => void, opts?: OverlayOptions): Overlay;
@@ -259,6 +264,11 @@ const recUrl = (rec: InstalledModule) => rec.url ?? (/^https:\/\//.test(rec.orig
 const URL_MSG = 'La URL tiene que empezar por https:// y no llevar usuario ni contraseña.';
 
 /** URL https sin usuario, contraseña ni fragmento, con el `href` que resuelve WHATWG URL. `undefined` si no cumple. */
+/** Los tres métodos de avatares de `ctx.room`: delegan en la sala. */
+export function avatarApi(room: Pick<HabboRoom, 'avatars' | 'avatar' | 'avatarsStatus'>): Pick<ScopedRoom, 'avatars' | 'avatar' | 'avatarsStatus'> {
+  return { avatars: () => room.avatars(), avatar: (id) => room.avatar(id), avatarsStatus: () => room.avatarsStatus() };
+}
+
 export function normalizeModuleUrl(u: unknown): string | undefined {
   if (typeof u !== 'string') return undefined;
   let url: URL;
@@ -523,6 +533,7 @@ export class ModuleManager extends Emitter {
         raw: room,
         objects: () => room.objects(),
         object: (oid) => room.object(oid),
+        ...avatarApi(room),
         overlay: (t, c, o) => { const ov = room.overlay(t, c, o); return track(ov, () => ov.destroy()); },
         renderOnObject: (oid, d, o) => { const ov = room.renderOnObject(oid, d, o); return track(ov, () => ov.destroy()); },
         renderOnSprite: (s, d, o) => { const ov = room.renderOnSprite(s, d, o); return track(ov, () => ov.destroy()); },

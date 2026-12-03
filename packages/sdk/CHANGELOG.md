@@ -14,6 +14,7 @@
   checks, `assembleModule`). Neither is part of any browser entry or of Studio.
 - Docs: modules guide section on writing a module in several files or TypeScript (en, es, pt).
 - `NetError.detail` (optional, read-only string): a short sanitized diagnostic reason, set by Studio on `net-auth-failed`. Modules must not branch on it. Values: `state-expired`, `bad-redirect`, `state-mismatch`, `provider-error`, `bad-token-type`, `no-token`, `nonstandard-redirect-domain`, or `chrome: <sanitized message>`. It never contains the token, the `state` or any URL.
+- New `HabboRoom.avatars()`, `avatar(id)` and `avatarsStatus()`, and the same on `ctx.room`: the room's avatars with their room index and, when available, name and figure.
 
 ## 0.4.1
 

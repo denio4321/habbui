@@ -12,6 +12,9 @@ export type { ExtensionInfo, ExtensionOptions } from './extension';
 export { loadSulekPacketInfo, parseSulek, SULEK_API_URL } from './remote-names';
 export type { TextFetch, RemoteNamesOptions } from './remote-names';
 export { HabboRoom } from './room';
+/** @internal Para pruebas: usa `HabboRoom.avatars()`. */
+export { AvatarLocator } from './avatars';
+export type { RoomAvatar, AvatarsStatus, AvatarState } from './avatars';
 export type {
   RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, LabelContent, OverlayOptions, Placement, Overlay, DrawContext, Box,
 } from './room';
