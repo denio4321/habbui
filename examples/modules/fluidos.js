@@ -5,6 +5,7 @@
 // https://habbui.deniolabs.dev/modules/fluidos.js).
 //
 // Uso: Mayús + clic (o arrastrar) sobre el suelo aplica la herramienta elegida del panel.
+// Con «Ver rejilla», un punto magenta en una esquina de la rejilla se arrastra para encajarla en el suelo (flechas: 1 px).
 // El mapa de alturas lo manda el servidor al entrar en la sala: si el panel dice que aún no lo ha visto,
 // sal de la sala y vuelve a entrar.
 //
@@ -1418,6 +1419,25 @@ function makePure() {
 
   /** Un pointerdown con Mayús sobre el lienzo arma la herramienta aunque no haya llegado el keydown de Mayús. */
   const pointerArm = (e, onCanvas) => e.type === 'pointerdown' && e.button === 0 && !!onCanvas && e.shiftKey === true;
+  /**
+   * Baldosa de agarre de la rejilla: la abierta con menor x+y (esquina del fondo, empate: menor x) cuyo vértice superior cae dentro de
+   * `box` ({x0,y0,x1,y1}, coordenadas de la capa) encogida `margin`. Si ninguna cae dentro, la de vértice más cercano al centro.
+   * Sin `box`, la de menor x+y.
+   */
+  function gripTile(W, H, isOpen, vertex, box, margin) {
+    const m = margin || 0;
+    const b = box ? { x0: box.x0 + m, y0: box.y0 + m, x1: box.x1 - m, y1: box.y1 - m } : null;
+    const cx = b ? (box.x0 + box.x1) / 2 : 0, cy = b ? (box.y0 + box.y1) / 2 : 0;
+    let best = null, near = null, nearD = Infinity;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!isOpen(x, y)) continue;
+      const v = vertex(x, y);
+      const inside = !b || (v.x >= b.x0 && v.x <= b.x1 && v.y >= b.y0 && v.y <= b.y1);
+      if (inside && (!best || x + y < best.x + best.y || (x + y === best.x + best.y && x < best.x))) best = { x, y };
+      if (b) { const d = (v.x - cx) ** 2 + (v.y - cy) ** 2; if (d < nearD) { nearD = d; near = { x, y }; } }
+    }
+    return best || near;
+  }
   /** Si Mayús se armó por puntero, se suelta en cuanto un evento llega sin shiftKey (y no hay gesto en curso). */
   const shiftRelease = (e, byPointer, busy) => !!byPointer && !busy && !e.shiftKey;
   /** Píxeles de líquido (grosor ≥ T0 tras el desenfoque) de un conjunto de puntos de pantalla; para calibrar y probar. */
@@ -1503,7 +1523,7 @@ function makePure() {
   }
 
   return {
-    SNAP_STEAM, snapLayout, snapViews, packSnapshot, interpSnap, applyCmd, workerMain, workerSource, SimBase, LocalSim, WorkerSim, shadeTable, TQN, makeKernel, splatK, STONE, ADAPT, adaptInit, adaptStep, kindField, kindNorms, composeKinds, pickKind, fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
+    SNAP_STEAM, snapLayout, snapViews, packSnapshot, interpSnap, applyCmd, workerMain, workerSource, SimBase, LocalSim, WorkerSim, shadeTable, TQN, makeKernel, splatK, STONE, ADAPT, adaptInit, adaptStep, kindField, kindNorms, composeKinds, pickKind, fitFloorTiles, pickCalibration, ORDER_MARGIN, bandZ, eraserZ, eraserObjects, drawOrder, foamWeight, isSpray, chooseIdMode, matchByPosition, pointerArm, shiftRelease, gripTile, splat, blur121, detectUsers, tileContains, estimateFloor, BAND_U, particleU, bandIndex, bandKeyY, RENDER, liquidCoverage, BODY, ZK, TW, TH, FOOT_DY, KINDS, PH, PS, RP, REST, KIND_PARAMS, Water,
     detectHeightMap, detectHeightMapUpdate, detectFloorMap, detectUserUpdate, updateShape, heightOf,
     project, unproject, pickTile, floorExtents, fitFloor, fitAvatars, median,
     selectErasers, sceneSignature, groupByObject, wantsObject, isWallSprite, particleKey, avatarPos, invMat, mulMat,
@@ -1516,7 +1536,7 @@ const FLUIDOS_DEF = {
   id: 'fluidos',
   name: 'Fluidos',
   description: 'Agua, lava y slime hechos de partículas: llenan la sala, caen por las escaleras y rodean muebles y avatares. Solo lo ves tú.',
-  version: '2.0.9',
+  version: '2.1.0',
   author: 'Habbui',
 
   setup(ctx) {
@@ -1524,6 +1544,7 @@ const FLUIDOS_DEF = {
     const { h } = ctx.ui;
     const ui = ctx.ui.raw;
     const room = ctx.room.raw;
+    const canDrag = typeof ctx.room.drag === 'function';     // Studio antiguo: sin asa, quedan las flechas del panel
     const target = room.target;
     const { HDirection } = Habbui;
     const frame = ui.dom.frame;
@@ -1757,6 +1778,7 @@ const FLUIDOS_DEF = {
 
     // ---------------------------------------------------------------- Pixi
     let steamG = null;
+    let gripG = null, grip = null, gripStart = null;
     let root = null, gridG = null, hoverG = null, fxG = null, gClassWarn = 0, lastClassTry = 0;
     let waterScene = null, outSprite = null, rt = null, rtMode = false;
     let Sprite = null, Texture = null, tmpMat = null;
@@ -1792,6 +1814,29 @@ const FLUIDOS_DEF = {
         } catch (err) { rtMode = false; ctx.log('sin render a textura: el agua se pinta sin oclusión por borrado', err); }
         terrainDirty = true;
       }
+      if (canDrag && (!gripG || gripG.destroyed)) {
+        const GC = target.classes(true).graphics;
+        gripG = new GC(); gripG.label = 'habbui:fluidos-asa'; gripG.zIndex = 1e9;
+        gripG.eventMode = 'none';       // da igual: ctx.room.drag no usa los eventos de Pixi
+        gripG.visible = false;
+        grip?.destroy();
+        grip = ctx.room.drag(gripG, {
+          pad: 6,
+          onStart: () => { gripStart = { x: nudge.x, y: nudge.y }; },
+          onMove: (d) => gripStart && setNudgeTo(gripStart.x + d.dx, gripStart.y + d.dy, false),       // en vivo, sin escribir en storage
+          onEnd: (d) => {
+            const s0 = gripStart; gripStart = null;
+            if (!s0) return;
+            if (d.cancelled) setNudgeTo(s0.x, s0.y, false); else setNudgeTo(s0.x + d.dx, s0.y + d.dy);   // se guarda al soltar
+          },
+          onKey: (e) => {
+            const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+            if (!k) return false;
+            const n = e.shiftKey ? 10 : 1; setNudge(k[0] * n, k[1] * n); return true;
+          },
+        });
+      }
+      if (gripG && gripG.parent !== root) root.addChild(gripG);
       if (root.parent !== layer) { layer.addChildAt(root, 0); layer.addChildAt(fxG, 1); layer.addChildAt(steamG, 2); }
       // rejilla y cursor de depuración dentro de la raíz con zIndex muy bajo: quedan por debajo del agua y de las copias de muebles
       if (gridG.parent !== root) { gridG.zIndex = -1e9; hoverG.zIndex = -1e9 + 1; root.addChild(gridG); root.addChild(hoverG); }
@@ -1955,11 +2000,12 @@ const FLUIDOS_DEF = {
       diag.dOx = diag.dOy = NaN;
       ctx.ui.toast('Calibrando de nuevo');
     }
-    function setNudge(dx, dy) {
-      nudge.x = dx === 0 && dy === 0 ? 0 : nudge.x + dx; nudge.y = dx === 0 && dy === 0 ? 0 : nudge.y + dy;
-      ctx.storage.set('nx', nudge.x); ctx.storage.set('ny', nudge.y);
+    function setNudgeTo(x, y, persist = true) {
+      nudge.x = Math.round(x); nudge.y = Math.round(y);
+      if (persist) { ctx.storage.set('nx', nudge.x); ctx.storage.set('ny', nudge.y); }
       lastDiagText = '';
     }
+    function setNudge(dx, dy) { if (dx === 0 && dy === 0) setNudgeTo(0, 0); else setNudgeTo(nudge.x + dx, nudge.y + dy); }
 
     // ---------------------------------------------------------------- agua: pantalla de fluido en píxeles
     // Las partículas se reparten en bandas por profundidad (y de pantalla de su baldosa en el suelo). Cada banda tiene su lienzo:
@@ -2318,13 +2364,44 @@ const FLUIDOS_DEF = {
       eraserPool.length = 0;
       disposeBands();
       outSprite?.destroy(); rt?.destroy(true); waterScene?.destroy();
-      for (const g of [root, gridG, hoverG, fxG, steamG]) { if (g && !g.destroyed) { g.parent?.removeChild(g); g.destroy(); } }
-      root = gridG = hoverG = fxG = steamG = outSprite = rt = waterScene = null;
+      grip?.destroy(); grip = null; gripStart = null;
+      for (const g of [gripG, root, gridG, hoverG, fxG, steamG]) { if (g && !g.destroyed) { g.parent?.removeChild(g); g.destroy(); } }
+      gripG = root = gridG = hoverG = fxG = steamG = outSprite = rt = waterScene = null;
     });
 
     // ---------------------------------------------------------------- rejilla, marcas y cursor (Graphics planos de depuración)
     let view = { ox: 0, oy: 0, s: 1, p0x: 0, p0y: 0, ls: 1 };
     function diamond(g, cx, ty, Ws, Hs) { g.moveTo(cx, ty).lineTo(cx + Ws, ty + Hs).lineTo(cx, ty + 2 * Hs).lineTo(cx - Ws, ty + Hs).closePath(); }
+
+    // Asa de la rejilla: un vértice real de la rejilla (esquina del fondo, o la más cercana a la vista si esa queda fuera de pantalla).
+    // Solo se ve con «Ver rejilla»: sin rejilla no hay nada con lo que juzgar el ajuste. Un juego de ventana encima podría quedar
+    // bajo la pulsación; se acepta (el asa es pequeña y está al fondo).
+    let gripKey = '', gripT = null;
+    function drawGrip(layer) {
+      if (!gripG || gripG.destroyed) return;
+      const show = !!(grip && cfg.grid && geo && wt);
+      gripG.visible = show;
+      if (!show) { gripKey = ''; return; }
+      const { ox, oy, s, ls } = view, Ws = P.TW * s, Hs = P.TH * s, Zs = geo.zk * s;
+      const vertex = (x, y) => ({ x: ox + (x - y) * Ws, y: oy + (x + y) * Hs - wt.top[y * wt.W + x] * Zs });
+      if (!grip.dragging || !gripT) {        // durante el arrastre la baldosa se congela: el asa sigue bajo el puntero
+        let box = null;
+        const sc = target.renderer?.screen;
+        if (sc && layer) { const a = layer.toLocal({ x: 0, y: 0 }), b = layer.toLocal({ x: sc.width, y: sc.height }); box = { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) }; }
+        gripT = P.gripTile(wt.W, wt.H, (x, y) => wt.floor[y * wt.W + x] >= 0, vertex, box, 16 * ls);
+      }
+      if (!gripT) { gripG.visible = false; gripKey = ''; return; }
+      const v = vertex(gripT.x, gripT.y), act = grip.active;
+      const key = `${v.x.toFixed(1)},${v.y.toFixed(1)},${ls.toFixed(4)},${gripT.x},${gripT.y},${act}`;
+      if (key === gripKey) return;
+      gripKey = key;
+      const k = ls;
+      gripG.clear();
+      gripG.circle(v.x, v.y, 9 * k).fill({ color: 0x0d1240, alpha: 1 });
+      gripG.circle(v.x, v.y, 7 * k).fill({ color: 0xff2bd6, alpha: 1 });
+      gripG.moveTo(v.x - 4 * k, v.y).lineTo(v.x + 4 * k, v.y).moveTo(v.x, v.y - 4 * k).lineTo(v.x, v.y + 4 * k).stroke({ width: 1.5 * k, color: 0xffffff, alpha: 1 });
+      if (act) gripG.circle(v.x, v.y, 12 * k).stroke({ width: 1.5 * k, color: 0xffffff, alpha: 1 });
+    }
 
     function drawGrid() {
       gridG.clear();
@@ -2428,11 +2505,11 @@ const FLUIDOS_DEF = {
       const now = performance.now();
       const dtReal = Math.min(0.1, (now - lastT) / 1000);
       lastT = now;
-      if (!map || !wt) { status(now); return; }
+      if (!map || !wt) { if (gripG && !gripG.destroyed) gripG.visible = false; status(now); return; }
       const layer = room._pixiLayer();
       if (!layer || !ensureGraphics(layer)) { status(now); return; }
       let geoChanged = calibrate(now);
-      if (!geo) { root.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); status(now); return; }
+      if (!geo) { root.visible = false; if (gripG) gripG.visible = false; gridG.clear(); hoverG.clear(); fxG.clear(); status(now); return; }
 
       const p0 = layer.toLocal({ x: 0, y: 0 }), p1 = layer.toLocal({ x: 1, y: 0 });
       const ls = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
@@ -2471,6 +2548,7 @@ const FLUIDOS_DEF = {
       } else if (!has || !bandInfos.length) { if (outSprite) outSprite.visible = false; }
 
       if (geoChanged || terrainDirty || gridDirty) { drawGrid(); gridDirty = false; hoverDirty = true; }
+      drawGrip(layer);
       terrainDirty = false;
       const hk = shift && hoverTile ? `${hoverTile.x},${hoverTile.y},${cfg.mode},${cfg.type}` : '';
       if (hoverDirty || hk !== hoverKey || geoChanged) { hoverKey = hk; hoverDirty = false; drawHover(); }
@@ -2536,6 +2614,7 @@ const FLUIDOS_DEF = {
 
     let shiftByPointer = false;
     function onPointer(e) {
+      if (grip && grip.dragging) return;                 // el asa tiene el gesto
       if (P.shiftRelease(e, shiftByPointer, dragging || swallowClick)) { shiftByPointer = false; setShift(false); }
       if (e.type === 'pointermove') {
         if (e.target === target.canvas || dragging) hoverTile = pickAt(e);
@@ -2545,6 +2624,7 @@ const FLUIDOS_DEF = {
       if (e.type === 'pointerdown') {
         swallowClick = false;
         if (!shift || e.button !== 0 || e.target !== target.canvas) { sync(); return; }
+        if (grip && grip.hits(e.clientX, e.clientY)) { sync(); return; }     // sin stop: la pulsación es del asa
         const t = pickAt(e);
         if (!t) return;
         dragging = true; swallowClick = true; lastCell = '';
@@ -2570,6 +2650,7 @@ const FLUIDOS_DEF = {
     // Un pointerdown con shiftKey arma la herramienta aunque el keydown de Mayús no haya llegado (entrada enfocada, automatización).
     const onArm = (e) => {
       if (listening || !P.pointerArm(e, e.target === target.canvas)) return;
+      if (grip && grip.hits(e.clientX, e.clientY)) return;
       shiftByPointer = !shift; setShift(true); onPointer(e);
     };
     win.addEventListener('pointerdown', onArm, true);
@@ -2638,9 +2719,13 @@ const FLUIDOS_DEF = {
       h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-dots', class: 'pi-muted' }, 'Ver partículas (depuración)'), dotsIn),
       h('div', { class: 'pi-row', style: 'margin-top:4px' }, h('label', { for: 'fl-solid', class: 'pi-muted' }, 'Furnis sólidos (el agua los rodea y los salta)'), solidIn),
       h('div', { class: 'fl-tabs', style: 'margin-top:8px' }, h('button', { class: 'fl-tab', type: 'button', onclick: () => recalibrate() }, 'Calibrar'),
-        nb('◀', -1, 0, 'Mover 1 px a la izquierda'), nb('▶', 1, 0, 'Mover 1 px a la derecha'), nb('▲', 0, -1, 'Mover 1 px arriba'), nb('▼', 0, 1, 'Mover 1 px abajo'), nb('0', 0, 0, 'Quitar el ajuste manual')),
+        ...(canDrag
+          ? [h('button', { class: 'fl-tab', type: 'button', title: 'Quitar el ajuste manual', 'aria-label': 'Quitar el ajuste manual', onclick: () => setNudge(0, 0) }, 'Quitar ajuste')]
+          : [nb('◀', -1, 0, 'Mover 1 px a la izquierda'), nb('▶', 1, 0, 'Mover 1 px a la derecha'), nb('▲', 0, -1, 'Mover 1 px arriba'), nb('▼', 0, 1, 'Mover 1 px abajo'), nb('0', 0, 0, 'Quitar el ajuste manual')])),
       h('div', { class: 'pi-muted', style: 'font-size:11.5px;margin-top:8px;line-height:1.45' },
-        'Mayús + clic (o arrastrar) sobre el suelo usa la herramienta. Fuente y Desagüe: otra vez sobre la misma baldosa la quita. Solo lo ves tú.'),
+        canDrag
+          ? 'Mayús + clic (o arrastrar) sobre el suelo usa la herramienta. Con «Ver rejilla», arrastra el punto magenta para encajar la rejilla en el suelo; tras tocarlo, las flechas lo mueven 1 px (Mayús: 10 px) y Esc lo suelta. Fuente y Desagüe: otra vez sobre la misma baldosa la quita. Solo lo ves tú.'
+          : 'Mayús + clic (o arrastrar) sobre el suelo usa la herramienta. Fuente y Desagüe: otra vez sobre la misma baldosa la quita. Solo lo ves tú.'),
       diagEl,
     );
 

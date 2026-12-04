@@ -157,3 +157,80 @@ test('caché de borradores: con la escena quieta no se vuelve a agrupar; si algo
   t.frame(2);
   assert.ok(t.stats.boundsReads > reads, 'se vuelve a agrupar cuando la firma cambia');
 });
+
+// ------------------------------------------------------------------ asa de la rejilla (ctx.room.drag)
+const texts = (t) => { const out = []; const f = (n) => { if (typeof n === 'string') { out.push(n); return; } for (const c of n?.children ?? []) f(c); }; f(t.panelBody()); return out; };
+
+test('asa: sin ctx.room.drag el panel conserva ◀ y 0; con él, solo «Quitar ajuste»', () => {
+  const a = setup(); a.frame(2);
+  assert.ok(texts(a).includes('◀') && texts(a).includes('0') && !texts(a).includes('Quitar ajuste'));
+  assert.equal(a.drags.length, 0);
+  const b = setup({ drag: true }); b.frame(2);
+  assert.ok(!texts(b).includes('◀') && texts(b).includes('Quitar ajuste'));
+});
+
+test('asa: registrada pero oculta con la rejilla apagada; visible al encenderla; Calibrar no la enciende', () => {
+  const t = setup({ drag: true });
+  t.frame(5);
+  assert.equal(t.drags.length, 1);
+  const g = t.drags[0].node;
+  assert.equal(g.visible, false);
+  t.click('Calibrar'); t.frame(5);
+  assert.equal(g.visible, false);
+  t.toggle('fl-grid'); t.frame(2);
+  assert.equal(g.visible, true);
+  assert.equal(g.label, 'habbui:fluidos-asa');
+});
+
+test('asa: arrastrar mueve el ajuste en vivo y lo guarda solo al soltar; cancelar lo restaura', () => {
+  const t = setup({ drag: true });
+  t.frame(5);
+  const d = t.drags[0].opts, nx = () => t.storageSets.filter(([k]) => k === 'nx').length;
+  const base = nx();
+  d.onStart({});
+  d.onMove({ dx: 3.4, dy: -2.6 }); t.frame(20);
+  assert.match(t.diag(), /ajuste manual 3,-3/);
+  assert.equal(nx(), base, 'sin escrituras en storage durante el arrastre');
+  d.onEnd({ cancelled: false, dx: 3.4, dy: -2.6 });
+  assert.deepEqual(t.storageSets.filter(([k]) => k === 'nx' || k === 'ny').slice(-2), [['nx', 3], ['ny', -3]]);
+  d.onStart({}); d.onMove({ dx: 10, dy: 10 });
+  d.onEnd({ cancelled: true, dx: 10, dy: 10 }); t.frame(20);
+  assert.match(t.diag(), /ajuste manual 3,-3/);
+});
+
+test('asa: flechas ±1 (Mayús ±10), otras teclas no se consumen, «Quitar ajuste» vuelve a 0', () => {
+  const t = setup({ drag: true });
+  t.frame(5);
+  const d = t.drags[0].opts;
+  assert.equal(d.onKey({ key: 'ArrowRight' }), true); t.frame(20);
+  assert.match(t.diag(), /ajuste manual 1,0/);
+  assert.equal(d.onKey({ key: 'ArrowUp', shiftKey: true }), true); t.frame(20);
+  assert.match(t.diag(), /ajuste manual 1,-10/);
+  assert.equal(d.onKey({ key: 'a' }), false);
+  t.click('Quitar ajuste'); t.frame(20);
+  assert.match(t.diag(), /ajuste manual 0,0/);
+});
+
+test('asa: una pulsación con Mayús sobre el asa no vierte; en otro sitio sí', () => {
+  const on = setup({ drag: true, dragHits: true }); on.frame(5);
+  const px = on.g.ox, py = on.g.oy + 5 * 16;
+  on.fire('pointerdown', { button: 0, shiftKey: true, target: on.CANVAS, clientX: px, clientY: py });
+  on.frame(300);
+  on.fire('pointerup', { button: 0, shiftKey: true, target: on.CANVAS, clientX: px, clientY: py });
+  on.frame(30);
+  assert.equal(on.stats.renders.length, 0, 'sin partículas');
+  const off = setup({ drag: true, dragHits: false }); off.frame(5);
+  off.fire('pointerdown', { button: 0, shiftKey: true, target: off.CANVAS, clientX: px, clientY: py });
+  off.frame(300);
+  off.fire('pointerup', { button: 0, shiftKey: true, target: off.CANVAS, clientX: px, clientY: py });
+  off.frame(30);
+  assert.ok(off.stats.renders.length > 0, 'fuera del asa vierte');
+});
+
+test('asa: al apagar el módulo se destruye y no se escribe en sprites del cliente', () => {
+  const t = setup({ drag: true });
+  t.frame(5); t.toggle('fl-grid'); t.frame(5);
+  for (const f of t.cleanups.slice().reverse()) f();
+  assert.equal(t.drags[0].destroyed, true);
+  assert.deepEqual(t.writes, []);
+});

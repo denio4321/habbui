@@ -940,3 +940,18 @@ test('partículas dormidas: lo quieto no se resuelve y no se mueve; lo cercano a
   run(v, 3);
   assert.ok(v.maxZ() < 1.0);
 });
+
+// ------------------------------------------------------------------ gripTile
+test('gripTile: esquina del fondo, respeta el cuadro, alternativa más cercana y sin cuadro', () => {
+  const W = 6, H = 5, open = (x, y) => !(x === 0 && y === 0), v = (x, y) => ({ x: 300 + (x - y) * 32, y: 50 + (x + y) * 16 });
+  assert.deepEqual(P.gripTile(W, H, open, v, null, 0), { x: 0, y: 1 });                     // x+y mínimo, empate: menor x
+  assert.deepEqual(P.gripTile(W, H, open, v, { x0: 0, y0: 0, x1: 1000, y1: 1000 }, 16), { x: 0, y: 1 });
+  // la esquina queda fuera (y < 100): elige la abierta de menor x+y cuyo vértice sí entra
+  const g = P.gripTile(W, H, open, v, { x0: 0, y0: 100, x1: 1000, y1: 1000 }, 0);
+  assert.ok(v(g.x, g.y).y >= 100);
+  assert.equal(g.x + g.y, 4);
+  // ninguna dentro: la más cercana al centro
+  const n = P.gripTile(W, H, open, v, { x0: 0, y0: 2000, x1: 10, y1: 2010 }, 0);
+  assert.deepEqual(n, { x: 5, y: 4 });
+  assert.equal(P.gripTile(W, H, () => false, v, null, 0), null);
+});

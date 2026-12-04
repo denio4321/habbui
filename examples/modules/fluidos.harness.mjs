@@ -42,7 +42,7 @@ export function setup(opts = {}) {
     addChild(c) { c.parent = this; this.children.push(c); } addChildAt(c, i) { c.parent = this; this.children.splice(i, 0, c); }
     removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; } destroy() { this.destroyed = true; } }
   class Container extends Node_ {}
-  class Gfx extends Node_ { clear() { return this; } poly() { return this; } rect() { return this; } fill() { return this; } stroke() { return this; } moveTo() { return this; } lineTo() { return this; } closePath() { return this; } }
+  class Gfx extends Node_ { clear() { return this; } poly() { return this; } rect() { return this; } fill() { return this; } stroke() { return this; } moveTo() { return this; } circle() { return this; } lineTo() { return this; } closePath() { return this; } }
   class Tex { constructor() { this.source = { update() { stats.uploads++; }, resize: (w, h) => { this.source.w = w; this.source.h = h; } }; } static from(cv) { const t = new Tex(); t.cv = cv; return t; } destroy() { this.destroyed = true; } }
   class Spr extends Node_ { constructor(tex) { super(); this.texture = tex; this.anchor = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } }; } setFromMatrix(m) { this.m = { ...m }; } }
   const Mat = class { constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.tx = 0; this.ty = 0; } };
@@ -83,9 +83,10 @@ export function setup(opts = {}) {
     target: { canvas: CANVAS, renderer, classes: () => ({ graphics: Gfx, container: Container, sprite: Spr }), beforeRender: (cb) => { frameCb = cb; return () => {}; }, fromClient: (p) => p },
     _pixiLayer: () => layer, sprites, object: () => undefined, objects: () => [], pixiOf: () => null, mainScene: () => null,
   };
-  const ctx = { ext: { interceptAll: (d, f) => { pk = f; } }, room: { raw: room },
+  const drags = [], storageSets = [];
+  const ctx = { ext: { interceptAll: (d, f) => { pk = f; } }, room: { raw: room, ...(opts.drag ? { drag: (node, o) => { const d = { node, opts: o, enabled: true, active: false, dragging: false, destroyed: false, hits: () => !!opts.dragHits, destroy() { d.destroyed = true; } }; drags.push(d); return d; } } : {}) },
     ui: { h: (tag, props, ...ch) => { const e = new El(tag); e.props = props; if (props && 'checked' in props) e.checked = props.checked; e.children.push(...ch); return e; }, raw: { dom: { frame: new El('frame') } }, panel: () => { panelBody = new El('b'); return { root: new El('r'), body: panelBody }; }, toast() {} },
-    storage: { get: (k, f) => (opts.storage && k in opts.storage ? opts.storage[k] : f), set() {} }, log() {}, onCleanup: (f) => cleanups.push(f) };
+    storage: { get: (k, f) => (opts.storage && k in opts.storage ? opts.storage[k] : f), set: (k, v) => { storageSets.push([k, v]); } }, log() {}, onCleanup: (f) => cleanups.push(f) };
   floorNodes[0].texture = new Tex();
   writes.length = 0;                                                  // lo anterior es preparación de la prueba
   def.setup(ctx);
@@ -104,6 +105,6 @@ export function setup(opts = {}) {
   const click = (text) => { const find = (n) => { if (!n || typeof n === 'string') return null; if (n.children?.includes?.(text) && n.props?.onclick) return n; for (const c of n.children ?? []) { const r = find(c); if (r) return r; } return null; }; const b = find(panelBody); if (!b) throw new Error(`no hay botón ${text}`); b.props.onclick(); };
   const diag = () => { const f = (n) => { if (!n || typeof n === 'string') return null; if (n.props?.class === 'fl-diag') return n; for (const c of n.children ?? []) { const r = f(c); if (r) return r; } return null; }; return f(panelBody)?.textContent ?? ''; };
   const toggle = (id) => { const find = (n) => { if (!n || typeof n === 'string') return null; if (n.props?.id === id) return n; for (const c of n.children ?? []) { const r = find(c); if (r) return r; } return null; }; const e = find(panelBody); if (!e) throw new Error(`no hay casilla ${id}`); e.checked = !e.checked; e.props.onchange(); };
-  return { toggle, workers, ms: () => ({ main: mainMs, worker: workerMs }), revoked, frameCount: () => frames, diag, setSlow: (ms) => { slowMs = ms; }, click, waterScene: () => layer.children[0]?.children, stats, writes, fire, frame, cleanups, layer, CANVAS, g, recycledSet: (id) => { recycledId = id; }, tvA, tvB, wall, recycled, floorNodes, setNow: (v) => { now = v; }, now: () => now };
+  return { panelBody: () => panelBody, drags, storageSets, toggle, workers, ms: () => ({ main: mainMs, worker: workerMs }), revoked, frameCount: () => frames, diag, setSlow: (ms) => { slowMs = ms; }, click, waterScene: () => layer.children[0]?.children, stats, writes, fire, frame, cleanups, layer, CANVAS, g, recycledSet: (id) => { recycledId = id; }, tvA, tvB, wall, recycled, floorNodes, setNow: (v) => { now = v; }, now: () => now };
 }
 
