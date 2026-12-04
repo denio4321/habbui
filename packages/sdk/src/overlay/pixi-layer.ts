@@ -8,6 +8,9 @@ import type { Container } from 'pixi.js';
 import type { PixiTarget } from './target';
 import { destroyTree } from './destroy';
 
+/** Marca común a todas las copias del SDK: las capas que se mantienen encima no se adelantan entre ellas. */
+const ON_TOP = Symbol.for('habbui.pixiLayer.onTop');
+
 export interface PixiLayerOptions {
   label?: string;
   /** Mantener la capa como último hijo de la raíz en cada fotograma. Por defecto true. */
@@ -24,13 +27,20 @@ export class PixiLayer {
     c.label = opts.label ?? 'habbui:layer';
     c.zIndex = Number.MAX_SAFE_INTEGER;
     c.eventMode = 'passive';
+    c[ON_TOP] = opts.keepOnTop !== false;
     this.container = c;
 
     const ensure = () => {
       const root: any = target.stage;
       if (!root || c.destroyed) return;
+      if (c.parent !== root) { root.addChild(c); return; }
+      if (opts.keepOnTop === false) return;
+      // Basta con que solo haya capas hermanas por encima: moverse cambia la estructura y Pixi rehace las instrucciones.
       const kids = root.children;
-      if (c.parent !== root || (opts.keepOnTop !== false && kids[kids.length - 1] !== c)) root.addChild(c);
+      for (let i = kids.length - 1; i >= 0; i--) {
+        if (kids[i] === c) return;
+        if (!kids[i][ON_TOP]) { root.addChild(c); return; }
+      }
     };
     ensure();
     this.off = target.beforeRender(ensure);

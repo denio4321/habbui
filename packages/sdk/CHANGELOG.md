@@ -8,6 +8,7 @@
 - Fixed: keys typed into a text field inside a shadow root (such as Habbui's own DOM layer) are no longer taken by an active drag handle; Escape reaches the field.
 - Fixed: a module that focuses one of its fields from `onStart` keeps that focus.
 - New `onDeactivate(reason)` option for drag handles: called when the handle stops being the active control (Escape, a press elsewhere, the window losing focus, the object hidden or disabled). Returning `false` on Escape keeps it active. Not called on destroy.
+- Several `PixiLayer` instances kept on top of the same stage no longer swap places on every frame (each swap made Pixi rebuild the scene's render instructions). Layers keep their creation order.
 
 ## 0.4.2
 
