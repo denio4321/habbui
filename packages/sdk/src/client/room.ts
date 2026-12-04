@@ -265,19 +265,7 @@ export class HabboRoom {
 
   #spriteOf(flash: Any, pixi: Any = this.pixiOf(flash)): RoomSprite | null {
     if (!pixi || pixi.destroyed || !pixi.parent) return null;
-    let b: Box | null = null;
-    return {
-      flash, pixi,
-      identifier: String(flash?.identifier ?? ''),
-      tag: String(flash?.tag ?? ''),
-      get bounds() {
-        if (!b) {
-          b = ZERO;
-          try { const g = pixi.getBounds(); b = { x: g.x, y: g.y, width: g.width, height: g.height }; } catch { /* sin bounds */ }
-        }
-        return b;
-      },
-    };
+    return new SpriteImpl(flash, pixi);
   }
 
   #view(snap: Snapshot, id: string): RoomObjectView | undefined {
@@ -287,11 +275,7 @@ export class HabboRoom {
     if (!sprites) return undefined;
     const tags = [...new Set(sprites.map((s) => s.tag).filter(Boolean))];
     const kind = tags.includes('avatar') ? 'avatar' : tags.some((t) => t.startsWith('plane')) ? 'room' : 'object';
-    let b: Box | null = null;
-    v = {
-      id, kind, tags, sprites,
-      get bounds() { return (b ??= union(sprites.filter((s) => s.pixi.visible && s.bounds.width > 0).map((s) => s.bounds))); },
-    } as RoomObjectView;
+    v = new ViewImpl(id, kind, tags, sprites);
     snap.views.set(id, v);
     return v;
   }
@@ -706,6 +690,30 @@ export class OverlayImpl implements Overlay {
     if (c && !c.destroyed) destroyTree(c);
     this.element?.remove();
   }
+}
+
+// Clases en vez de literales con getter: V8 construye mucho más rápido las instancias (getter en el prototipo) y esto se hace por pieza y fotograma.
+class SpriteImpl implements RoomSprite {
+  readonly flash: Any; readonly pixi: Any; readonly identifier: string; readonly tag: string;
+  #b: Box | null = null;
+  constructor(flash: Any, pixi: Any) {
+    this.flash = flash; this.pixi = pixi;
+    this.identifier = String(flash?.identifier ?? '');
+    this.tag = String(flash?.tag ?? '');
+  }
+  get bounds(): Box {
+    if (!this.#b) {
+      this.#b = ZERO;
+      try { const g = this.pixi.getBounds(); this.#b = { x: g.x, y: g.y, width: g.width, height: g.height }; } catch { /* sin bounds */ }
+    }
+    return this.#b;
+  }
+}
+
+class ViewImpl implements RoomObjectView {
+  #b: Box | null = null;
+  constructor(readonly id: string, readonly kind: RoomObjectView['kind'], readonly tags: string[], readonly sprites: RoomSprite[]) {}
+  get bounds(): Box { return (this.#b ??= union(this.sprites.filter((s) => s.pixi.visible && s.bounds.width > 0).map((s) => s.bounds))); }
 }
 
 function union(boxes: Box[]): Box {
