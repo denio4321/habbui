@@ -111,6 +111,18 @@ function guard<T>(fn: () => T): T | undefined {
   try { return fn(); } catch (e) { try { console.error('[habbui] drag:', e); } catch { /* sin consola */ } return undefined; }
 }
 
+/** ¿a se pinta después (encima) que b? Por el orden en `children` del antepasado común (Pixi ya lo reordena con zIndex); sin él, null. */
+function above(a: any, b: any): boolean | null {
+  const pa: any[] = []; for (let n = a; n; n = n.parent) pa.push(n);
+  let cb = b, prevB: any = null;
+  while (cb && !pa.includes(cb)) { prevB = cb; cb = cb.parent; }
+  if (!cb) return null;
+  if (cb === a) return false;       // a contiene a b: el hijo va encima
+  if (prevB === null) return true;  // b contiene a a
+  const kids = cb.children;
+  return kids.indexOf(pa[pa.indexOf(cb) - 1]) > kids.indexOf(prevB);
+}
+
 interface H { node: Container; opts: DragOptions; enabled: boolean; handle: DragHandle }
 interface Drag { h: H; id: number; start: Point; last: DragInfo }
 
@@ -274,11 +286,15 @@ export class DragHub {
     });
   }
 
-  /** El asa más reciente que cae bajo el punto. `only`: probar solo ese. */
+  /** El asa que se pinta encima de las que caen bajo el punto (sin antepasado común, la registrada después). */
   #pick(p: Point, only?: H): H | null {
-    if (only) return this.#hitsHandle(only, p) ? only : null;
-    for (let i = this.#handles.length - 1; i >= 0; i--) if (this.#hitsHandle(this.#handles[i], p)) return this.#handles[i];
-    return null;
+    if (only) return this.#pick(p) === only ? only : null;
+    let best: H | null = null;
+    for (let i = this.#handles.length - 1; i >= 0; i--) {
+      const h = this.#handles[i];
+      if (this.#hitsHandle(h, p) && (!best || above(h.node, best.node) === true)) best = h;
+    }
+    return best;
   }
   #pickAt(cx: number, cy: number, only: H): H | null {
     const p = guard(() => this.#env.toGlobal(cx, cy));

@@ -430,3 +430,54 @@ test('rueda: durante un arrastre no se toca', () => {
   s.fire('pointerdown', { clientX: 5, clientY: 5 });
   assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, false); assert.equal(n, 0);
 });
+
+const tnode = (x, w, parent) => { const n = { destroyed: false, children: [], parent, getBounds: () => ({ x, y: 0, width: w, height: 50 }) }; parent?.children.push(n); return n; };
+
+test('solape: gana el que se pinta encima, no el registrado después', () => {
+  const s = setup(), root = { children: [] }, hit = [];
+  const A = tnode(0, 50, root), B = tnode(0, 50, root);
+  s.hub.add(B, { onStart: () => { hit.push('B'); } });
+  s.hub.add(A, { onStart: () => { hit.push('A'); } });   // registrado después, pero children = [A, B]: B se pinta encima
+  s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointerup');
+  root.children.reverse();                                 // [B, A]: ahora A encima
+  s.st.now += 2000; s.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.deepEqual(hit, ['B', 'A']);
+});
+
+test('solape: A registrado el último pero pintado debajo pierde', () => {
+  const s = setup(), root = { children: [] }, hit = [];
+  const A = tnode(0, 50, root), B = tnode(0, 50, root);
+  s.hub.add(A, { onStart: () => { hit.push('A'); } });
+  s.hub.add(B, { onStart: () => { hit.push('B'); } });
+  root.children.reverse();   // [B, A]: A encima, aunque B se registró después
+  s.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.deepEqual(hit, ['A']);
+});
+
+test('solape anidado, contenedor y sin antepasado común', () => {
+  const s = setup(), hit = [], root = { children: [] };
+  const C = tnode(0, 50, root), child = tnode(0, 50, C), sib = tnode(0, 50, root);
+  s.hub.add(child, { onStart: () => { hit.push('child'); } });
+  s.hub.add(sib, { onStart: () => { hit.push('sib'); } });
+  s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointerup');
+  s.st.now += 2000;
+  root.children.reverse();   // [sib, C]: el hijo de C pasa a estar encima de sib
+  s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointerup');
+  const t = setup(), h2 = [], parent = { children: [] };
+  const outer = tnode(0, 50, parent), inner = tnode(0, 50, outer);
+  t.hub.add(outer, { onStart: () => { h2.push('outer'); } }); t.hub.add(inner, { onStart: () => { h2.push('inner'); } });
+  t.hub.add(t.node(0, 0, 50, 50), { onStart: () => { h2.push('free'); } });   // sin antepasado: registrado después gana
+  t.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.deepEqual(hit, ['sib', 'child']); assert.deepEqual(h2, ['free']);
+  const u = setup(), h3 = [], p3 = { children: [] }, o3 = tnode(0, 50, p3), i3 = tnode(0, 50, o3);
+  u.hub.add(i3, { onStart: () => { h3.push('inner'); } }); u.hub.add(o3, { onStart: () => { h3.push('outer'); } });
+  u.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.deepEqual(h3, ['inner']);
+});
+
+test('hits: solo el asa que se llevaría la pulsación', () => {
+  const s = setup(), root = { children: [] };
+  const A = tnode(0, 50, root), B = tnode(0, 50, root);
+  const a = s.hub.add(A, {}), b = s.hub.add(B, {});
+  assert.equal(b.hits(5, 5), true); assert.equal(a.hits(5, 5), false);
+});

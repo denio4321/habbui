@@ -12,6 +12,7 @@
 - Drag handles: `cursor` now also accepts a CSS cursor keyword from `DRAG_CURSORS` (such as `'pointer'` or `'text'`) or a function `(point, pressed) => keyword`; other values are ignored. `cursor: false` is now respected while dragging too.
 - New `onHover(point | null)` option: the pointer moves over the topmost handle, or leaves it.
 - New `onWheel(event, point)` option: the wheel over the topmost handle that has it goes to the module and not to the game, unless it returns `false`.
+- When drag handles overlap, the one drawn on top now takes the press (it was the one registered last).
 
 ## 0.4.2
 
