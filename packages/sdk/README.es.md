@@ -134,7 +134,7 @@ room.onFrame((objects) => { /* antes de cada fotograma */ });
 | `offset` | Desplazamiento en píxeles. |
 | `zoom` | HTML: escalar con el zoom de la sala. |
 | `layer` | `'room'` (por defecto en etiquetas, imágenes y dibujos): con Pixi dentro de la sala, por debajo de las ventanas de Habbo y de los paneles de Habbui. `'dom'` (por defecto y única opción para HTML y paneles): capa HTML encima del canvas, por debajo de los paneles de Habbui pero por encima de las ventanas de Habbo. |
-| `redraw` | Dibujo: `'once'` (y al cambiar de tamaño) o `'frame'`. |
+| `redraw` | Dibujo: `'once'` (por defecto: la primera vez y al cambiar el tamaño del objetivo), `'frame'` (cada fotograma) o `'manual'` (la primera vez y con `overlay.redraw()`; para dibujos que no usan `width`/`height`, como una etiqueta sobre un avatar). |
 | `interactive` | `false` (por defecto, salvo paneles): solo visual, los clics pasan al juego y el texto no se selecciona. `true`: recibe ratón (en la capa de sala, con eventos de Pixi: `overlay.container.on('pointertap', …)`). |
 
 Los dibujos e imágenes de Pixi van **dentro de la sala** (encima de los furnis, debajo de las ventanas del juego). El

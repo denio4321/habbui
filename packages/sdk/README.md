@@ -136,7 +136,7 @@ room.onFrame((objects) => { /* before every frame */ });
 | `offset` | Offset in pixels. |
 | `zoom` | HTML: scale with the room zoom. |
 | `layer` | `'room'` (default for labels, images and drawings): drawn with Pixi inside the room, under Habbo's windows and Habbui's panels. `'dom'` (default and only option for HTML and panels): HTML layer above the canvas, under Habbui's panels but above Habbo's windows. |
-| `redraw` | Drawing: `'once'` (and on resize) or `'frame'`. |
+| `redraw` | Drawing: `'once'` (default: first time and when the target's size changes), `'frame'` (every frame) or `'manual'` (first time and on `overlay.redraw()`; for drawings that don't use `width`/`height`, such as a tag over an avatar). |
 | `interactive` | `false` (default, except panels): visual only, clicks go through to the game and text can't be selected. `true`: receives mouse input (in the room layer, through Pixi events: `overlay.container.on('pointertap', …)`). |
 
 Pixi drawings and images go **inside the room** (above the furni, below the game's windows). HTML and panels go in a

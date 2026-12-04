@@ -16,6 +16,7 @@
 import type { Container } from 'pixi.js';
 import { PixiTarget, type DiscoveredClasses } from '../overlay/target';
 import { register } from '../overlay/registry';
+import { destroyTree } from '../overlay/destroy';
 import { DomLayer } from '../overlay/dom-layer';
 import { DragHub, type DragHandle, type DragOptions } from '../overlay/drag';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
@@ -113,8 +114,9 @@ export interface OverlayOptions extends Placement {
    *   se puede seleccionar su texto.
    */
   layer?: 'room' | 'dom';
-  /** Pixi: cuándo llamar a draw(). 'once' (y al cambiar el tamaño del objetivo) o 'frame'. */
-  redraw?: 'once' | 'frame';
+  /** Pixi: cuándo llamar a draw(). 'once' (por defecto): la primera vez y al cambiar el tamaño del objetivo; 'frame': cada fotograma;
+   *  'manual': la primera vez y tras redraw()/follow(), para dibujos que no usan width/height (p.ej. una etiqueta sobre un avatar, cuya caja cambia al animarse). */
+  redraw?: 'once' | 'frame' | 'manual';
   /** Ocultar si el objetivo no está en la sala o está oculto. Por defecto true. */
   hideWhenGone?: boolean;
   /**
@@ -143,7 +145,7 @@ export interface Overlay {
 
 const ZERO: Box = { x: 0, y: 0, width: 0, height: 0 };
 
-interface FrameInfo { layer: Container | undefined; scale: { x: number; y: number }; zoom: number }
+export interface FrameInfo { layer: Container | undefined; scale: { x: number; y: number }; zoom: number }
 
 interface Snapshot {
   frame: number;
@@ -484,7 +486,8 @@ export class HabboRoom {
   }
 }
 
-class OverlayImpl implements Overlay {
+/** @internal Para pruebas. */
+export class OverlayImpl implements Overlay {
   container: Container | null = null;
   element: HTMLElement | null = null;
   panel: Panel | null = null;
@@ -661,17 +664,20 @@ class OverlayImpl implements Overlay {
       const pos = `${x.toFixed(1)},${y.toFixed(1)}`;
       if (pos !== this.#lastPos) { c.position.set(x, y); this.#lastPos = pos; }
       if (this.#ctx && this.#draw) {
-        const q0 = layer.toLocal({ x: b.x, y: b.y });
-        const q1 = layer.toLocal({ x: b.x + b.width, y: b.y + b.height });
-        this.#ctx.width = q1.x - q0.x;
-        this.#ctx.height = q1.y - q0.y;
-        this.#ctx.target = t!;
-        const size = `${Math.round(this.#ctx.width)}x${Math.round(this.#ctx.height)}`;
-        if (this.opts.redraw === 'frame' || !this.#drawn || size !== this.#size) {
-          for (const k of c.removeChildren()) k.destroy({ children: true });
-          try { this.#draw(this.#ctx); } catch (e) { console.error('[habbui] overlay draw', e); }
-          this.#drawn = true;
-          this.#size = size;
+        const manual = this.opts.redraw === 'manual';
+        if (!(manual && this.#drawn)) {
+          const q0 = layer.toLocal({ x: b.x, y: b.y });
+          const q1 = layer.toLocal({ x: b.x + b.width, y: b.y + b.height });
+          this.#ctx.width = q1.x - q0.x;
+          this.#ctx.height = q1.y - q0.y;
+          this.#ctx.target = t!;
+          const size = `${Math.round(this.#ctx.width)}x${Math.round(this.#ctx.height)}`;
+          if (this.opts.redraw === 'frame' || !this.#drawn || (!manual && size !== this.#size)) {
+            for (const k of c.removeChildren()) destroyTree(k);
+            try { this.#draw(this.#ctx); } catch (e) { console.error('[habbui] overlay draw', e); }
+            this.#drawn = true;
+            this.#size = size;
+          }
         }
       }
     } else if (this.element) {
@@ -697,7 +703,7 @@ class OverlayImpl implements Overlay {
     this.#destroyed = true;
     this.room._forget(this);
     const c: Any = this.container;
-    if (c && !c.destroyed) c.destroy({ children: true });
+    if (c && !c.destroyed) destroyTree(c);
     this.element?.remove();
   }
 }

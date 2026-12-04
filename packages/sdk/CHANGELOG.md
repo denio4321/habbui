@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- New `redraw: 'manual'` option value for `draw` overlays: draws the first time and again only after `overlay.redraw()` or `overlay.follow()`, never because the target's size changed (useful for a tag over an avatar, whose box changes with every animation frame). Older versions treat an unknown value as `'once'`.
+- Redrawing or destroying an overlay, and destroying a `PixiLayer`, now release the graphics they drew (previously each redraw left its GraphicsContext behind); shared contexts and textures are left alone.
+
 ## 0.4.2
 
 - New `habbui` command (`bin`): `habbui build <entry> [-o file.js] [--no-check]` compiles a multi-file or TypeScript module project

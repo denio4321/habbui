@@ -25,6 +25,8 @@ export { PixiTarget, DomLayer, PixiLayer, h, register, onRenderer, adoptGlobals 
 export { onApplication } from './registry';
 export type { DomLayerOptions, AnchorOptions, Anchor, PixiLayerOptions, PanelOptions, Panel };
 export { DragHub } from './drag';
+/** @internal Para pruebas. */
+export { destroyTree } from './destroy';
 export type { DragInfo, DragEnd, DragOptions, DragHandle, DragEnv } from './drag';
 export type { Point, Rect, DiscoveredClasses, FrameCallback } from './target';
 

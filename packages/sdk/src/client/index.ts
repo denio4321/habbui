@@ -14,6 +14,8 @@ export type { TextFetch, RemoteNamesOptions } from './remote-names';
 export { HabboRoom } from './room';
 /** @internal Para pruebas: usa `HabboRoom.avatars()`. */
 export { AvatarLocator } from './avatars';
+/** @internal Para pruebas. */
+export { OverlayImpl } from './room';
 export type { RoomAvatar, AvatarsStatus, AvatarState } from './avatars';
 export type {
   RoomSprite, RoomObjectView, OverlayTarget, OverlayContent, LabelContent, OverlayOptions, Placement, Overlay, DrawContext, Box,

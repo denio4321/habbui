@@ -6,6 +6,7 @@
  */
 import type { Container } from 'pixi.js';
 import type { PixiTarget } from './target';
+import { destroyTree } from './destroy';
 
 export interface PixiLayerOptions {
   label?: string;
@@ -41,6 +42,6 @@ export class PixiLayer {
 
   destroy(): void {
     this.off();
-    (this.container as any).destroy({ children: true });
+    destroyTree(this.container);
   }
 }
