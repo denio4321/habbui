@@ -31,6 +31,7 @@ mkdirSync(OUT, { recursive: true });
 
 // ---------- extensión de desarrollo ----------
 const manifest = JSON.parse(readFileSync('manifest.json', 'utf8'));
+const SDK_VERSION = JSON.stringify(JSON.parse(readFileSync('../sdk/package.json', 'utf8')).version);
 const habbo = manifest.content_scripts[0].matches;
 writeFileSync(`${OUT}/manifest.json`, JSON.stringify({
   ...manifest,
@@ -60,7 +61,7 @@ const base = {
   target: 'es2022',
   sourcemap: 'inline',
   external: ['pixi.js'],
-  define: { __HABBUI_REGISTRY__: JSON.stringify(REGISTRY) },
+  define: { __HABBUI_REGISTRY__: JSON.stringify(REGISTRY), __HABBUI_VERSION__: SDK_VERSION },
   // En desarrollo el SDK se compila desde sus fuentes: los cambios se ven al momento.
   alias: {
     'habbui/early': `${SDK}/early.ts`,
@@ -76,7 +77,7 @@ const ctx = await context({
   ...base,
   entryPoints: ['src/content.ts'],
   outfile: `${OUT}/content.js`,
-  define: { __HABBUI_DEV__: 'true', __HABBUI_DEV_TOKEN__: JSON.stringify(TOKEN), __STUDIO_VERSION__: JSON.stringify(`${manifest.version}-dev`), __STUDIO_CHANNEL__: JSON.stringify(`habbui-dev-${TOKEN.slice(0, 12)}`) },
+  define: { __HABBUI_VERSION__: SDK_VERSION, __HABBUI_DEV__: 'true', __HABBUI_DEV_TOKEN__: JSON.stringify(TOKEN), __STUDIO_VERSION__: JSON.stringify(`${manifest.version}-dev`), __STUDIO_CHANNEL__: JSON.stringify(`habbui-dev-${TOKEN.slice(0, 12)}`) },
 });
 // Service worker (gestor de módulos; lo carga background.js con importScripts) y página de revisión de instalación.
 const others = await Promise.all([

@@ -30,7 +30,9 @@ export { destroyTree } from './destroy';
 export type { DragInfo, DragEnd, DragOptions, DeactivateReason, DragCursor, DragHandle, DragEnv } from './drag';
 export type { Point, Rect, DiscoveredClasses, FrameCallback } from './target';
 
-export const VERSION = '0.1.0';
+declare const __HABBUI_VERSION__: string | undefined;
+/** Versión del SDK (la del paquete). Antes de 0.4.3 valía siempre '0.1.0'. */
+export const VERSION: string = typeof __HABBUI_VERSION__ === 'string' ? __HABBUI_VERSION__ : '0.0.0-dev';
 
 export interface WaitOptions {
   /** ms antes de rendirse. Por defecto 30000. 0 = sin límite. */

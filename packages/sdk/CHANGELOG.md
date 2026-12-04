@@ -14,6 +14,7 @@
 - New `onWheel(event, point)` option: the wheel over the topmost handle that has it goes to the module and not to the game, unless it returns `false`.
 - When drag handles overlap, the one drawn on top now takes the press (it was the one registered last).
 - New `ctx.ui.layer()`: a Pixi container above the game for the module's drawn UI, with `raise()`; removed when the module is disabled.
+- `VERSION` (and `Habbui.VERSION`) now reports the SDK's package version; it always said `'0.1.0'` before.
 
 ## 0.4.2
 

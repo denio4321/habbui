@@ -3,14 +3,15 @@
 //   dist/habbui.iife*  script suelto con el global `Habbui` (núcleo, sin módulos) para userscripts y extensiones
 // y la app de prueba del playground.
 import { build } from 'esbuild';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 
 // Los chunks llevan hash en el nombre: sin limpiar, quedarían los de compilaciones anteriores.
 rmSync('dist/esm', { recursive: true, force: true });
 
 const banner = { js: '/*! Habbui — SDK para el cliente HTML5 de Habbo · MIT */' };
 // pixi.js solo aporta tipos: nunca se empaqueta. Habbui no tiene dependencias.
-const common = { bundle: true, target: 'es2022', banner, external: ['pixi.js'], logLevel: 'warning' };
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const common = { bundle: true, target: 'es2022', banner, external: ['pixi.js'], logLevel: 'warning', define: { __HABBUI_VERSION__: JSON.stringify(version) } };
 
 await Promise.all([
   build({

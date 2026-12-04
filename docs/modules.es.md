@@ -294,6 +294,15 @@ un `import`/`export` sobrante, un segundo `network:`, más de 512 KiB…) y avis
 build` ya lo ejecuta (`--no-check` lo omite). Los comentarios normales, también los JSDoc, no pasan al archivo compilado (esbuild solo conserva los `/*! … */`, `@license` y `@preserve`): escribe como `/*! … */` los que quieras que vea quien revise. La revisión del Market tiene la última palabra. esbuild es una dependencia
 opcional (peer): el SDK no tiene dependencias en ejecución.
 
+## Comprobar qué admite el SDK
+
+Las funciones se detectan con `typeof` (`ctx.room.drag`, `ctx.ui.layer`). Las opciones nuevas de funciones que ya existían (palabras de `cursor` del arrastre, `onHover`, `onWheel`, `onDeactivate`, `redraw: 'manual'` de los overlays) las ignoran las versiones antiguas, así que compara `Habbui.VERSION` (0.4.3 o posterior; las anteriores a 0.4.3 dan `'0.1.0'`). Compara numéricamente, no como texto (`'0.10.0' < '0.4.3'` como texto):
+
+```js
+const [maj, min, pat] = Habbui.VERSION.split('.').map(Number);
+const hasHover = maj > 0 || min > 4 || (min === 4 && pat >= 3);
+```
+
 ## Paneles de módulo
 
 Los paneles creados con `ctx.ui.panel()` traen:
