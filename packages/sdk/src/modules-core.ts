@@ -17,6 +17,8 @@ import { Extension } from './client/extension';
 import { HabboRoom, type Overlay, type OverlayContent, type OverlayOptions, type OverlayTarget, type DrawContext, type RoomObjectView } from './client/room';
 import type { RoomAvatar, AvatarsStatus } from './client/avatars';
 import type { ObjectTransform, ObjectTransformHandle } from './client/transform';
+import type { DragHandle, DragOptions } from './overlay/drag';
+import type { Container } from 'pixi.js';
 import type { PacketInfoJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
 import { h, ICONS, type Panel, type PanelOptions } from './overlay/ui';
@@ -89,6 +91,8 @@ export interface ScopedRoom {
   onFrame(cb: (objects: RoomObjectView[]) => void): Cleanup;
   /** Transformación visual local de un objeto; se quita sola al desactivar el módulo. */
   transformObject(id: string | number, t?: ObjectTransform): ObjectTransformHandle;
+  /** Hace arrastrable un objeto dibujado; la pulsación que toma no llega al juego. Se quita sola al desactivar el módulo. */
+  drag(node: Container, opts?: DragOptions): DragHandle;
 }
 
 export interface ScopedUI {
@@ -539,6 +543,7 @@ export class ModuleManager extends Emitter {
         renderOnSprite: (s, d, o) => { const ov = room.renderOnSprite(s, d, o); return track(ov, () => ov.destroy()); },
         onFrame: (cb) => { const off = room.onFrame((objs) => cb(objs)); track(off, off); return off; },
         transformObject: (oid, t) => { const th = room.transformObject(oid, t); return track(th, () => th.clear()); },
+        drag: (n, o) => { const d = room.drag(n, o); return track(d, () => d.destroy()); },
       },
       ui: {
         raw: ui,

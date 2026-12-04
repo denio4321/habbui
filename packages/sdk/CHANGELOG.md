@@ -15,6 +15,7 @@
 - Docs: modules guide section on writing a module in several files or TypeScript (en, es, pt).
 - `NetError.detail` (optional, read-only string): a short sanitized diagnostic reason, set by Studio on `net-auth-failed`. Modules must not branch on it. Values: `state-expired`, `bad-redirect`, `state-mismatch`, `provider-error`, `bad-token-type`, `no-token`, `nonstandard-redirect-domain`, or `chrome: <sanitized message>`. It never contains the token, the `state` or any URL.
 - New `HabboRoom.avatars()`, `avatar(id)` and `avatarsStatus()`, and the same on `ctx.room`: the room's avatars with their room index and, when available, name and figure.
+- New `HabboRoom.drag(node, opts)` and `ctx.room.drag`, plus `DragHub` in `habbui/overlay`: make a drawn Pixi object draggable with `onStart`/`onMove`/`onEnd` (global and room-space deltas, cancel on Escape or blur) and optional `onKey` while it is the active control. A press the handle takes does not reach the game; every other press is left untouched. The handle is removed when the module is disabled.
 
 ## 0.4.1
 

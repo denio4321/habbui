@@ -24,6 +24,8 @@ getRegistry();
 export { PixiTarget, DomLayer, PixiLayer, h, register, onRenderer, adoptGlobals };
 export { onApplication } from './registry';
 export type { DomLayerOptions, AnchorOptions, Anchor, PixiLayerOptions, PanelOptions, Panel };
+export { DragHub } from './drag';
+export type { DragInfo, DragEnd, DragOptions, DragHandle, DragEnv } from './drag';
 export type { Point, Rect, DiscoveredClasses, FrameCallback } from './target';
 
 export const VERSION = '0.1.0';

@@ -17,6 +17,7 @@ import type { Container } from 'pixi.js';
 import { PixiTarget, type DiscoveredClasses } from '../overlay/target';
 import { register } from '../overlay/registry';
 import { DomLayer } from '../overlay/dom-layer';
+import { DragHub, type DragHandle, type DragOptions } from '../overlay/drag';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
 import { findClientWindow } from './bridge';
 import { clientRootOf, flashStageOf, pixiAppOf } from './capture';
@@ -169,6 +170,7 @@ export class HabboRoom {
   #transforms = new Map<string, { id: string; t: ObjectTransform }>();
   #undo = new FrameUndo();
   #avatars: AvatarLocator;
+  #drags?: DragHub;
 
   private constructor(win: Any, target: PixiTarget) {
     this.win = win;
@@ -348,6 +350,14 @@ export class HabboRoom {
     return [...this.#transforms.values()].map((e) => ({ id: e.id, transform: mergeTransform({}, e.t) }));
   }
 
+  /**
+   * Hace arrastrable un objeto dibujado (cualquier Container en la escena, p. ej. hijo de la capa de la sala).
+   * La pulsación que toma el asa no llega al juego; las demás no se tocan. Se limpia con `destroy()` o al cerrar la sala.
+   */
+  drag(node: Container, opts: DragOptions = {}): DragHandle {
+    return (this.#drags ??= new DragHub(DragHub.envFor(this.target))).add(node, opts);
+  }
+
   /** Quita todas las transformaciones. */
   clearTransforms(): void { this.#transforms.clear(); this.#undo.undo(); }
 
@@ -466,6 +476,7 @@ export class HabboRoom {
   dispose() {
     this.#off();
     this.#avatars.dispose();
+    this.#drags?.dispose();
     this.clearTransforms();
     for (const o of [...this.#overlays]) o.destroy();
     this.#dom?.destroy();
