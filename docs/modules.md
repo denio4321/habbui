@@ -49,7 +49,7 @@ export const latency: ModuleDefinition = {
 | --- | --- |
 | `ctx.ext` | An already connected `Extension` (G-Node API), with Studio's name table. |
 | `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`, `drag()`. `ctx.room.raw` is the full `HabboRoom`. |
-| `ctx.ui` | `panel()` (remembers its position per module), `toast()`, `h()`. `ctx.ui.raw` is the full injection. |
+| `ctx.ui` | `panel()` (remembers its position per module), `toast()`, `h()`, `layer()` (a Pixi layer above the game, removed on disable; `raise()` brings it to the front). `ctx.ui.raw` is the full injection. |
 | `ctx.storage` | `get(key, fallback)` / `set(key, value)`, separate per module; with Studio it lives in the extension, without Studio it is not private (see below). |
 | `ctx.log(...)` | Console output prefixed with the module name. |
 | `ctx.onCleanup(fn)` | Called when the module is turned off. |

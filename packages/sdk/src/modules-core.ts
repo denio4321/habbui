@@ -18,6 +18,7 @@ import { HabboRoom, type Overlay, type OverlayContent, type OverlayOptions, type
 import type { RoomAvatar, AvatarsStatus } from './client/avatars';
 import type { ObjectTransform, ObjectTransformHandle } from './client/transform';
 import type { DragHandle, DragOptions } from './overlay/drag';
+import { createModuleLayer, type ModuleLayer } from './overlay/module-layer';
 import type { Container } from 'pixi.js';
 import type { PacketInfoJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
@@ -95,11 +96,17 @@ export interface ScopedRoom {
   drag(node: Container, opts?: DragOptions): DragHandle;
 }
 
+/** @internal Para pruebas. */
+export { createModuleLayer };
+export type { ModuleLayer };
+
 export interface ScopedUI {
   readonly raw: Injection;
   panel(opts?: PanelOptions): Panel;
   toast(message: string, ms?: number): void;
   h: typeof h;
+  /** Capa Pixi nueva para este módulo, encima del juego. Cada llamada crea una; la última creada o subida queda encima. */
+  layer(opts?: { label?: string }): ModuleLayer;
 }
 
 export interface ModuleState {
@@ -557,6 +564,10 @@ export class ModuleManager extends Emitter {
         },
         toast: (msg, ms) => ui.toast(msg, ms),
         h,
+        layer: (o) => {
+          const l = createModuleLayer(() => ui.pixi.container, ui.target.containerClass(), o?.label ?? `habbui:module:${id}`);
+          return track(l, () => l.destroy());
+        },
       },
       storage: { get: (k, fallback) => storage!.get(k, fallback), set: (k, v) => storage!.set(k, v) },
       net: this.#net.api(id, m.definition, !!this.#opts.host, (fn) => { cleanups.push(fn); }),

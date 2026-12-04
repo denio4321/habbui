@@ -187,7 +187,7 @@ handle.destroy();
 La pulsación que empieza sobre el objeto no llega al juego; cualquier otra pulsación queda intacta. Tras pulsar el objeto,
 este es el control activo y recibe las teclas a través de `onKey` hasta que pulses en otro sitio o pulses Escape. En los
 módulos, `ctx.room.drag` se elimina automáticamente al desactivar el módulo. `handle.hits(clientX, clientY)` indica a otra
-herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación. `onDeactivate(reason)` avisa de cuándo deja de ser el control activo, para que un menú dibujado pueda cerrarse solo. `cursor` también admite una palabra de cursor CSS de `DRAG_CURSORS` (como `'pointer'` o `'text'`) o una función `(punto, pressed) => palabra`; `cursor: false` no toca el cursor. Con `onWheel`, la rueda sobre el objeto va a tu módulo y no al juego.
+herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación. `onDeactivate(reason)` avisa de cuándo deja de ser el control activo, para que un menú dibujado pueda cerrarse solo. `cursor` también admite una palabra de cursor CSS de `DRAG_CURSORS` (como `'pointer'` o `'text'`) o una función `(punto, pressed) => palabra`; `cursor: false` no toca el cursor. Con `onWheel`, la rueda sobre el objeto va a tu módulo y no al juego. Dentro de un módulo, usa `ctx.ui.layer().container` en lugar de `new PixiLayer(...)`: se quita con el módulo.
 
 ---
 

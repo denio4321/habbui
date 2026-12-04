@@ -189,7 +189,7 @@ handle.destroy();
 The press that starts on the object is not passed on to the game; every other press is left untouched. After you press
 the object it is the active control and receives keys through `onKey` until you press somewhere else or hit Escape. In
 modules, `ctx.room.drag` is removed automatically when the module is disabled. `handle.hits(clientX, clientY)` tells
-another tool whether a press belongs to the handle, so the two don't take the same press. `onDeactivate(reason)` tells you when it stops being the active control, so a drawn menu can close itself. `cursor` also takes a CSS cursor keyword from `DRAG_CURSORS` (such as `'pointer'` or `'text'`) or a function `(point, pressed) => keyword`; `cursor: false` leaves the cursor alone. With `onWheel`, the wheel over the object goes to your module and not to the game.
+another tool whether a press belongs to the handle, so the two don't take the same press. `onDeactivate(reason)` tells you when it stops being the active control, so a drawn menu can close itself. `cursor` also takes a CSS cursor keyword from `DRAG_CURSORS` (such as `'pointer'` or `'text'`) or a function `(point, pressed) => keyword`; `cursor: false` leaves the cursor alone. With `onWheel`, the wheel over the object goes to your module and not to the game. Inside a module, use `ctx.ui.layer().container` instead of `new PixiLayer(...)`: it is removed with the module.
 
 ---
 
