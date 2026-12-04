@@ -31,13 +31,34 @@ export interface DragEnd extends DragInfo { readonly cancelled: boolean }
 /** Por qué un asa dejó de ser el control activo. */
 export type DeactivateReason = 'escape' | 'press' | 'blur' | 'hidden' | 'disabled';
 
+/** Cursores que acepta el hub (palabras clave de CSS; nada más llega a la hoja de estilo). */
+export const DRAG_CURSORS = ['default', 'none', 'pointer', 'text', 'grab', 'grabbing', 'move', 'crosshair', 'not-allowed',
+  'help', 'wait', 'progress', 'copy', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize', 'col-resize', 'row-resize',
+  'zoom-in', 'zoom-out'] as const;
+export type DragCursor = typeof DRAG_CURSORS[number];
+const CURSOR_SET = new Set<string>(DRAG_CURSORS);
+
 export interface DragOptions {
   /** Prueba de impacto en coordenadas globales. Por defecto: caja global (getBounds) ampliada `pad` px. */
   hit?: (p: Point) => boolean;
   /** Margen de la caja por defecto, px globales. Por defecto 4. */
   pad?: number;
-  /** Cursor grab/grabbing al pasar y al arrastrar. Por defecto true. */
-  cursor?: boolean;
+  /**
+   * Cursor al pasar por encima y mientras está pulsado. true (por defecto) o 'grab': grab y, al arrastrar, grabbing.
+   * Una palabra de DRAG_CURSORS: esa siempre. Una función: se le pregunta en cada movimiento (pressed = arrastrando);
+   * null o false = sin cursor propio. false: el hub nunca cambia el cursor por este objeto. Otros valores se ignoran.
+   */
+  cursor?: boolean | DragCursor | ((p: Point, pressed: boolean) => DragCursor | null | false);
+  /**
+   * El puntero pasa por encima (punto global, en cada movimiento) o se va (null). Solo cuenta el objeto de más arriba;
+   * no se llama durante un arrastre.
+   */
+  onHover?(p: Point | null): void;
+  /**
+   * Rueda sobre el objeto (el de más arriba bajo el puntero). Por defecto se consume y no llega al juego; devuelve false
+   * para dejarla pasar. Hay que pasarla al crear el asa.
+   */
+  onWheel?(e: WheelEvent, p: Point): boolean | void;
   /** Devuelve false para no quedarse con la pulsación (llega al juego intacta). */
   onStart?(d: DragInfo): void | false;
   onMove?(d: DragInfo): void;
@@ -70,13 +91,13 @@ export interface DragEnv {
   canvas: { focus?(): void; setPointerCapture?(id: number): void; releasePointerCapture?(id: number): void };
   toGlobal(clientX: number, clientY: number): Point;
   isShown(node: Container): boolean;
-  setCursor(kind: 'grab' | 'grabbing' | null): void;
+  setCursor(kind: DragCursor | null): void;
   now(): number;
   dispose?(): void;
 }
 
 const EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture',
-  'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup'] as const;
+  'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'keydown', 'keyup', 'pointerout'] as const;
 const SWALLOW_MS = 500;
 
 function stop(e: Event) { e.stopImmediatePropagation(); e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
@@ -102,11 +123,14 @@ export class DragHub {
   /** Puntero cuyo arrastre se canceló con el botón aún pulsado: su suelta no debe llegar al juego. */
   #held: number | null = null;
   #eaten = new Set<string>();
-  #cursor: 'grab' | 'grabbing' | null = null;
+  #cursor: DragCursor | null = null;
+  #hover: H | null = null;
+  #wheelOn = false;
   #listening = false;
   #disposed = false;
   #onEvent = (e: Event) => this.#on(e);
-  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#drop('blur'); };
+  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#setHover(null); this.#drop('blur'); };
+  #onWheel = (e: Event) => this.#wheel(e as WheelEvent);
 
   constructor(env: DragEnv) { this.#env = env; }
 
@@ -124,11 +148,11 @@ export class DragHub {
       now: () => performance.now(),
       setCursor(kind) {
         const root = doc.documentElement;
-        if (!kind) { root.removeAttribute('data-habbui-cursor'); return; }
+        if (!kind || !CURSOR_SET.has(kind)) { root.removeAttribute('data-habbui-cursor'); return; }
         // El cliente reescribe el cursor en línea del canvas en cada fotograma: solo gana una regla con !important.
         if (!style) {
           style = doc.createElement('style');
-          style.textContent = 'html[data-habbui-cursor="grab"] canvas{cursor:grab!important}html[data-habbui-cursor="grabbing"] canvas{cursor:grabbing!important}';
+          style.textContent = DRAG_CURSORS.map((k) => `html[data-habbui-cursor="${k}"] canvas{cursor:${k}!important}`).join('');
           (doc.head ?? root).appendChild(style);
         }
         root.setAttribute('data-habbui-cursor', kind);
@@ -144,7 +168,7 @@ export class DragHub {
       handle: {
         node,
         get enabled() { return h.enabled; },
-        set enabled(v: boolean) { h.enabled = !!v; if (!v) hub.#deactivate(h, 'disabled'); },
+        set enabled(v: boolean) { h.enabled = !!v; if (!v) { if (hub.#hover === h) hub.#setHover(null); hub.#deactivate(h, 'disabled'); } },
         get dragging() { return hub.#drag?.h === h; },
         get active() { return hub.#active === h; },
         hits: (cx, cy) => !!hub.#pickAt(cx, cy, h),
@@ -153,6 +177,10 @@ export class DragHub {
     };
     this.#handles.push(h);
     if (!this.#listening && !this.#disposed) this.#listen();
+    if (opts.onWheel && !this.#wheelOn && !this.#disposed) {
+      this.#wheelOn = true;
+      this.#env.win.addEventListener('wheel', this.#onWheel, { capture: true, passive: false });
+    }
     return h.handle;
   }
 
@@ -171,6 +199,12 @@ export class DragHub {
     this.#listening = false;
     for (const t of EVENTS) this.#env.win.removeEventListener(t, this.#onEvent, true);
     this.#env.win.removeEventListener('blur', this.#onBlur);
+    this.#dropWheel();
+  }
+  #dropWheel() {
+    if (!this.#wheelOn) return;
+    this.#wheelOn = false;
+    this.#env.win.removeEventListener('wheel', this.#onWheel, true);
   }
 
   #deactivate(h: H, reason?: DeactivateReason) {
@@ -192,16 +226,34 @@ export class DragHub {
     if (i < 0) return;
     this.#deactivate(h);
     this.#handles.splice(i, 1);
+    if (this.#hover === h) this.#hover = null;   // sin aviso: el módulo se está desmontando
+    if (this.#wheelOn && !this.#handles.some((x) => x.opts.onWheel)) this.#dropWheel();
     if (!this.#handles.length) {
       this.#unlisten();
       this.#eaten.clear();
       this.#swallowUntil = 0;
       this.#held = null;
+      this.#hover = null;
       this.#setCursor(null);
     }
   }
 
-  #setCursor(k: 'grab' | 'grabbing' | null) {
+  #cursorFor(h: H, p: Point, pressed: boolean): DragCursor | null {
+    const c = h.opts.cursor;
+    if (c === false) return null;
+    if (c === undefined || c === true || c === 'grab') return pressed ? 'grabbing' : 'grab';
+    const v = typeof c === 'function' ? guard(() => c(p, pressed)) : c;
+    return typeof v === 'string' && CURSOR_SET.has(v) ? v as DragCursor : null;
+  }
+
+  #setHover(h: H | null, p?: Point) {
+    const prev = this.#hover;
+    this.#hover = h;
+    if (prev && prev !== h) guard(() => prev.opts.onHover?.(null));
+    if (h && p) guard(() => h.opts.onHover?.(p));
+  }
+
+  #setCursor(k: DragCursor | null) {
     if (k === this.#cursor) return;
     this.#cursor = k;
     guard(() => this.#env.setCursor(k));
@@ -258,17 +310,21 @@ export class DragHub {
           if (!p) return;
           d.last = this.#info(d.h, pe, p, d.start);
           guard(() => d.h.opts.onMove?.(d.last));
+          if (typeof d.h.opts.cursor === 'function') this.#setCursor(this.#cursorFor(d.h, p, true));
           return;
         }
-        if (pe.target === (env.canvas as any)) {
-          // Este camino corre en cada movimiento del ratón: sin asas a la vista no se mide nada.
-          if (!this.#handles.some((h) => h.opts.cursor !== false && this.#candidate(h))) { this.#setCursor(null); return; }
-          const p = guard(() => env.toGlobal(pe.clientX, pe.clientY));
-          const h = p ? this.#pick(p) : null;
-          this.#setCursor(h && h.opts.cursor !== false ? 'grab' : null);
-        }
+        if (pe.target !== (env.canvas as any)) { if (this.#hover) this.#setHover(null); return; }
+        // Este camino corre en cada movimiento del ratón: sin asas que lo usen a la vista no se mide nada.
+        if (!this.#handles.some((h) => (h.opts.cursor !== false || h.opts.onHover) && this.#candidate(h))) { this.#setCursor(null); if (this.#hover) this.#setHover(null); return; }
+        const p = guard(() => env.toGlobal(pe.clientX, pe.clientY));
+        const h = p ? this.#pick(p) : null;
+        this.#setHover(h, p ?? undefined);
+        this.#setCursor(h && p ? this.#cursorFor(h, p, false) : null);
         return;
       }
+      case 'pointerout':
+        if (!this.#drag && e.target === (env.canvas as any) && this.#hover) this.#setHover(null);
+        return;
       case 'pointerup': case 'pointercancel': case 'lostpointercapture': {
         const d = this.#drag;
         if (!d) {
@@ -315,7 +371,18 @@ export class DragHub {
     if (this.#active && this.#active !== h) this.#drop('press');
     if (this.#drag?.h !== h) return;   // el onDeactivate del anterior quitó el asa que se estaba pulsando
     this.#active = h;
-    this.#setCursor('grabbing');
+    this.#setCursor(this.#cursorFor(h, p, true));
+  }
+
+  #wheel(e: WheelEvent) {
+    const env = this.#env;
+    if (this.#drag || e.target !== (env.canvas as any)) return;   // durante un arrastre, como hasta ahora
+    if (!this.#handles.some((h) => h.opts.onWheel && this.#candidate(h))) return;
+    const p = guard(() => env.toGlobal(e.clientX, e.clientY));
+    const h = p ? this.#pick(p) : null;
+    if (!p || !h?.opts.onWheel) return;   // asa de encima sin onWheel: el juego la recibe
+    if (guard(() => h.opts.onWheel!(e, p)) === false) return;
+    stop(e);
   }
 
   #end(cancelled: boolean, byPointer = false) {

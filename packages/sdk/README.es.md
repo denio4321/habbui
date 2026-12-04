@@ -177,6 +177,9 @@ const handle = room.drag(g, {
   onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: px de pantalla; d.local: el espacio del padre
   onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape o perder el foco cancela
   onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // teclas mientras es el control activo
+  cursor: 'pointer',
+  onHover: (p) => { g.alpha = p ? 1 : 0.7; }, // el puntero está encima (punto) o se va (null)
+  onWheel: (e) => { g.scale.set(g.scale.x * (e.deltaY < 0 ? 1.1 : 0.9)); }, // la rueda encima; devuelve false para dejarla pasar al juego
 });
 handle.destroy();
 ```
@@ -184,7 +187,7 @@ handle.destroy();
 La pulsación que empieza sobre el objeto no llega al juego; cualquier otra pulsación queda intacta. Tras pulsar el objeto,
 este es el control activo y recibe las teclas a través de `onKey` hasta que pulses en otro sitio o pulses Escape. En los
 módulos, `ctx.room.drag` se elimina automáticamente al desactivar el módulo. `handle.hits(clientX, clientY)` indica a otra
-herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación. `onDeactivate(reason)` avisa de cuándo deja de ser el control activo, para que un menú dibujado pueda cerrarse solo.
+herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación. `onDeactivate(reason)` avisa de cuándo deja de ser el control activo, para que un menú dibujado pueda cerrarse solo. `cursor` también admite una palabra de cursor CSS de `DRAG_CURSORS` (como `'pointer'` o `'text'`) o una función `(punto, pressed) => palabra`; `cursor: false` no toca el cursor. Con `onWheel`, la rueda sobre el objeto va a tu módulo y no al juego.
 
 ---
 

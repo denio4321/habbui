@@ -177,6 +177,9 @@ const handle = room.drag(g, {
   onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: px de tela; d.local: o espaço do pai
   onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape ou perder o foco cancela
   onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // teclas enquanto é o controle ativo
+  cursor: 'pointer',
+  onHover: (p) => { g.alpha = p ? 1 : 0.7; }, // o ponteiro está em cima (ponto) ou saiu (null)
+  onWheel: (e) => { g.scale.set(g.scale.x * (e.deltaY < 0 ? 1.1 : 0.9)); }, // a roda em cima; devolva false para deixá-la passar ao jogo
 });
 handle.destroy();
 ```
@@ -184,7 +187,7 @@ handle.destroy();
 O clique que começa sobre o objeto não chega ao jogo; qualquer outro clique fica intacto. Depois de pressionar o objeto,
 ele é o controle ativo e recebe as teclas por `onKey` até você pressionar em outro lugar ou apertar Escape. Em módulos,
 `ctx.room.drag` é removido automaticamente quando o módulo é desativado. `handle.hits(clientX, clientY)` indica a outra
-ferramenta se um clique pertence à alça, para que nenhuma das duas fique com o mesmo clique. `onDeactivate(reason)` avisa quando ela deixa de ser o controle ativo, para que um menu desenhado possa se fechar sozinho.
+ferramenta se um clique pertence à alça, para que nenhuma das duas fique com o mesmo clique. `onDeactivate(reason)` avisa quando ela deixa de ser o controle ativo, para que um menu desenhado possa se fechar sozinho. `cursor` também aceita uma palavra de cursor CSS de `DRAG_CURSORS` (como `'pointer'` ou `'text'`) ou uma função `(ponto, pressed) => palavra`; `cursor: false` não mexe no cursor. Com `onWheel`, a roda sobre o objeto vai para o seu módulo e não para o jogo.
 
 ---
 

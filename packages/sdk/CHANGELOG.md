@@ -9,6 +9,9 @@
 - Fixed: a module that focuses one of its fields from `onStart` keeps that focus.
 - New `onDeactivate(reason)` option for drag handles: called when the handle stops being the active control (Escape, a press elsewhere, the window losing focus, the object hidden or disabled). Returning `false` on Escape keeps it active. Not called on destroy.
 - Several `PixiLayer` instances kept on top of the same stage no longer swap places on every frame (each swap made Pixi rebuild the scene's render instructions). Layers keep their creation order.
+- Drag handles: `cursor` now also accepts a CSS cursor keyword from `DRAG_CURSORS` (such as `'pointer'` or `'text'`) or a function `(point, pressed) => keyword`; other values are ignored. `cursor: false` is now respected while dragging too.
+- New `onHover(point | null)` option: the pointer moves over the topmost handle, or leaves it.
+- New `onWheel(event, point)` option: the wheel over the topmost handle that has it goes to the module and not to the game, unless it returns `false`.
 
 ## 0.4.2
 

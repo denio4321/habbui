@@ -179,6 +179,9 @@ const handle = room.drag(g, {
   onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: screen px; d.local: the parent's space
   onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape or losing focus cancels
   onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // keys while it is the active control
+  cursor: 'pointer',
+  onHover: (p) => { g.alpha = p ? 1 : 0.7; }, // the pointer is over it (point) or left (null)
+  onWheel: (e) => { g.scale.set(g.scale.x * (e.deltaY < 0 ? 1.1 : 0.9)); }, // the wheel over it; return false to let it through to the game
 });
 handle.destroy();
 ```
@@ -186,7 +189,7 @@ handle.destroy();
 The press that starts on the object is not passed on to the game; every other press is left untouched. After you press
 the object it is the active control and receives keys through `onKey` until you press somewhere else or hit Escape. In
 modules, `ctx.room.drag` is removed automatically when the module is disabled. `handle.hits(clientX, clientY)` tells
-another tool whether a press belongs to the handle, so the two don't take the same press. `onDeactivate(reason)` tells you when it stops being the active control, so a drawn menu can close itself.
+another tool whether a press belongs to the handle, so the two don't take the same press. `onDeactivate(reason)` tells you when it stops being the active control, so a drawn menu can close itself. `cursor` also takes a CSS cursor keyword from `DRAG_CURSORS` (such as `'pointer'` or `'text'`) or a function `(point, pressed) => keyword`; `cursor: false` leaves the cursor alone. With `onWheel`, the wheel over the object goes to your module and not to the game.
 
 ---
 

@@ -1,18 +1,19 @@
 // DragHub con un entorno falso. Se importa desde el paquete compilado: `npm run build` antes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DragHub } from 'habbui/overlay';
+import { DragHub, DRAG_CURSORS } from 'habbui/overlay';
 
 function setup() {
   const listeners = new Map();   // "tipo|capture" -> Set
+  const lopts = new Map();       // tipo -> opciones con que se registró
   const win = {
-    addEventListener(t, f, c) { const k = t + '|' + !!c; (listeners.get(k) ?? listeners.set(k, new Set()).get(k)).add(f); },
+    addEventListener(t, f, c) { lopts.set(t, c); const k = t + '|' + !!c; (listeners.get(k) ?? listeners.set(k, new Set()).get(k)).add(f); },
     removeEventListener(t, f, c) { listeners.get(t + '|' + !!c)?.delete(f); },
   };
   const canvas = { focused: 0, focus() { this.focused++; }, captured: [], released: [], setPointerCapture(id) { this.captured.push(id); }, releasePointerCapture(id) { this.released.push(id); } };
-  const st = { now: 1000, cursors: [], shown: true, disposed: 0 };
+  const st = { toGlobal: 0, now: 1000, cursors: [], shown: true, disposed: 0 };
   const env = {
-    win, canvas, toGlobal: (x, y) => ({ x, y }), isShown: () => st.shown,
+    win, canvas, toGlobal: (x, y) => { st.toGlobal++; return { x, y }; }, isShown: () => st.shown,
     setCursor: (k) => st.cursors.push(k), now: () => st.now, dispose: () => st.disposed++,
   };
   const hub = new DragHub(env);
@@ -26,7 +27,7 @@ function setup() {
     return { stopped: calls.length > 0, calls };
   };
   const node = (x, y, w, h, parent) => ({ destroyed: false, getBounds: () => ({ x, y, width: w, height: h }), parent });
-  return { hub, env, st, canvas, fire, count, node };
+  return { hub, env, st, canvas, fire, count, node, lopts };
 }
 const log = () => { const l = []; return { l, onStart: (d) => { l.push(['start', d]); }, onMove: (d) => l.push(['move', d]), onEnd: (d) => l.push(['end', d]) }; };
 
@@ -42,7 +43,7 @@ test('pulsar en un asa: onStart, se frena pointerdown y se captura el puntero', 
 test('fallo: secuencia completa sobre vacío no se toca ni llama a nada', () => {
   const s = setup(), cb = log();
   s.hub.add(s.node(10, 10, 20, 20), { ...cb, onKey: () => { cb.l.push(['key']); return true; } });
-  for (const t of ['pointerdown', 'mousedown', 'pointermove', 'pointerup', 'mouseup', 'click', 'dblclick', 'mousemove', 'keydown', 'keyup', 'lostpointercapture', 'pointercancel']) {
+  for (const t of ['pointerdown', 'mousedown', 'pointermove', 'pointerup', 'mouseup', 'click', 'dblclick', 'mousemove', 'keydown', 'keyup', 'lostpointercapture', 'pointercancel', 'pointerout', 'wheel']) {
     const r = s.fire(t, { clientX: 300, clientY: 300, key: 'ArrowLeft' });
     assert.equal(r.stopped, false, t);
   }
@@ -326,4 +327,106 @@ test('onDeactivate que destruye el asa que se está pulsando: la pulsación se c
   assert.equal(b.dragging, false);
   assert.equal(a.active, false);
   assert.equal(s.st.cursors.at(-1), null);
+});
+
+const moves = (s) => s.st.cursors.filter((c) => c !== null);
+const hover = (s, x, y, o = {}) => s.fire('pointermove', { clientX: x, clientY: y, ...o });
+
+test('cursor false: nunca cambia el cursor, tampoco al arrastrar', () => {
+  const s = setup(); s.hub.add(s.node(0, 0, 50, 50), { cursor: false });
+  hover(s, 5, 5); s.fire('pointerdown', { clientX: 5, clientY: 5 }); hover(s, 9, 9); s.fire('pointerup');
+  assert.deepEqual(moves(s), []);
+});
+
+test("cursor palabra: 'pointer' al pasar y al pulsar; 'grab' equivale a true", () => {
+  const s = setup(); s.hub.add(s.node(0, 0, 50, 50), { cursor: 'pointer' });
+  hover(s, 5, 5); s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointerup');
+  assert.deepEqual(s.st.cursors, ['pointer', null]);
+  const t = setup(); t.hub.add(t.node(0, 0, 50, 50), { cursor: 'grab' });
+  hover(t, 5, 5); t.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.deepEqual(t.st.cursors, ['grab', 'grabbing']);
+});
+
+test('cursor función: recibe punto y pressed; lo que no está en la lista se ignora', () => {
+  const s = setup(); const seen = []; const out = ['text', 'url(x)', null];
+  s.hub.add(s.node(0, 0, 50, 50), { cursor: (p, pressed) => { seen.push([p.x, pressed]); return out.shift(); } });
+  hover(s, 5, 5); assert.equal(s.st.cursors.at(-1), 'text');
+  hover(s, 6, 5); assert.equal(s.st.cursors.at(-1), null);
+  hover(s, 7, 5); assert.equal(s.st.cursors.at(-1), null);
+  seen.length = 0;
+  s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointermove', { clientX: 8, clientY: 5 });
+  assert.ok(seen.every(([, pr]) => pr === true) && seen.length >= 2);
+});
+
+test('el hub nunca pasa a env.setCursor un valor fuera de DRAG_CURSORS', () => {
+  for (const c of ['x;}', 'url(http://a)', 42, {}, 'POINTER']) {
+    const s = setup(); s.hub.add(s.node(0, 0, 50, 50), { cursor: c });
+    hover(s, 5, 5); s.fire('pointerdown', { clientX: 5, clientY: 5 });
+    assert.ok(s.st.cursors.every((k) => k === null || DRAG_CURSORS.includes(k)), String(c));
+  }
+});
+
+test('envFor: hoja con solo palabras de la lista', () => {
+  const attrs = {}; const sheets = [];
+  const root = { setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, appendChild: (n) => sheets.push(n) };
+  const doc = { documentElement: root, head: root, defaultView: {}, createElement: () => ({ remove() {} }) };
+  const env = DragHub.envFor({ canvas: { ownerDocument: doc }, fromClient: (p) => p, isShown: () => true });
+  env.setCursor('pointer'); assert.equal(attrs['data-habbui-cursor'], 'pointer');
+  env.setCursor('x;}'); assert.equal(attrs['data-habbui-cursor'], undefined);
+  const css = sheets[0].textContent;
+  assert.ok(!css.includes('url(')); for (const k of DRAG_CURSORS) assert.ok(css.includes(`cursor:${k}!important`));
+});
+
+test('hover: entra, se mueve, sale; otra asa encima lo tapa', () => {
+  const s = setup(), got = [];
+  s.hub.add(s.node(0, 0, 100, 100), { onHover: (p) => got.push(['a', p && p.x]) });
+  s.hub.add(s.node(50, 0, 100, 100), { onHover: (p) => got.push(['b', p && p.x]) });
+  hover(s, 10, 5); hover(s, 20, 5); hover(s, 60, 5); hover(s, 300, 5);
+  assert.deepEqual(got, [['a', 10], ['a', 20], ['a', null], ['b', 60], ['b', null]]);
+});
+
+test('hover: pointerout, blur y enabled=false avisan con null; destroy no', () => {
+  for (const how of ['out', 'blur', 'off']) {
+    const s = setup(), got = []; const h = s.hub.add(s.node(0, 0, 50, 50), { onHover: (p) => got.push(p && 1) });
+    hover(s, 5, 5);
+    if (how === 'out') s.fire('pointerout'); else if (how === 'blur') s.fire('blur'); else h.enabled = false;
+    assert.deepEqual(got, [1, null], how);
+  }
+  const s = setup(), got = []; const h = s.hub.add(s.node(0, 0, 50, 50), { onHover: (p) => got.push(p && 1) });
+  hover(s, 5, 5); h.destroy(); assert.deepEqual(got, [1]);
+});
+
+test('hover: sin asas que lo usen no se mide; no se llama durante un arrastre', () => {
+  const s = setup(); s.hub.add(s.node(0, 0, 50, 50), { cursor: false });
+  const n = s.st.toGlobal; hover(s, 5, 5); assert.equal(s.st.toGlobal, n);
+  const t = setup(), got = []; t.hub.add(t.node(0, 0, 50, 50), { onHover: (p) => got.push(p) });
+  t.fire('pointerdown', { clientX: 5, clientY: 5 }); hover(t, 7, 5); assert.deepEqual(got, []);
+});
+
+test('rueda: sin onWheel no hay listener; con onWheel, en captura y no pasivo, y se quita con la última', () => {
+  const s = setup(); const a = s.hub.add(s.node(0, 0, 50, 50), {});
+  assert.equal(s.lopts.has('wheel'), false); assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, false);
+  const w = s.hub.add(s.node(0, 0, 50, 50), { onWheel: () => {} });
+  assert.deepEqual(s.lopts.get('wheel'), { capture: true, passive: false });
+  const wheels = () => s.count() ;
+  const before = wheels(); w.destroy(); assert.equal(wheels(), before - 1);
+  a.destroy(); assert.equal(s.count(), 0);
+  const t = setup(); t.hub.add(t.node(0, 0, 50, 50), { onWheel: () => {} }); t.hub.dispose(); assert.equal(t.count(), 0);
+});
+
+test('rueda: se consume y llama con (e, p); false, otro target o asa de encima sin onWheel la dejan pasar', () => {
+  const s = setup(); let ret, calls = [];
+  s.hub.add(s.node(0, 0, 50, 50), { onWheel: (e, p) => { calls.push(p.x); return ret; } });
+  assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, true); assert.deepEqual(calls, [5]);
+  assert.equal(s.fire('wheel', { clientX: 300, clientY: 5 }).stopped, false);
+  assert.equal(s.fire('wheel', { clientX: 5, clientY: 5, target: {} }).stopped, false);
+  ret = false; assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, false);
+  s.hub.add(s.node(0, 0, 50, 50), {}); calls = [];
+  assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, false); assert.deepEqual(calls, []);
+});
+
+test('rueda: durante un arrastre no se toca', () => {
+  const s = setup(); let n = 0; s.hub.add(s.node(0, 0, 50, 50), { onWheel: () => { n++; } });
+  s.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.equal(s.fire('wheel', { clientX: 5, clientY: 5 }).stopped, false); assert.equal(n, 0);
 });
