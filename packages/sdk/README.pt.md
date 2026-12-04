@@ -184,7 +184,7 @@ handle.destroy();
 O clique que começa sobre o objeto não chega ao jogo; qualquer outro clique fica intacto. Depois de pressionar o objeto,
 ele é o controle ativo e recebe as teclas por `onKey` até você pressionar em outro lugar ou apertar Escape. Em módulos,
 `ctx.room.drag` é removido automaticamente quando o módulo é desativado. `handle.hits(clientX, clientY)` indica a outra
-ferramenta se um clique pertence à alça, para que nenhuma das duas fique com o mesmo clique.
+ferramenta se um clique pertence à alça, para que nenhuma das duas fique com o mesmo clique. `onDeactivate(reason)` avisa quando ela deixa de ser o controle ativo, para que um menu desenhado possa se fechar sozinho.
 
 ---
 

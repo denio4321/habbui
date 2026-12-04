@@ -5,6 +5,9 @@
 - New `redraw: 'manual'` option value for `draw` overlays: draws the first time and again only after `overlay.redraw()` or `overlay.follow()`, never because the target's size changed (useful for a tag over an avatar, whose box changes with every animation frame). Older versions treat an unknown value as `'once'`.
 - Redrawing or destroying an overlay, and destroying a `PixiLayer`, now release the graphics they drew (previously each redraw left its GraphicsContext behind); shared contexts and textures are left alone.
 - Reading the room (`objects()`, `object()`, `sprites()` and every overlay's target lookup) is much cheaper per frame. `bounds` on a `RoomSprite` / `RoomObjectView` is now a getter on the prototype, so it reads the same but is no longer copied by spread, `Object.keys` or `JSON.stringify`.
+- Fixed: keys typed into a text field inside a shadow root (such as Habbui's own DOM layer) are no longer taken by an active drag handle; Escape reaches the field.
+- Fixed: a module that focuses one of its fields from `onStart` keeps that focus.
+- New `onDeactivate(reason)` option for drag handles: called when the handle stops being the active control (Escape, a press elsewhere, the window losing focus, the object hidden or disabled). Returning `false` on Escape keeps it active. Not called on destroy.
 
 ## 0.4.2
 

@@ -239,3 +239,91 @@ test('una pulsación tomada enfoca el canvas; una fallada no', () => {
   s.fire('pointerdown', { clientX: 5, clientY: 5 });
   assert.equal(s.canvas.focused, 1);
 });
+
+const active = (s, o) => {
+  const h = s.hub.add(s.node(0, 0, 50, 50), o);
+  s.fire('pointerdown', { clientX: 5, clientY: 5 });
+  s.fire('pointerup', { clientX: 5, clientY: 5 });
+  return h;
+};
+
+test('teclado: un campo dentro de una shadow root no es del asa', () => {
+  const s = setup(); let n = 0;
+  const h = active(s, { onKey: () => { n++; return true; } });
+  const inner = { key: 'a', target: { tagName: 'DIV' }, composedPath: () => [{ tagName: 'INPUT' }, { tagName: 'DIV' }] };
+  assert.equal(s.fire('keydown', inner).stopped, false);
+  assert.equal(s.fire('keydown', { ...inner, key: 'Escape' }).stopped, false);
+  assert.equal(n, 0); assert.equal(h.active, true);
+});
+
+test('onDeactivate: escape, pulsación fuera, otra asa, blur, oculto, enabled=false', () => {
+  const run = (reason, act) => {
+    const s = setup(), got = [];
+    const h = active(s, { onDeactivate: (r) => { got.push(r); } });
+    assert.equal(h.active, true);
+    act(s, h);
+    assert.deepEqual(got, [reason], reason); assert.equal(h.active, false, reason);
+  };
+  run('escape', (s) => s.fire('keydown', { key: 'Escape' }));
+  run('press', (s) => { s.st.now += 2000; s.fire('pointerdown', { clientX: 400, clientY: 400 }); });
+  run('blur', (s) => s.fire('blur'));
+  run('hidden', (s) => { s.st.shown = false; s.fire('keydown', { key: 'a' }); });
+  run('disabled', (s, h) => { h.enabled = false; });
+  const s = setup(), got = [];
+  const a = s.hub.add(s.node(0, 0, 50, 50), { onDeactivate: (r) => got.push(['a', r]) });
+  const b = s.hub.add(s.node(100, 0, 50, 50), { onDeactivate: (r) => got.push(['b', r]) });
+  s.fire('pointerdown', { clientX: 5, clientY: 5 }); s.fire('pointerup', { clientX: 5, clientY: 5 });
+  s.st.now += 2000;
+  s.fire('pointerdown', { clientX: 105, clientY: 5, pointerId: 2 });
+  assert.deepEqual(got, [['a', 'press']]); assert.equal(b.active, true); assert.equal(a.active, false);
+});
+
+test('onDeactivate: no se llama al destruir ni con dispose', () => {
+  let n = 0;
+  const s = setup(); const h = active(s, { onDeactivate: () => n++ });
+  h.destroy(); assert.equal(n, 0);
+  const t = setup(); active(t, { onDeactivate: () => n++ });
+  t.hub.dispose(); assert.equal(n, 0);
+});
+
+test('onDeactivate false con Escape: sigue activa y la tecla se consume; con press no cuenta', () => {
+  const s = setup(); const keys = [];
+  const h = active(s, { onDeactivate: () => false, onKey: (e) => { keys.push(e.key); return true; } });
+  assert.equal(s.fire('keydown', { key: 'Escape' }).stopped, true);
+  assert.equal(h.active, true);
+  s.fire('keydown', { key: 'ArrowLeft' });
+  assert.deepEqual(keys, ['ArrowLeft']);
+  assert.equal(s.fire('keyup', { key: 'Escape' }).stopped, true);
+  s.st.now += 2000;
+  s.fire('pointerdown', { clientX: 400, clientY: 400 });
+  assert.equal(h.active, false);
+});
+
+test('onDeactivate reentrante: destruir el asa dentro del callback', () => {
+  const s = setup(); let h;
+  h = active(s, { onDeactivate: () => { h.destroy(); return false; } });
+  s.fire('keydown', { key: 'Escape' });
+  assert.equal(h.active, false); assert.equal(s.count(), 0);
+});
+
+test('foco: el canvas se enfoca antes de onStart', () => {
+  const s = setup(); let f = -1;
+  s.hub.add(s.node(0, 0, 50, 50), { onStart: () => { f = s.canvas.focused; } });
+  s.fire('pointerdown', { clientX: 5, clientY: 5 });
+  assert.equal(f, 1);
+});
+
+test('onDeactivate que destruye el asa que se está pulsando: la pulsación se cancela y no queda activa', () => {
+  const s = setup(), ends = [];
+  let b;
+  const a = s.hub.add(s.node(0, 0, 50, 50), { pad: 0, onDeactivate: () => b.destroy() });
+  b = s.hub.add(s.node(100, 0, 50, 50), { pad: 0, onEnd: (d) => ends.push(d.cancelled) });
+  s.fire('pointerdown', { clientX: 10, clientY: 10 }); s.fire('pointerup', { clientX: 10, clientY: 10 });
+  assert.equal(a.active, true);
+  s.fire('pointerdown', { clientX: 110, clientY: 10 });
+  assert.deepEqual(ends, [true]);
+  assert.equal(b.active, false);
+  assert.equal(b.dragging, false);
+  assert.equal(a.active, false);
+  assert.equal(s.st.cursors.at(-1), null);
+});

@@ -28,6 +28,9 @@ export interface DragInfo {
 }
 export interface DragEnd extends DragInfo { readonly cancelled: boolean }
 
+/** Por qué un asa dejó de ser el control activo. */
+export type DeactivateReason = 'escape' | 'press' | 'blur' | 'hidden' | 'disabled';
+
 export interface DragOptions {
   /** Prueba de impacto en coordenadas globales. Por defecto: caja global (getBounds) ampliada `pad` px. */
   hit?: (p: Point) => boolean;
@@ -41,6 +44,12 @@ export interface DragOptions {
   onEnd?(d: DragEnd): void;
   /** Teclas mientras el objeto es el control activo (se pulsó y no se ha pulsado otra cosa). true = consumida. */
   onKey?(e: KeyboardEvent): boolean | void;
+  /**
+   * El objeto deja de ser el control activo: Escape, una pulsación en otro sitio, la ventana pierde el foco, ya no se
+   * ve o `enabled = false`. No se llama al destruir el asa ni al desactivar el módulo. Con 'escape', devolver false lo
+   * mantiene activo (la tecla se consume igual).
+   */
+  onDeactivate?(reason: DeactivateReason): void | false;
 }
 
 export interface DragHandle {
@@ -71,7 +80,11 @@ const EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'los
 const SWALLOW_MS = 500;
 
 function stop(e: Event) { e.stopImmediatePropagation(); e.stopPropagation(); if (e.cancelable) e.preventDefault(); }
-const editable = (t: any) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+/** El objetivo real: en la ventana, un campo dentro de una shadow root abierta aparece como su anfitrión. */
+const editable = (e: Event) => {
+  const t: any = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+  return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+};
 /** Un fallo en código de módulo no puede dejar el hub colgado. */
 function guard<T>(fn: () => T): T | undefined {
   try { return fn(); } catch (e) { try { console.error('[habbui] drag:', e); } catch { /* sin consola */ } return undefined; }
@@ -93,7 +106,7 @@ export class DragHub {
   #listening = false;
   #disposed = false;
   #onEvent = (e: Event) => this.#on(e);
-  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#active = null; };
+  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#drop('blur'); };
 
   constructor(env: DragEnv) { this.#env = env; }
 
@@ -131,7 +144,7 @@ export class DragHub {
       handle: {
         node,
         get enabled() { return h.enabled; },
-        set enabled(v: boolean) { h.enabled = !!v; if (!v) hub.#deactivate(h); },
+        set enabled(v: boolean) { h.enabled = !!v; if (!v) hub.#deactivate(h, 'disabled'); },
         get dragging() { return hub.#drag?.h === h; },
         get active() { return hub.#active === h; },
         hits: (cx, cy) => !!hub.#pickAt(cx, cy, h),
@@ -160,9 +173,18 @@ export class DragHub {
     this.#env.win.removeEventListener('blur', this.#onBlur);
   }
 
-  #deactivate(h: H) {
+  #deactivate(h: H, reason?: DeactivateReason) {
     if (this.#drag?.h === h) this.#end(true);
-    if (this.#active === h) this.#active = null;
+    if (this.#active === h) { if (reason) this.#drop(reason); else this.#active = null; }
+  }
+
+  /** `#active` se limpia antes del callback: si este destruye o desactiva el asa, no pasa nada. */
+  #drop(reason: DeactivateReason) {
+    const a = this.#active;
+    if (!a) return;
+    this.#active = null;
+    const r = guard(() => a.opts.onDeactivate?.(reason));
+    if (reason === 'escape' && r === false && this.#active === null && this.#handles.includes(a) && this.#candidate(a)) this.#active = a;
   }
 
   #remove(h: H) {
@@ -278,19 +300,21 @@ export class DragHub {
     this.#swallowUntil = 0;
     this.#held = null;   // una pulsación nueva termina cualquier tragado pendiente
     if (this.#drag) { stop(e); return; }
-    if (e.button !== 0 || e.target !== (env.canvas as any) || e.isPrimary === false) { this.#active = null; return; }
+    if (e.button !== 0 || e.target !== (env.canvas as any) || e.isPrimary === false) { this.#drop('press'); return; }
     const p = this.#handles.some((h) => this.#candidate(h)) ? guard(() => env.toGlobal(e.clientX, e.clientY)) : null;
     const h = p ? this.#pick(p) : null;
-    if (!p || !h) { this.#active = null; return; }
+    if (!p || !h) { this.#drop('press'); return; }
     const info = this.#info(h, e, p, p);
+    try { env.canvas.focus?.(); } catch { /* sin foco */ }   // antes de onStart: si el módulo enfoca un campo suyo, gana él (el mousedown que frenamos era quien lo daba)
     let r: unknown;
     try { r = h.opts.onStart?.(info); } catch (err) { guard(() => { throw err; }); r = false; }
     if (r === false) return;
     stop(e);
     this.#drag = { h, id: e.pointerId, start: p, last: info };
     try { env.canvas.setPointerCapture?.(e.pointerId); } catch { /* puntero ya liberado */ }
+    if (this.#active && this.#active !== h) this.#drop('press');
+    if (this.#drag?.h !== h) return;   // el onDeactivate del anterior quitó el asa que se estaba pulsando
     this.#active = h;
-    try { env.canvas.focus?.(); } catch { /* sin foco */ }   // el mousedown que frenamos era quien lo daba
     this.#setCursor('grabbing');
   }
 
@@ -312,9 +336,9 @@ export class DragHub {
     }
     const a = this.#active;
     if (!a) return;
-    if (!this.#candidate(a)) { this.#active = null; return; }
-    if (editable(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') { stop(e); this.#active = null; return; }
+    if (!this.#candidate(a)) { this.#drop('hidden'); return; }
+    if (editable(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape') { stop(e); this.#eaten.add(e.code); this.#drop('escape'); return; }
     if (guard(() => a.opts.onKey?.(e)) === true) { stop(e); this.#eaten.add(e.code); }
   }
 }

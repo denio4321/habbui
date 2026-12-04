@@ -27,7 +27,7 @@ export type { DomLayerOptions, AnchorOptions, Anchor, PixiLayerOptions, PanelOpt
 export { DragHub } from './drag';
 /** @internal Para pruebas. */
 export { destroyTree } from './destroy';
-export type { DragInfo, DragEnd, DragOptions, DragHandle, DragEnv } from './drag';
+export type { DragInfo, DragEnd, DragOptions, DeactivateReason, DragHandle, DragEnv } from './drag';
 export type { Point, Rect, DiscoveredClasses, FrameCallback } from './target';
 
 export const VERSION = '0.1.0';

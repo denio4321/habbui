@@ -184,7 +184,7 @@ handle.destroy();
 La pulsación que empieza sobre el objeto no llega al juego; cualquier otra pulsación queda intacta. Tras pulsar el objeto,
 este es el control activo y recibe las teclas a través de `onKey` hasta que pulses en otro sitio o pulses Escape. En los
 módulos, `ctx.room.drag` se elimina automáticamente al desactivar el módulo. `handle.hits(clientX, clientY)` indica a otra
-herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación.
+herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación. `onDeactivate(reason)` avisa de cuándo deja de ser el control activo, para que un menú dibujado pueda cerrarse solo.
 
 ---
 
