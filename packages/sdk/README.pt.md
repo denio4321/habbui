@@ -159,6 +159,33 @@ cada quadro às peças que o objeto tem naquele momento (o cliente reutiliza os 
 os overlays medirem o alvo, então os overlays acompanham o objeto movido. Em módulos, `ctx.room.transformObject` é limpo ao
 desativar. O módulo "Mover objetos" (Alt + arrastar) o usa.
 
+### Arrastar objetos desenhados
+
+Torna arrastável com o mouse, a caneta ou o toque qualquer objeto Pixi desenhado. `room.drag(node, opts)` aceita qualquer
+coisa que você desenhou ou criou (um Graphics, um Sprite, um Container) depois de adicioná-la a uma camada:
+
+```js
+import { PixiLayer } from 'habbui';
+
+const { graphics: Graphics } = room.target.classes();          // as classes do app, não o seu próprio pixi.js
+const g = new Graphics().circle(0, 0, 10).fill(0xff2bd6);      // qualquer coisa que você desenhe: um Graphics, um Sprite, um Container
+new PixiLayer(room.target).container.addChild(g);              // serve qualquer camada da cena
+let start;
+
+const handle = room.drag(g, {
+  onStart: () => { start = { x: g.x, y: g.y }; },
+  onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: px de tela; d.local: o espaço do pai
+  onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape ou perder o foco cancela
+  onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // teclas enquanto é o controle ativo
+});
+handle.destroy();
+```
+
+O clique que começa sobre o objeto não chega ao jogo; qualquer outro clique fica intacto. Depois de pressionar o objeto,
+ele é o controle ativo e recebe as teclas por `onKey` até você pressionar em outro lugar ou apertar Escape. Em módulos,
+`ctx.room.drag` é removido automaticamente quando o módulo é desativado. `handle.hits(clientX, clientY)` indica a outra
+ferramenta se um clique pertence à alça, para que nenhuma das duas fique com o mesmo clique.
+
 ---
 
 ## Interface sobre qualquer app Pixi v8 (`habbui/overlay`)

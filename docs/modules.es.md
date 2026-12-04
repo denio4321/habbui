@@ -48,7 +48,7 @@ export const latencia: ModuleDefinition = {
 | | |
 | --- | --- |
 | `ctx.ext` | Una `Extension` ya conectada (API de G-Node), con la tabla de nombres de Studio. |
-| `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`. `ctx.room.raw` es el `HabboRoom` completo. |
+| `ctx.room` | `objects()`, `object(id)`, `overlay()`, `renderOnObject()`, `renderOnSprite()`, `onFrame()`, `drag()`. `ctx.room.raw` es el `HabboRoom` completo. |
 | `ctx.ui` | `panel()` (recuerda su posición por módulo), `toast()`, `h()`. `ctx.ui.raw` es la inyección completa. |
 | `ctx.storage` | `get(clave, porDefecto)` / `set(clave, valor)`, separado por módulo; con Studio vive en la extensión y sin Studio no es privado (ver abajo). |
 | `ctx.net` | `fetch(url, init)` a los hosts que el módulo declara en `network`; `authorize`, `secret` y `forget` para sesiones por web (ver «Red»). |

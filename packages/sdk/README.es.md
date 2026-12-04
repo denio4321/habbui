@@ -159,6 +159,33 @@ aplica en cada fotograma a las piezas que tenga el objeto en ese momento (el cli
 principio del fotograma y antes de que los overlays midan su objetivo, así que los overlays siguen al objeto movido. En
 módulos, `ctx.room.transformObject` se limpia al desactivar. El módulo "Mover objetos" (Alt + arrastrar) lo usa.
 
+### Arrastrar objetos dibujados
+
+Hace arrastrable con el ratón, el lápiz o el tacto cualquier objeto Pixi dibujado. `room.drag(node, opts)` acepta cualquier
+cosa que hayas dibujado o creado (un Graphics, un Sprite, un Container) una vez que la has añadido a una capa:
+
+```js
+import { PixiLayer } from 'habbui';
+
+const { graphics: Graphics } = room.target.classes();          // las clases de la app, no tu propio pixi.js
+const g = new Graphics().circle(0, 0, 10).fill(0xff2bd6);      // cualquier cosa que dibujes: un Graphics, un Sprite, un Container
+new PixiLayer(room.target).container.addChild(g);              // vale cualquier capa de la escena
+let start;
+
+const handle = room.drag(g, {
+  onStart: () => { start = { x: g.x, y: g.y }; },
+  onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: px de pantalla; d.local: el espacio del padre
+  onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape o perder el foco cancela
+  onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // teclas mientras es el control activo
+});
+handle.destroy();
+```
+
+La pulsación que empieza sobre el objeto no llega al juego; cualquier otra pulsación queda intacta. Tras pulsar el objeto,
+este es el control activo y recibe las teclas a través de `onKey` hasta que pulses en otro sitio o pulses Escape. En los
+módulos, `ctx.room.drag` se elimina automáticamente al desactivar el módulo. `handle.hits(clientX, clientY)` indica a otra
+herramienta si una pulsación pertenece al asa, para que ninguna de las dos se quede con la misma pulsación.
+
 ---
 
 ## Interfaz sobre cualquier app Pixi v8 (`habbui/overlay`)

@@ -161,6 +161,33 @@ frame to the object's current pieces (the client recycles Pixi nodes), at the st
 their targets, so overlays follow the moved object. In modules, `ctx.room.transformObject` is cleared on disable.
 The "Mover objetos" module (Alt + drag) uses it.
 
+### Dragging drawn objects
+
+Makes any drawn Pixi object draggable with the mouse, pen or touch. `room.drag(node, opts)` takes any object you draw or
+create (a Graphics, a Sprite, a Container) once you have added it to a layer:
+
+```js
+import { PixiLayer } from 'habbui';
+
+const { graphics: Graphics } = room.target.classes();          // the app's classes, not your own pixi.js
+const g = new Graphics().circle(0, 0, 10).fill(0xff2bd6);      // anything you draw: a Graphics, a Sprite, a Container
+new PixiLayer(room.target).container.addChild(g);              // any layer on the stage works
+let start;
+
+const handle = room.drag(g, {
+  onStart: () => { start = { x: g.x, y: g.y }; },
+  onMove: (d) => g.position.set(start.x + d.local.dx, start.y + d.local.dy),   // d.dx/d.dy: screen px; d.local: the parent's space
+  onEnd: (d) => { if (d.cancelled) g.position.set(start.x, start.y); },         // Escape or losing focus cancels
+  onKey: (e) => e.key === 'ArrowLeft' ? (g.x -= 1, true) : false,               // keys while it is the active control
+});
+handle.destroy();
+```
+
+The press that starts on the object is not passed on to the game; every other press is left untouched. After you press
+the object it is the active control and receives keys through `onKey` until you press somewhere else or hit Escape. In
+modules, `ctx.room.drag` is removed automatically when the module is disabled. `handle.hits(clientX, clientY)` tells
+another tool whether a press belongs to the handle, so the two don't take the same press.
+
 ---
 
 ## UI on any Pixi v8 app (`habbui/overlay`)
