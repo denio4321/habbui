@@ -61,8 +61,10 @@ ext.sendToClient(new HPacket(1234).appendString('hola', 'utf8'));
 - **Nombres**: el cliente solo trae headers numéricos. Para `interceptByNameOrHash('Users', …)` pasa una tabla:
   `new Extension(info, { packetNames: [{ direction: 'in', id: 1234, name: 'Users' }] })`.
 - **Sulek, como G-Earth**: al conectar, la extensión también pide a [Sulek](https://api.sulek.dev) los nombres de la
-  versión del cliente y los guarda en caché (`remotePacketInfo`, activado por defecto; manda `packetNames`). Sulek aún
-  no tiene nombres para el cliente HTML5, así que hoy no añade nada; funcionará solo cuando los tenga. Sulek no manda
+  versión del cliente y los guarda en caché (`remotePacketInfo`, activado por defecto; una vez cargados, sus nombres de la
+  build en marcha mandan sobre una entrada de `packetNames` que Sulek conoce con otro id; tus alias se mantienen, y
+  antes de cargar (o si falla) manda `packetNames`; `packetStructures: [{ direction, name, structure }]` añade
+  estructuras por nombre, sin ids). Sulek no manda
   cabeceras CORS: Habbui Studio lo pide desde su service worker, y fuera de Studio pasas tu propio
   `remotePacketInfo: (url) => …` que devuelva el texto.
 - **Portar de G-Node**: cambia `import … from 'gnode-api'` por `import … from 'habbui'` y añade `packetNames`.

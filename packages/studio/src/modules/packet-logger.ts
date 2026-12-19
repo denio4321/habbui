@@ -44,7 +44,7 @@ export const packetLogger: ModuleDefinition = {
     const row = (e: PacketLogEntry, fresh = false) => {
       const kind = e.blocked ? 'blocked' : e.direction === 0 ? 'in' : 'out';
       const el = h('div', { class: `pl-row ${kind}${fresh ? ' fresh' : ''}` });
-      // Nombre de packetNames o de Sulek (por la versión del cliente, como G-Earth), si se conoce.
+      // Nombre de Sulek (por la versión del cliente, como G-Earth) o de packetNames, si se conoce.
       const name = ctx.ext.packetName(e.direction, e.headerId);
       if (name) el.append(h('div', { class: 'pl-name' }, name));
       if (showRaw.input.checked) el.append(h('div', null, formatLogLine(e)));

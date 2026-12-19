@@ -9,7 +9,7 @@ import { Emitter } from '../protocol/emitter';
 import { HDirection } from '../protocol/hdirection';
 import { HMessage } from '../protocol/hmessage';
 import { HPacket } from '../protocol/hpacket';
-import { PacketInfoManager, type PacketInfoJSON } from '../protocol/packetinfo';
+import { PacketInfo, PacketInfoManager, type PacketInfoJSON, type PacketStructureJSON } from '../protocol/packetinfo';
 import { loadSulekPacketInfo, type TextFetch } from './remote-names';
 import { HabboClientBridge } from './bridge';
 
@@ -21,9 +21,13 @@ export interface ExtensionOptions {
   packetNames?: PacketInfoJSON[] | PacketInfoManager;
   /**
    * Nombres de Sulek por la versión del cliente, como G-Earth. Por defecto true. Pasa una función para descargar
-   * tú el JSON (Sulek no tiene CORS; Habbui Studio lo hace desde su service worker). Los de `packetNames` mandan.
+   * tú el JSON (Sulek no tiene CORS; Habbui Studio lo hace desde su service worker). Una vez cargados mandan sobre
+   * `packetNames`: una entrada de esa tabla cuyo nombre Sulek conoce con otro id es de otra build y se ignora. Las de
+   * nombre que Sulek no conoce (alias tuyos) y las que coinciden se mantienen. Antes de cargar, o si falla, manda `packetNames`.
    */
   remotePacketInfo?: boolean | TextFetch;
+  /** Estructuras ('iSi'…) por dirección y nombre, sin ids: valen para la tabla que resuelva ese nombre. */
+  packetStructures?: PacketStructureJSON[];
 }
 
 type Listener = (msg: HMessage) => void;
@@ -35,6 +39,10 @@ export class Extension extends Emitter {
   #bridge?: HabboClientBridge;
   #names?: PacketInfoManager;
   #remote?: PacketInfoManager;
+  #static: PacketInfo[] = [];
+  #remoteList?: PacketInfo[];
+  #settled = false;
+  #unknown: Array<[HDirection, string]> = [];
   #listeners: [Map<Key, Listener[]>, Map<Key, Listener[]>] = [new Map(), new Map()];
 
   constructor(extensionInfo: ExtensionInfo, opts: ExtensionOptions | string[] = {}) {
@@ -46,7 +54,41 @@ export class Extension extends Emitter {
     // gnode recibe process.argv como 2º argumento: se ignora si llega un array.
     this.#opts = Array.isArray(opts) ? {} : opts;
     const n = this.#opts.packetNames;
-    if (n) this.#names = n instanceof PacketInfoManager ? n : PacketInfoManager.fromJSON(n);
+    if (n) {
+      this.#names = n instanceof PacketInfoManager ? n : PacketInfoManager.fromJSON(n);
+      this.#static = [...this.#names.getPacketInfoList()];
+    }
+    if (this.#opts.packetStructures?.length) this.#rebuild();
+  }
+
+  /** Recompone las tablas: quita lo obsoleto de `packetNames` y reparte las estructuras (de la tabla estática y de `packetStructures`). */
+  #rebuild() {
+    const key = (d: HDirection, name: string) => d + ':' + name;
+    const hints = new Map<string, string>();
+    for (const h of this.#opts.packetStructures ?? []) {
+      if (h && h.name && h.structure != null) hints.set(key(h.direction === 'in' ? 0 : 1, h.name), h.structure);
+    }
+    const remote = this.#remoteList;
+    const ids = new Map<string, Set<number>>();
+    for (const p of remote ?? []) {
+      if (!p.name) continue;
+      const k = key(p.destination, p.name);
+      if (!ids.has(k)) ids.set(k, new Set());
+      ids.get(k)!.add(p.headerId);
+    }
+    const stale = (p: PacketInfo) => { const s = p.name != null ? ids.get(key(p.destination, p.name)) : undefined; return !!s && !s.has(p.headerId); };
+    const carried = new Map<string, string>();
+    for (const p of this.#static) if (p.name && p.structure != null && !carried.has(key(p.destination, p.name))) carried.set(key(p.destination, p.name), p.structure);
+    const withStructure = (p: PacketInfo) => {
+      if (p.structure != null || !p.name) return p;
+      const st = carried.get(key(p.destination, p.name)) ?? hints.get(key(p.destination, p.name));
+      return st == null ? p : new PacketInfo(p.destination, p.headerId, p.hash, p.name, st, p.source);
+    };
+    if (this.#static.length) {
+      const keep = this.#static.filter((p) => !stale(p)).map(withStructure);
+      if (keep.length !== this.#static.length || keep.some((p, i) => p !== this.#static[i])) this.#names = keep.length ? new PacketInfoManager(keep) : undefined;
+    }
+    if (remote) this.#remote = new PacketInfoManager(remote.map(withStructure));
   }
 
   #offs: Array<() => void> = [];
@@ -68,11 +110,22 @@ export class Extension extends Emitter {
 
   async #loadRemote(version: string) {
     const r = this.#opts.remotePacketInfo ?? true;
-    if (!r || !version) return;
-    const entries = await loadSulekPacketInfo(version, typeof r === 'function' ? { fetch: r } : {});
-    if (this.#disposed || !entries.length) return;
-    this.#remote = PacketInfoManager.fromJSON(entries, 'Sulek');
-    this.emit('packetinfo', entries.length);
+    try {
+      if (!r || !version) return;
+      const entries = await loadSulekPacketInfo(version, typeof r === 'function' ? { fetch: r } : {});
+      if (this.#disposed || !entries.length) return;
+      this.#remoteList = [...PacketInfoManager.fromJSON(entries, 'Sulek').getPacketInfoList()];
+      this.#rebuild();
+      this.emit('packetinfo', entries.length);
+    } finally {
+      this.#settled = true;
+      // los interceptores por nombre registrados mientras llegaban los nombres se avisan ahora, si siguen sin tabla
+      const pending = this.#unknown.splice(0);
+      if (!this.#disposed) for (const [d, n] of pending) this.#warnUnknown(d, n);
+    }
+  }
+  #warnUnknown(d: HDirection, name: string) {
+    if (!this.#resolve(d, name)) console.warn(`[habbui] "${name}" no está en la tabla de nombres: el interceptor no saltará.`);
   }
 
   /** Nombre del paquete (de `packetNames` o de Sulek), o null si no se conoce. */
@@ -80,6 +133,15 @@ export class Extension extends Emitter {
     for (const pim of [this.#names, this.#remote]) {
       const n = pim?.getPacketInfoFromHeaderId(d, headerId)?.name;
       if (n) return n;
+    }
+    return null;
+  }
+
+  /** Estructura ('iSi'…) conocida para un header, de la misma tabla que da su nombre, o null. */
+  packetStructure(d: HDirection, headerId: number): string | null {
+    for (const pim of [this.#names, this.#remote]) {
+      const p = pim?.getPacketInfoFromHeaderId(d, headerId);
+      if (p?.name) return p.structure;
     }
     return null;
   }
@@ -107,7 +169,7 @@ export class Extension extends Emitter {
   interceptAll(d: HDirection, fn: Listener) { this.#add(d, -1, fn); }
   interceptByHeaderId(d: HDirection, headerId: number, fn: Listener) { this.#add(d, headerId, fn); }
   interceptByNameOrHash(d: HDirection, nameOrHash: string, fn: Listener) {
-    if (this.#bridge && !this.#resolve(d, nameOrHash)) console.warn(`[habbui] "${nameOrHash}" no está en la tabla de nombres: el interceptor no saltará.`);
+    if (this.#bridge) { if (this.#settled) this.#warnUnknown(d, nameOrHash); else this.#unknown.push([d, nameOrHash]); }
     this.#add(d, nameOrHash, fn);
   }
   intercept(d: HDirection, key: number | string, fn: Listener) {

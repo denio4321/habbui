@@ -6,7 +6,7 @@ import * as Habbui from 'habbui';
 // `core`: el gestor sin `habbui/modules/eval`. Los módulos de terceros llegan por la cola `__habbuiQueue` (user scripts).
 import { modules, burnQueue } from 'habbui/modules/core';
 import { configureRpc, createModuleHost, rpcFetch } from './module-host';
-import { packetNames } from './packet-names';
+import { packetStructures } from './packet-names';
 import { packetLogger } from './modules/packet-logger';
 import { packetInjector } from './modules/packet-injector';
 
@@ -34,7 +34,7 @@ if (isClientFrame() && Gs.__habbuiStudio && Gs.__habbuiStudio.channel !== __STUD
   G.__habbuiFetch ??= rpcFetch;
   // Si ya había módulos con el mismo id (recarga en caliente), register() los sustituye.
   for (const m of [packetLogger, packetInjector]) modules.register(m);
-  modules.start({ packetNames, title: 'Habbui Studio', version: __STUDIO_VERSION__, builtinIds: [packetLogger.id, packetInjector.id], host: createModuleHost(), movedModules: [{ id: 'room-inspector', name: 'El inspector de sala', url: 'https://habbui.deniolabs.dev/modules/room-inspector.js' }] }).catch((e) => console.error('[habbui studio]', e));
+  modules.start({ packetStructures, title: 'Habbui Studio', version: __STUDIO_VERSION__, builtinIds: [packetLogger.id, packetInjector.id], host: createModuleHost(), movedModules: [{ id: 'room-inspector', name: 'El inspector de sala', url: 'https://habbui.deniolabs.dev/modules/room-inspector.js' }] }).catch((e) => console.error('[habbui studio]', e));
 
   // Solo en `npm run dev`: recibir el código nuevo y ejecutarlo sin recargar el juego.
   if (__HABBUI_DEV__ && !G.__habbuiDevListener) {

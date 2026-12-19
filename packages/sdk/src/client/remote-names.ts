@@ -2,8 +2,8 @@
  * Nombres de paquetes desde Sulek, como hace G-Earth: se piden por la versión del cliente
  * (`https://api.sulek.dev/releases/<versión>/messages`) y se guardan en caché.
  *
- * Hoy Sulek registra las builds del cliente HTML5 (`114_classic-js-…`) pero sin nombres: devuelve listas vacías.
- * El día que los tenga, aparecen solos. Una respuesta vacía se vuelve a pedir pasadas unas horas; una con nombres
+ * Sulek registra las builds del cliente HTML5 (`…_classic-js-…`) con todos sus nombres, y los headers cambian en
+ * cada build: por eso mandan sobre cualquier tabla escrita a mano. Una respuesta vacía se vuelve a pedir pasadas unas horas; una con nombres
  * se guarda para siempre (los headers no cambian dentro de una build).
  *
  * Sulek no manda cabeceras CORS: desde una página normal `fetch` falla. Habbui Studio lo pide desde su service

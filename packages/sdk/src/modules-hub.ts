@@ -102,12 +102,12 @@ export function fmtDuration(ms: number): string {
 export const fmtCount = (n: number) => n.toLocaleString('es');
 
 /** Fuente real: una `Extension` propia del hub que cuenta los paquetes del registro del cliente. */
-export function createClientStats(opts: { packetNames?: import('./protocol/packetinfo').PacketInfoJSON[] }): StatsSource {
+export function createClientStats(opts: { packetNames?: import('./protocol/packetinfo').PacketInfoJSON[]; packetStructures?: import('./protocol/packetinfo').PacketStructureJSON[] }): StatsSource {
   const listeners = new Set<(p: PacketEvent) => void>();
   let ext: Extension | undefined;
   let remote = 0;
   try {
-    const e = new Extension({ name: 'Habbui Studio', description: 'Estadísticas del hub', version: '0.0.0', author: 'Habbui' }, { packetNames: opts.packetNames });
+    const e = new Extension({ name: 'Habbui Studio', description: 'Estadísticas del hub', version: '0.0.0', author: 'Habbui' }, { packetNames: opts.packetNames, packetStructures: opts.packetStructures });
     e.on('packetinfo', (n: number) => { remote = n; });
     ext = e;
     e.run().then(() => {

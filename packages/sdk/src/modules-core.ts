@@ -20,7 +20,7 @@ import type { ObjectTransform, ObjectTransformHandle } from './client/transform'
 import type { DragHandle, DragOptions } from './overlay/drag';
 import { createModuleLayer, type ModuleLayer } from './overlay/module-layer';
 import type { Container } from 'pixi.js';
-import type { PacketInfoJSON } from './protocol/packetinfo';
+import type { PacketInfoJSON, PacketStructureJSON } from './protocol/packetinfo';
 import { inject, type Injection } from './overlay';
 import { h, ICONS, type Panel, type PanelOptions } from './overlay/ui';
 import * as SDK from './index';
@@ -119,6 +119,8 @@ export interface ModuleState {
 export interface ManagerOptions {
   /** Tabla de nombres de paquetes para las Extension de los módulos. */
   packetNames?: PacketInfoJSON[];
+  /** Estructuras por dirección y nombre (sin ids) para los nombres que llegan de Sulek. */
+  packetStructures?: PacketStructureJSON[];
   /** Mostrar el panel del gestor. Por defecto true. */
   panel?: boolean;
   /** Título del panel. */
@@ -530,7 +532,7 @@ export class ModuleManager extends Emitter {
     const track = <T>(value: T, undo: () => void): T => { cleanups.push(undo); return value; };
     const ext = new Extension(
       { name: m.definition.name, description: m.definition.description ?? '', version: m.definition.version ?? '0.0.0', author: m.definition.author ?? '' },
-      { packetNames: this.#opts.packetNames },
+      { packetNames: this.#opts.packetNames, packetStructures: this.#opts.packetStructures },
     );
     track(ext, () => ext.dispose());
     const room = this.#room!;
@@ -1361,11 +1363,11 @@ export class ModuleManager extends Emitter {
     };
 
     // ---- Resumen: conexión y tráfico en vivo
-    const stats = this.#opts.stats ?? (this.#started ? createClientStats({ packetNames: this.#opts.packetNames }) : undefined);
+    const stats = this.#opts.stats ?? (this.#started ? createClientStats({ packetNames: this.#opts.packetNames, packetStructures: this.#opts.packetStructures }) : undefined);
     const isPing = (dir: 'in' | 'out', id: number) => {
-      if (id !== (dir === 'out' ? LATENCY_OUT : LATENCY_IN)) return false;
       const name = stats?.name?.(dir, id);
-      return !name || /latenc|ping|pong/i.test(name); // con nombres conocidos, solo si de verdad es el ping de latencia
+      if (name) return name === (dir === 'out' ? 'LatencyPingRequest' : 'LatencyPingResponse'); // con nombres, por nombre: los ids cambian en cada build
+      return id === (dir === 'out' ? LATENCY_OUT : LATENCY_IN);
     };
     const collector = new StatsCollector(undefined, isPing);
     stats?.onPacket((p) => collector.push(p));

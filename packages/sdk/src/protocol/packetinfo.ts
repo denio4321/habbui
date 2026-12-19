@@ -24,6 +24,13 @@ export interface PacketInfoJSON {
   structure?: string | null;
 }
 
+/** Estructura de un paquete por dirección y nombre, sin id (vale para cualquier build). */
+export interface PacketStructureJSON {
+  direction: 'in' | 'out';
+  name: string;
+  structure: string;
+}
+
 export class PacketInfoManager {
   #byId = [new Map<number, PacketInfo[]>(), new Map<number, PacketInfo[]>()];
   #byName = [new Map<string, PacketInfo[]>(), new Map<string, PacketInfo[]>()];
