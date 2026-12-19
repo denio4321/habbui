@@ -2,6 +2,7 @@
 
 ## 0.4.3
 
+- While a drawn control is dragged with the mouse, the game's hover (floor cursor, highlights) now follows the pointer instead of staying behind where the press began.
 - Packet names for the running build now win over a `packetNames` table written for another build: once they load, an entry whose name is known under a different id is ignored (your own aliases stay, and before they load `packetNames` works as before). New `packetStructures` option (`[{ direction, name, structure }]`) to give structures by name, without ids. The hub's latency reading now finds the ping exchange by name too, so it keeps working when a new client build renumbers the packets.
 - New `redraw: 'manual'` option value for `draw` overlays: draws the first time and again only after `overlay.redraw()` or `overlay.follow()`, never because the target's size changed (useful for a tag over an avatar, whose box changes with every animation frame). Older versions treat an unknown value as `'once'`.
 - Redrawing or destroying an overlay, and destroying a `PixiLayer`, now release the graphics they drew (previously each redraw left its GraphicsContext behind); shared contexts and textures are left alone.

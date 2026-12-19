@@ -93,6 +93,8 @@ export interface DragEnv {
   isShown(node: Container): boolean;
   setCursor(kind: DragCursor | null): void;
   now(): number;
+  /** Reenvía la posición del puntero al juego como `mousemove` de paso (el juego no vio el `mousedown`). */
+  gameMove?(clientX: number, clientY: number, keys: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): void;
   dispose?(): void;
 }
 
@@ -139,6 +141,8 @@ export class DragHub {
   #hover: H | null = null;
   #wheelOn = false;
   #listening = false;
+  /** Activo mientras el hub despacha su propio `mousemove` sintético: ese no se frena. */
+  #forwarding = false;
   #disposed = false;
   #onEvent = (e: Event) => this.#on(e);
   #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#setHover(null); this.#drop('blur'); };
@@ -158,6 +162,11 @@ export class DragHub {
       toGlobal: (x, y) => t.fromClient({ x, y }),
       isShown: (n) => t.isShown(n),
       now: () => performance.now(),
+      gameMove(clientX, clientY, k) {
+        const M = (win as any).MouseEvent;
+        if (!M) return;
+        canvas.dispatchEvent(new M('mousemove', { bubbles: true, cancelable: true, view: win, clientX, clientY, ctrlKey: k.ctrlKey, altKey: k.altKey, shiftKey: k.shiftKey, metaKey: k.metaKey, detail: 0 }));
+      },
       setCursor(kind) {
         const root = doc.documentElement;
         if (!kind || !CURSOR_SET.has(kind)) { root.removeAttribute('data-habbui-cursor'); return; }
@@ -327,6 +336,11 @@ export class DragHub {
           d.last = this.#info(d.h, pe, p, d.start);
           guard(() => d.h.opts.onMove?.(d.last));
           if (typeof d.h.opts.cursor === 'function') this.#setCursor(this.#cursorFor(d.h, p, true));
+          // El juego solo mueve su hover con mousemove y el pointerdown frenado se los quita: sin esto se queda donde empezó la pulsación.
+          if (pe.pointerType === 'mouse' && this.#drag === d && env.gameMove) {
+            this.#forwarding = true;
+            try { guard(() => env.gameMove!(pe.clientX, pe.clientY, pe)); } finally { this.#forwarding = false; }
+          }
           return;
         }
         if (pe.target !== (env.canvas as any)) { if (this.#hover) this.#setHover(null); return; }
@@ -358,7 +372,7 @@ export class DragHub {
         if (this.#drag || this.#held !== null || env.now() < this.#swallowUntil) stop(e);
         return;
       case 'mousemove':
-        if (this.#drag) stop(e);
+        if (this.#drag && !this.#forwarding) stop(e);
         return;
       case 'keydown': return this.#keydown(e as KeyboardEvent);
       case 'keyup':

@@ -12,7 +12,9 @@ function setup() {
   };
   const canvas = { focused: 0, focus() { this.focused++; }, captured: [], released: [], setPointerCapture(id) { this.captured.push(id); }, releasePointerCapture(id) { this.released.push(id); } };
   const st = { toGlobal: 0, now: 1000, cursors: [], shown: true, disposed: 0 };
+  const gm = { calls: [], fn: null };
   const env = {
+    gameMove: (x, y, k) => { gm.calls.push([x, y, k]); gm.fn?.(x, y, k); },
     win, canvas, toGlobal: (x, y) => { st.toGlobal++; return { x, y }; }, isShown: () => st.shown,
     setCursor: (k) => st.cursors.push(k), now: () => st.now, dispose: () => st.disposed++,
   };
@@ -27,7 +29,7 @@ function setup() {
     return { stopped: calls.length > 0, calls };
   };
   const node = (x, y, w, h, parent) => ({ destroyed: false, getBounds: () => ({ x, y, width: w, height: h }), parent });
-  return { hub, env, st, canvas, fire, count, node, lopts };
+  return { gm, hub, env, st, canvas, fire, count, node, lopts };
 }
 const log = () => { const l = []; return { l, onStart: (d) => { l.push(['start', d]); }, onMove: (d) => l.push(['move', d]), onEnd: (d) => l.push(['end', d]) }; };
 
@@ -480,4 +482,78 @@ test('hits: solo el asa que se llevaría la pulsación', () => {
   const A = tnode(0, 50, root), B = tnode(0, 50, root);
   const a = s.hub.add(A, {}), b = s.hub.add(B, {});
   assert.equal(b.hits(5, 5), true); assert.equal(a.hits(5, 5), false);
+});
+
+// --- reenvío del hover al juego durante un arrastre con ratón
+const drag = (s, cb, o = {}) => { const h = s.hub.add(s.node(0, 0, 50, 50), { ...cb, pad: 0, ...o }); s.fire('pointerdown', { clientX: 5, clientY: 5 }); return h; };
+
+test('gameMove: cada pointermove del puntero arrastrado, tras onMove, con coords y modificadores', () => {
+  const s = setup(), cb = log(), order = [];
+  s.gm.fn = () => order.push('game');
+  drag(s, { ...cb, onMove: (d) => { cb.l.push(['move', d]); order.push('move'); } });
+  s.fire('pointermove', { clientX: 20, clientY: 30, ctrlKey: true, shiftKey: true });
+  assert.deepEqual(order, ['move', 'game']);
+  assert.equal(s.gm.calls.length, 1);
+  const [x, y, k] = s.gm.calls[0];
+  assert.deepEqual([x, y, k.ctrlKey, k.shiftKey, !!k.altKey, !!k.metaKey], [20, 30, true, true, false, false]);
+  s.fire('pointermove', { clientX: 21, clientY: 31 });
+  assert.equal(s.gm.calls.length, 2);
+});
+
+test('gameMove: el mousemove sintético pasa; cualquier otro durante el arrastre se frena', () => {
+  const s = setup(); let inner;
+  s.gm.fn = () => { inner = s.fire('mousemove', { clientX: 20, clientY: 30 }); };
+  drag(s, log());
+  s.fire('pointermove', { clientX: 20, clientY: 30 });
+  assert.equal(inner.stopped, false);
+  assert.equal(s.fire('mousemove').stopped, true);
+});
+
+test('gameMove: no para touch, pen, otro pointerId, sin arrastre, tras soltar o Escape, ni con onStart false', () => {
+  const s = setup(); drag(s, log());
+  s.fire('pointermove', { pointerType: 'touch' }); s.fire('pointermove', { pointerType: 'pen' }); s.fire('pointermove', { pointerId: 9 });
+  assert.equal(s.gm.calls.length, 0);
+  s.fire('pointerup'); s.fire('pointermove');
+  assert.equal(s.gm.calls.length, 0);
+  const t = setup(); drag(t, log()); t.fire('keydown', { key: 'Escape', code: 'Escape' }); t.fire('pointermove');
+  assert.equal(t.gm.calls.length, 0);
+  const u = setup(); u.hub.add(u.node(0, 0, 50, 50), { onStart: () => false });
+  u.fire('pointerdown', { clientX: 5, clientY: 5 }); u.fire('pointermove', { clientX: 6, clientY: 6 });
+  assert.equal(u.gm.calls.length, 0);
+  const v = setup(); v.hub.add(v.node(0, 0, 50, 50), {}); v.fire('pointermove', { clientX: 300, clientY: 300 });
+  assert.equal(v.gm.calls.length, 0);
+});
+
+test('gameMove que lanza: el arrastre sigue y la marca se limpia', () => {
+  const s = setup(), cb = log();
+  s.gm.fn = () => { throw new Error('boom'); };
+  drag(s, cb);
+  s.fire('pointermove', { clientX: 20, clientY: 30 });
+  assert.equal(s.fire('mousemove').stopped, true);
+  s.fire('pointermove', { clientX: 21, clientY: 30 });
+  assert.equal(s.gm.calls.length, 2);
+  s.fire('pointerup');
+  assert.equal(cb.l.at(-1)[0], 'end');
+});
+
+test('onMove que destruye el asa: sin gameMove posterior ni excepción', () => {
+  const s = setup(); let h;
+  h = drag(s, { onMove: () => h.destroy() });
+  assert.doesNotThrow(() => s.fire('pointermove', { clientX: 20, clientY: 30 }));
+  assert.equal(s.gm.calls.length, 0);
+});
+
+test('envFor.gameMove: mousemove con coords y modificadores sobre el canvas', () => {
+  const sent = [];
+  class ME { constructor(t, o) { this.type = t; Object.assign(this, o); } }
+  const doc = { documentElement: {}, defaultView: { MouseEvent: ME }, createElement: () => ({}) };
+  const canvas = { ownerDocument: doc, dispatchEvent: (e) => sent.push(e) };
+  const env = DragHub.envFor({ canvas, fromClient: (p) => p, isShown: () => true });
+  env.gameMove(12, 34, { ctrlKey: true, altKey: false, shiftKey: true, metaKey: false });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'mousemove');
+  assert.deepEqual([sent[0].clientX, sent[0].clientY, sent[0].ctrlKey, sent[0].shiftKey, sent[0].detail, sent[0].bubbles], [12, 34, true, true, 0, true]);
+  doc.defaultView.MouseEvent = undefined;
+  assert.doesNotThrow(() => env.gameMove(1, 2, {}));
+  assert.equal(sent.length, 1);
 });
