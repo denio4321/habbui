@@ -71,6 +71,13 @@ export interface DragOptions {
    * mantiene activo (la tecla se consume igual).
    */
   onDeactivate?(reason: DeactivateReason): void | false;
+  /**
+   * Qué ve la sala mientras el ratón está sobre este objeto o lo arrastras. 'hide' (por defecto): la sala no reacciona al
+   * ratón (cursor del suelo, resaltados, nombres), como si el puntero no estuviera en ella; vuelve en cuanto el puntero
+   * sale del objeto. 'pass': la sala sigue reaccionando al ratón por debajo, como en 0.4.3. Con varios objetos
+   * solapados decide el de más arriba. Solo afecta al ratón; clics, rueda, teclas, táctil y lápiz no cambian.
+   */
+  gameHover?: 'hide' | 'pass';
 }
 
 export interface DragHandle {
@@ -95,6 +102,13 @@ export interface DragEnv {
   now(): number;
   /** Reenvía la posición del puntero al juego como `mousemove` de paso (el juego no vio el `mousedown`). */
   gameMove?(clientX: number, clientY: number, keys: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): void;
+  /**
+   * Busca un punto del canvas (coordenadas de cliente) sin nada de la sala debajo ni interfaz del juego encima, donde
+   * dejar el último movimiento del ratón que ve el juego. `prefer` marca los puntos que se prueban antes. null = no hay.
+   */
+  park?(prefer: (clientX: number, clientY: number) => boolean): { clientX: number; clientY: number } | null;
+  /** Ejecuta cb en el siguiente fotograma. */
+  nextFrame?(cb: () => void): void;
   dispose?(): void;
 }
 
@@ -143,15 +157,21 @@ export class DragHub {
   #listening = false;
   /** Activo mientras el hub despacha su propio `mousemove` sintético: ese no se frena. */
   #forwarding = false;
+  /**
+   * Hover del juego frente a un asa: 'free' = el juego lo recibe; 'parked' = su último movimiento se dejó en un punto
+   * vacío y los `mousemove` reales del lienzo se frenan; 'follow' = no se encontró punto seguro: como 0.4.3.
+   */
+  #game: 'free' | 'parked' | 'follow' = 'free';
+  #parkAt: { clientX: number; clientY: number } | null = null;
   #disposed = false;
   #onEvent = (e: Event) => this.#on(e);
-  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#setHover(null); this.#drop('blur'); };
+  #onBlur = () => { if (this.#drag) this.#end(true); this.#held = null; this.#setHover(null); this.#shieldOff(); this.#drop('blur'); };
   #onWheel = (e: Event) => this.#wheel(e as WheelEvent);
 
   constructor(env: DragEnv) { this.#env = env; }
 
   /** Entorno real: ventana del cliente, canvas del renderer y cursor por hoja de estilo. */
-  static envFor(t: PixiTarget): DragEnv {
+  static envFor(t: PixiTarget, park?: DragEnv['park']): DragEnv {
     const canvas = t.canvas;
     const doc = canvas.ownerDocument;
     const win = doc.defaultView!;
@@ -160,6 +180,8 @@ export class DragHub {
       win,
       canvas,
       toGlobal: (x, y) => t.fromClient({ x, y }),
+      park,
+      nextFrame: (cb) => { if (typeof (win as any).requestAnimationFrame === 'function') (win as any).requestAnimationFrame(() => cb()); else setTimeout(cb, 16); },
       isShown: (n) => t.isShown(n),
       now: () => performance.now(),
       gameMove(clientX, clientY, k) {
@@ -207,6 +229,7 @@ export class DragHub {
 
   dispose() {
     this.#disposed = true;
+    this.#shieldOff();
     for (const h of [...this.#handles]) this.#remove(h);
     this.#env.dispose?.();
   }
@@ -255,9 +278,35 @@ export class DragHub {
       this.#swallowUntil = 0;
       this.#held = null;
       this.#hover = null;
+      this.#shieldOff();
       this.#setCursor(null);
     }
   }
+
+  /** Reenvía un `mousemove` al juego; el propio hub no lo frena. */
+  #send(at: { clientX: number; clientY: number }, k: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }) {
+    const gm = this.#env.gameMove;
+    if (!gm) return;
+    guard(() => { this.#forwarding = true; try { gm.call(this.#env, at.clientX, at.clientY, k); } finally { this.#forwarding = false; } });
+  }
+
+  /** El ratón entra en un asa: el juego deja de ver el hover. Sin punto seguro, 'follow' (se queda como 0.4.3). */
+  #shieldOn(e: PointerEvent, h: H) {
+    if (this.#game !== 'free' || h.opts.gameHover === 'pass') return;
+    const park = this.#env.park;
+    const at = park ? guard(() => park.call(this.#env, (cx, cy) => !!this.#pickAt(cx, cy, h))) ?? null : null;
+    if (!at || !Number.isFinite(at.clientX) || !Number.isFinite(at.clientY)) { this.#game = 'follow'; this.#parkAt = null; return; }
+    this.#game = 'parked';
+    this.#parkAt = at;
+    const k = { ctrlKey: !!e.ctrlKey, altKey: !!e.altKey, shiftKey: !!e.shiftKey, metaKey: !!e.metaKey };
+    this.#send(at, k);
+    // El juego aplica el movimiento con retraso y se queda con el último: se repite en el siguiente fotograma.
+    const nf = this.#env.nextFrame;
+    if (nf) guard(() => nf.call(this.#env, () => { if (this.#game === 'parked' && this.#parkAt === at) this.#send(at, k); }));
+  }
+
+  /** El ratón sale: no se envía nada, el siguiente movimiento real lleva el hover del juego a su sitio. */
+  #shieldOff() { this.#game = 'free'; this.#parkAt = null; }
 
   #cursorFor(h: H, p: Point, pressed: boolean): DragCursor | null {
     const c = h.opts.cursor;
@@ -324,6 +373,10 @@ export class DragHub {
 
   #on(e: Event) {
     const env = this.#env;
+    // Un movimiento real siempre apunta a un elemento. El ticker de eventos de Pixi, cuando no ve moverse el puntero, lanza
+    // pointermove/mousemove sintéticos sobre el propio document con la última posición que vio (durante un arrastre, la de la
+    // pulsación): no son del usuario, así que no se usan ni se frenan (Pixi los necesita) ni cambian ningún estado.
+    if ((e.type === 'pointermove' || e.type === 'mousemove') && (e.target as any)?.nodeType === 9) return;
     switch (e.type) {
       case 'pointerdown': return this.#down(e as PointerEvent);
       case 'pointermove': {
@@ -337,23 +390,23 @@ export class DragHub {
           guard(() => d.h.opts.onMove?.(d.last));
           if (typeof d.h.opts.cursor === 'function') this.#setCursor(this.#cursorFor(d.h, p, true));
           // El juego solo mueve su hover con mousemove y el pointerdown frenado se los quita: sin esto se queda donde empezó la pulsación.
-          if (pe.pointerType === 'mouse' && this.#drag === d && env.gameMove) {
-            this.#forwarding = true;
-            try { guard(() => env.gameMove!(pe.clientX, pe.clientY, pe)); } finally { this.#forwarding = false; }
-          }
+          if (pe.pointerType === 'mouse' && this.#drag === d && env.gameMove && this.#game !== 'parked') this.#send(pe, pe);
           return;
         }
-        if (pe.target !== (env.canvas as any)) { if (this.#hover) this.#setHover(null); return; }
-        // Este camino corre en cada movimiento del ratón: sin asas que lo usen a la vista no se mide nada.
-        if (!this.#handles.some((h) => (h.opts.cursor !== false || h.opts.onHover) && this.#candidate(h))) { this.#setCursor(null); if (this.#hover) this.#setHover(null); return; }
+        const mouse = pe.pointerType === 'mouse';
+        if (pe.target !== (env.canvas as any)) { if (mouse) this.#shieldOff(); if (this.#hover) this.#setHover(null); return; }
+        // Este camino corre en cada movimiento del ratón: sin asas a la vista no se mide nada (con ratón y `park` también las que ocultan el hover del juego, aunque no tengan cursor).
+        if (!this.#handles.some((h) => (h.opts.cursor !== false || h.opts.onHover || (mouse && env.park && h.opts.gameHover !== 'pass')) && this.#candidate(h))) { if (mouse) this.#shieldOff(); this.#setCursor(null); if (this.#hover) this.#setHover(null); return; }
         const p = guard(() => env.toGlobal(pe.clientX, pe.clientY));
         const h = p ? this.#pick(p) : null;
+        // Decide el asa de encima en cada movimiento; con un botón pulsado fuera de un arrastre del hub (arrastre propio del juego) no se oculta nada.
+        if (mouse) { if (h && h.opts.gameHover !== 'pass' && !pe.buttons) this.#shieldOn(pe, h); else this.#shieldOff(); }
         this.#setHover(h, p ?? undefined);
         this.#setCursor(h && p ? this.#cursorFor(h, p, false) : null);
         return;
       }
       case 'pointerout':
-        if (!this.#drag && e.target === (env.canvas as any) && this.#hover) this.#setHover(null);
+        if (!this.#drag && e.target === (env.canvas as any)) { this.#shieldOff(); if (this.#hover) this.#setHover(null); }
         return;
       case 'pointerup': case 'pointercancel': case 'lostpointercapture': {
         const d = this.#drag;
@@ -372,7 +425,7 @@ export class DragHub {
         if (this.#drag || this.#held !== null || env.now() < this.#swallowUntil) stop(e);
         return;
       case 'mousemove':
-        if (this.#drag && !this.#forwarding) stop(e);
+        if ((this.#drag || (this.#game === 'parked' && e.target === (env.canvas as any))) && !this.#forwarding) stop(e);
         return;
       case 'keydown': return this.#keydown(e as KeyboardEvent);
       case 'keyup':
@@ -402,6 +455,7 @@ export class DragHub {
     if (this.#drag?.h !== h) return;   // el onDeactivate del anterior quitó el asa que se estaba pulsando
     this.#active = h;
     this.#setCursor(this.#cursorFor(h, p, true));
+    if (e.pointerType === 'mouse') this.#shieldOn(e, h);
   }
 
   #wheel(e: WheelEvent) {

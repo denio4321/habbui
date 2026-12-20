@@ -296,7 +296,7 @@ opcional (peer): el SDK no tiene dependencias en ejecución.
 
 ## Comprobar qué admite el SDK
 
-Las funciones se detectan con `typeof` (`ctx.room.drag`, `ctx.ui.layer`). Las opciones nuevas de funciones que ya existían (palabras de `cursor` del arrastre, `onHover`, `onWheel`, `onDeactivate`, `redraw: 'manual'` de los overlays) las ignoran las versiones antiguas, así que compara `Habbui.VERSION` (0.4.3 o posterior; las anteriores a 0.4.3 dan `'0.1.0'`). Compara numéricamente, no como texto (`'0.10.0' < '0.4.3'` como texto):
+Las funciones se detectan con `typeof` (`ctx.room.drag`, `ctx.ui.layer`). Las opciones nuevas de funciones que ya existían (palabras de `cursor` del arrastre, `onHover`, `onWheel`, `onDeactivate`, `gameHover`, `redraw: 'manual'` de los overlays) las ignoran las versiones antiguas, así que compara `Habbui.VERSION` (0.4.3 o posterior; las anteriores a 0.4.3 dan `'0.1.0'`). Compara numéricamente, no como texto (`'0.10.0' < '0.4.3'` como texto):
 
 ```js
 const [maj, min, pat] = Habbui.VERSION.split('.').map(Number);

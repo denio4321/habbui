@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4
+
+- A control being dragged no longer jumps back for an instant to where the drag began.
+- Hover over a drawn control no longer drops while the mouse is still.
+- While the mouse is over a drawn control (or dragging it), the room no longer reacts to the mouse underneath: no floor cursor, highlights or name tags show through the control. It returns as soon as the pointer leaves. New `gameHover: 'hide' | 'pass'` drag handle option (default `'hide'`); `'pass'` keeps the previous behaviour for that control. Touch, pen, clicks, the wheel and keys are unaffected.
+
 ## 0.4.3
 
 - While a drawn control is dragged with the mouse, the game's hover (floor cursor, highlights) now follows the pointer instead of staying behind where the press began.

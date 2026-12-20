@@ -27,6 +27,8 @@ export type { DomLayerOptions, AnchorOptions, Anchor, PixiLayerOptions, PanelOpt
 export { DragHub, DRAG_CURSORS } from './drag';
 /** @internal Para pruebas. */
 export { destroyTree } from './destroy';
+export { findParkPoint } from './park';
+export type { ParkInput, ParkPoint } from './park';
 export type { DragInfo, DragEnd, DragOptions, DeactivateReason, DragCursor, DragHandle, DragEnv } from './drag';
 export type { Point, Rect, DiscoveredClasses, FrameCallback } from './target';
 

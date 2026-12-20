@@ -557,3 +557,240 @@ test('envFor.gameMove: mousemove con coords y modificadores sobre el canvas', ()
   assert.doesNotThrow(() => env.gameMove(1, 2, {}));
   assert.equal(sent.length, 1);
 });
+
+// ---- gameHover: aparcar el último movimiento del ratón del juego ----
+function setupPark(parkFn) {
+  const s = setup();
+  s.parks = { n: 0, prefers: [] };
+  s.frames = [];
+  s.env.park = parkFn === undefined ? (prefer) => { s.parks.n++; s.parks.prefers.push(prefer); return { clientX: 500, clientY: 400 }; } : parkFn;
+  s.env.nextFrame = (cb) => s.frames.push(cb);
+  s.runFrames = () => { const f = s.frames.splice(0); f.forEach((cb) => cb()); };
+  return s;
+}
+const mv = (s, x, y, o = {}) => s.fire('pointermove', { clientX: x, clientY: y, ...o });
+
+test('gameHover: entrar parca una vez y repite una sola vez en el siguiente fotograma', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10, { ctrlKey: true });
+  assert.equal(s.parks.n, 1);
+  assert.deepEqual(s.gm.calls.map((c) => [c[0], c[1], c[2].ctrlKey]), [[500, 400, true]]);
+  mv(s, 12, 12); mv(s, 14, 14);
+  assert.equal(s.parks.n, 1); assert.equal(s.gm.calls.length, 1);
+  s.runFrames();
+  assert.equal(s.gm.calls.length, 2);
+  assert.deepEqual(s.gm.calls[1].slice(0, 2), [500, 400]);
+  s.runFrames();
+  assert.equal(s.gm.calls.length, 2);
+});
+
+test('gameHover: sobre el asa se frena mousemove pero no pointermove; el sintético pasa', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  assert.equal(mv(s, 10, 10).stopped, false);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+  assert.equal(s.fire('mousemove', { target: {}, clientX: 10, clientY: 10 }).stopped, false);
+  s.gm.fn = () => { s.inner = s.fire('mousemove', { clientX: 500, clientY: 400 }); };
+  s.runFrames(); s.frames.length = 0;
+  mv(s, 80, 80, { pointerId: 2 });   // sale
+  assert.equal(s.fire('mousemove', { clientX: 80, clientY: 80 }).stopped, false);
+});
+
+test('gameHover: salir no frena ni envía nada', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10);
+  const n = s.gm.calls.length;
+  assert.equal(mv(s, 90, 90).stopped, false);
+  assert.equal(s.fire('mousemove', { clientX: 90, clientY: 90 }).stopped, false);
+  assert.equal(s.gm.calls.length, n);
+  s.runFrames();
+  assert.equal(s.gm.calls.length, n);   // el reenvío ya no aplica
+  mv(s, 10, 10);                          // volver a entrar parca otra vez
+  assert.equal(s.parks.n, 2);
+});
+
+test('gameHover: park recibe una preferencia que cumple solo el asa', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10);
+  const prefer = s.parks.prefers[0];
+  assert.equal(prefer(20, 20), true);
+  assert.equal(prefer(200, 200), false);
+});
+
+test('gameHover: arrastre aparcado llama a onMove y no envía movimientos al puntero', () => {
+  const s = setupPark(), cb = log();
+  s.hub.add(s.node(0, 0, 50, 50), { ...cb, pad: 0 });
+  s.fire('pointerdown', { clientX: 10, clientY: 10 });
+  assert.equal(s.parks.n, 1);
+  assert.equal(s.gm.calls.length, 1);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+  const r = s.fire('pointermove', { clientX: 20, clientY: 20 });
+  assert.equal(r.stopped, true);
+  assert.equal(cb.l.filter((x) => x[0] === 'move').length, 1);
+  assert.equal(s.gm.calls.length, 1);
+  s.fire('pointerup', { clientX: 20, clientY: 20 });
+  // tras soltar, el siguiente movimiento fuera devuelve el hover al juego
+  mv(s, 300, 300);
+  assert.equal(s.fire('mousemove', { clientX: 300, clientY: 300 }).stopped, false);
+});
+
+test('gameHover: onStart false no aparca desde la pulsación', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0, onStart: () => false });
+  s.fire('pointerdown', { clientX: 10, clientY: 10 });
+  assert.equal(s.parks.n, 0); assert.equal(s.gm.calls.length, 0);
+});
+
+for (const [name, mk, opts] of [
+  ['park null', () => setupPark(() => null), {}],
+  ['park ausente', () => { const s = setupPark(); delete s.env.park; return s; }, {}],
+  ['park que lanza', () => setupPark(() => { throw new Error('boom'); }), {}],
+  ["gameHover 'pass'", () => setupPark(), { gameHover: 'pass' }],
+]) {
+  test(`gameHover: ${name} se comporta como 0.4.3`, () => {
+    const s = mk(), cb = log();
+    s.hub.add(s.node(0, 0, 50, 50), { ...cb, pad: 0, ...opts });
+    assert.equal(mv(s, 10, 10).stopped, false);
+    assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, false);
+    assert.equal(s.gm.calls.length, 0);
+    s.runFrames();
+    assert.equal(s.gm.calls.length, 0);
+    s.fire('pointerdown', { clientX: 10, clientY: 10 });
+    assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+    s.fire('pointermove', { clientX: 20, clientY: 20 });
+    assert.equal(s.gm.calls.length, 1);   // reenvío al puntero
+    assert.deepEqual(s.gm.calls[0].slice(0, 2), [20, 20]);
+    if (name === "gameHover 'pass'") assert.equal(s.parks.n, 0);
+  });
+}
+
+test('gameHover: táctil y lápiz no cambian el estado', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    const s = setupPark();
+    s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+    mv(s, 10, 10, { pointerType });
+    assert.equal(s.parks.n, 0);
+    s.fire('pointerdown', { clientX: 10, clientY: 10, pointerType });
+    assert.equal(s.parks.n, 0);
+    s.fire('pointerup', { clientX: 10, clientY: 10, pointerType });
+    mv(s, 10, 10);   // ratón: parca
+    assert.equal(s.parks.n, 1);
+    mv(s, 300, 300, { pointerType });   // táctil fuera no desaparca
+    assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+  }
+});
+
+test('gameHover: pointerout, blur, asa deshabilitada y quitar la última asa desaparcan', () => {
+  const free = (s) => s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped === false;
+  { const s = setupPark(); s.hub.add(s.node(0, 0, 50, 50), { pad: 0 }); mv(s, 10, 10); s.fire('pointerout'); assert.ok(free(s)); mv(s, 10, 10); assert.equal(s.parks.n, 2); }
+  { const s = setupPark(); s.hub.add(s.node(0, 0, 50, 50), { pad: 0 }); mv(s, 10, 10); s.fire('blur'); assert.ok(free(s)); }
+  { const s = setupPark(); const h = s.hub.add(s.node(0, 0, 50, 50), { pad: 0 }); mv(s, 10, 10); h.enabled = false; mv(s, 10, 10); assert.ok(free(s)); }
+  { const s = setupPark(); const h = s.hub.add(s.node(0, 0, 50, 50), { pad: 0 }); mv(s, 10, 10); h.destroy(); assert.ok(free(s)); }
+  { const s = setupPark(); s.hub.add(s.node(0, 0, 50, 50), { pad: 0 }); mv(s, 10, 10); s.hub.dispose(); assert.ok(free(s)); }
+});
+
+test('gameHover: asa oculta bajo el puntero quieto desaparca en el siguiente movimiento', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10);
+  s.st.shown = false;
+  mv(s, 10, 10);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, false);
+});
+
+test('gameHover: una ventana que se abre bajo el puntero quieto aparca en el siguiente movimiento', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 200, 200);
+  assert.equal(s.parks.n, 0);
+  mv(s, 10, 10);
+  assert.equal(s.parks.n, 1);
+});
+
+test('gameHover: asas solapadas, no hay segundo aparcado y decide la de encima', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0, gameHover: 'pass' });
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10); mv(s, 11, 11);
+  assert.equal(s.parks.n, 1);
+  const t = setupPark();
+  t.hub.add(t.node(0, 0, 50, 50), { pad: 0 });
+  t.hub.add(t.node(0, 0, 50, 50), { pad: 0, gameHover: 'pass' });
+  mv(t, 10, 10);
+  assert.equal(t.parks.n, 0);
+});
+
+test('gameHover: asa sin cursor ni onHover también aparca', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0, cursor: false });
+  mv(s, 10, 10);
+  assert.equal(s.parks.n, 1);
+});
+
+test('gameHover: con un botón pulsado y sin arrastre del hub no se aparca', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10, { buttons: 1 });
+  assert.equal(s.parks.n, 0); assert.equal(s.gm.calls.length, 0);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10, buttons: 1 }).stopped, false);
+});
+
+test('gameHover: aparcado y luego movimiento con botón pulsado: desaparca sin enviar nada', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0 });
+  mv(s, 10, 10);
+  const n = s.gm.calls.length;
+  mv(s, 12, 12, { buttons: 1 });
+  assert.equal(s.fire('mousemove', { clientX: 12, clientY: 12, buttons: 1 }).stopped, false);
+  assert.equal(s.gm.calls.length, n);
+});
+
+test('gameHover: de un asa hide a otra pass encima desaparca; volver a hide aparca de nuevo', () => {
+  const s = setupPark();
+  s.hub.add(s.node(0, 0, 100, 100), { pad: 0 });
+  s.hub.add(s.node(50, 0, 50, 100), { pad: 0, gameHover: 'pass' });
+  mv(s, 10, 10);
+  assert.equal(s.parks.n, 1);
+  mv(s, 70, 10);
+  assert.equal(s.fire('mousemove', { clientX: 70, clientY: 10 }).stopped, false);
+  mv(s, 10, 10);
+  assert.equal(s.parks.n, 2);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+});
+
+test('documento: pointermove sobre el document durante un arrastre no mueve ni se frena; el siguiente real sigue bien', () => {
+  const s = setup(), cb = log();
+  s.hub.add(s.node(0, 0, 100, 100), { ...cb, pad: 0 });
+  s.fire('pointerdown', { clientX: 10, clientY: 10 });
+  s.fire('pointermove', { clientX: 30, clientY: 30 });
+  const moves = () => cb.l.filter((x) => x[0] === 'move').length;
+  assert.equal(moves(), 1);
+  const r = s.fire('pointermove', { target: { nodeType: 9 }, clientX: 10, clientY: 10 });
+  assert.equal(r.stopped, false); assert.equal(moves(), 1);
+  s.fire('pointermove', { clientX: 40, clientY: 40 });
+  const d = cb.l.filter((x) => x[0] === 'move').pop()[1];
+  assert.deepEqual([d.x, d.y, d.dx, d.dy], [40, 40, 30, 30]);
+});
+
+test('documento: sin arrastre no suelta el hover, el cursor ni el aparcado', () => {
+  const s = setupPark(), hv = [];
+  s.hub.add(s.node(0, 0, 50, 50), { pad: 0, onHover: (p) => hv.push(p) });
+  mv(s, 10, 10);
+  const cur = s.st.cursors.length, n = s.parks.n;
+  const r = mv(s, 300, 300, { target: { nodeType: 9 } });
+  assert.equal(r.stopped, false);
+  assert.equal(hv.at(-1) !== null, true);
+  assert.equal(s.st.cursors.length, cur);
+  assert.equal(s.parks.n, n);
+  assert.equal(s.fire('mousemove', { clientX: 10, clientY: 10 }).stopped, true);
+});
+
+test('documento: mousemove sobre el document durante un arrastre no se frena', () => {
+  const s = setup();
+  s.hub.add(s.node(0, 0, 100, 100), { pad: 0 });
+  s.fire('pointerdown', { clientX: 10, clientY: 10 });
+  assert.equal(s.fire('mousemove', { target: { nodeType: 9 }, clientX: 10, clientY: 10 }).stopped, false);
+});

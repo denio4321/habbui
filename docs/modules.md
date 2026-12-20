@@ -173,7 +173,7 @@ For site owners: some Chromium builds (Ungoogled Chromium) return to `https://<e
 
 ## Checking what the SDK supports
 
-Functions are detected with `typeof` (`ctx.room.drag`, `ctx.ui.layer`). New options of existing functions (drag `cursor` keywords, `onHover`, `onWheel`, `onDeactivate`, overlay `redraw: 'manual'`) are ignored by older versions, so compare `Habbui.VERSION` (0.4.3 or later; versions before 0.4.3 report `'0.1.0'`). Compare numerically, not as strings (`'0.10.0' < '0.4.3'` as text):
+Functions are detected with `typeof` (`ctx.room.drag`, `ctx.ui.layer`). New options of existing functions (drag `cursor` keywords, `onHover`, `onWheel`, `onDeactivate`, `gameHover`, overlay `redraw: 'manual'`) are ignored by older versions, so compare `Habbui.VERSION` (0.4.3 or later; versions before 0.4.3 report `'0.1.0'`). Compare numerically, not as strings (`'0.10.0' < '0.4.3'` as text):
 
 ```js
 const [maj, min, pat] = Habbui.VERSION.split('.').map(Number);

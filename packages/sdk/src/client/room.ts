@@ -19,6 +19,7 @@ import { register } from '../overlay/registry';
 import { destroyTree } from '../overlay/destroy';
 import { DomLayer } from '../overlay/dom-layer';
 import { DragHub, type DragHandle, type DragOptions } from '../overlay/drag';
+import { findParkPoint } from '../overlay/park';
 import { UI_CSS, createPanel, type Panel, type PanelOptions } from '../overlay/ui';
 import { findClientWindow } from './bridge';
 import { clientRootOf, flashStageOf, pixiAppOf } from './capture';
@@ -341,7 +342,41 @@ export class HabboRoom {
    * La pulsación que toma el asa no llega al juego; las demás no se tocan. Se limpia con `destroy()` o al cerrar la sala.
    */
   drag(node: Container, opts: DragOptions = {}): DragHandle {
-    return (this.#drags ??= new DragHub(DragHub.envFor(this.target))).add(node, opts);
+    return (this.#drags ??= new DragHub(DragHub.envFor(this.target, (prefer) => this.parkPoint(prefer)))).add(node, opts);
+  }
+
+  /**
+   * @internal Punto del canvas (coordenadas de cliente) donde dejar el último movimiento del ratón que ve el juego:
+   * sin piezas de la sala debajo y sin nada dibujado encima de la sala (interfaz del juego). null si no hay uno seguro.
+   */
+  parkPoint(prefer?: (clientX: number, clientY: number) => boolean): { clientX: number; clientY: number } | null {
+    try {
+      const t = this.target;
+      const rect = t.canvas.getBoundingClientRect();
+      const scene: Any = this.mainScene();
+      const start: Any = scene && this.pixiOf(scene);
+      if (!start) return null;
+      const roomBoxes = this.sprites().map((sp) => sp.bounds).filter((b) => b.width > 0);
+      const bigW = t.screen.width * 0.8, bigH = t.screen.height * 0.8;
+      const ON_TOP = Symbol.for('habbui.pixiLayer.onTop');
+      const drawnAt = (n: Any, g: { x: number; y: number }, depth: number): boolean => {
+        if (!n || depth > 40 || n[ON_TOP] || n.destroyed) return false;
+        if (n.visible === false || n.renderable === false || n.alpha === 0 || n.measurable === false) return false;
+        const b = n.getBounds();
+        if (!b || !(g.x >= b.x && g.x <= b.x + b.width && g.y >= b.y && g.y <= b.y + b.height)) return false;
+        if (typeof n.renderPipeId === 'string') return b.width < bigW && b.height < bigH;   // pieza dibujada; un fondo enorme no tapa
+        for (const c of n.children ?? []) if (drawnAt(c, g, depth + 1)) return true;
+        return false;
+      };
+      const covered = (g: { x: number; y: number }): boolean => {
+        for (let cur: Any = start; cur?.parent; cur = cur.parent) {
+          const kids: Any[] = cur.parent.children;
+          for (let i = kids.indexOf(cur) + 1; i > 0 && i < kids.length; i++) if (drawnAt(kids[i], g, 0)) return true;
+        }
+        return false;
+      };
+      return findParkPoint({ rect, toGlobal: (x, y) => t.fromClient({ x, y }, rect), roomBoxes, covered }, prefer);
+    } catch { return null; }
   }
 
   /** Quita todas las transformaciones. */
